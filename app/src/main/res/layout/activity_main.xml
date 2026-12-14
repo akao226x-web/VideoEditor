@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:fitsSystemWindows="true"
+    android:layoutDirection="rtl"
+    android:orientation="vertical">
+
+    <androidx.media3.ui.PlayerView
+        android:id="@+id/playerView"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+
+    <ScrollView
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <Button android:id="@+id/pickButton"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="انتخاب ویدیو" />
+
+            <TextView android:id="@+id/trimLabel"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="برش" />
+
+            <com.google.android.material.slider.RangeSlider
+                android:id="@+id/trimSlider"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layoutDirection="ltr" />
+
+            <Button android:id="@+id/rotateButton"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="چرخش: ۰ درجه" />
+
+            <Button android:id="@+id/speedButton"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:text="سرعت: 1x" />
+
+            <CheckBox android:id="@+id/muteCheck"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="حذف صدا" />
+
+            <CheckBox android:id="@+id/grayCheck"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="فیلتر سیاه‌وسفید (در خروجی)" />
+
+            <EditText android:id="@+id/textInput"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:hint="متن روی ویدیو (اختیاری)" />
+
+            <Button android:id="@+id/exportButton"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:enabled="false"
+                android:text="ساخت و ذخیره در گالری" />
+
+            <ProgressBar android:id="@+id/progress"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:max="100" android:visibility="gone" />
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>
