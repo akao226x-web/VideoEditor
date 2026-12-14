@@ -53,6 +53,7 @@ import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 @OptIn(UnstableApi::class)
 class MainActivity : AppCompatActivity() {
@@ -68,6 +69,7 @@ class MainActivity : AppCompatActivity() {
     /** When previewing a cut, playback stops here. */
     private var stopAt: Long? = null
     private lateinit var swipeView: ImageView
+    private lateinit var videoGroup: FrameLayout
     private lateinit var fxLayer: FxLayer
     private lateinit var vignette: VignetteView
     /** Small copy of the video picture, used to preview glow and glitch. */
@@ -79,7 +81,7 @@ class MainActivity : AppCompatActivity() {
     private val editBorder by lazy { GradientDrawable().apply { setStroke(dp(1), ACCENT) } }
 
     /** Neighbouring pieces of the same file play as one, so cuts do not make the player stop. */
-    private class Segment(val uri: Uri, val from: Long, val to: Long, val speed: Float, val atMs: Long)
+    private class Segment(val uri: Uri, val from: Long, val to: Long, val speed: Float, val atMs: Long, val clip: Clip)
     private var segments = emptyList<Segment>()
 
     private lateinit var player: ExoPlayer
@@ -247,8 +249,13 @@ class MainActivity : AppCompatActivity() {
             textDirection = View.TEXT_DIRECTION_LTR
         }
         under.addView(timeLabel, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
-        val addLayer = roundButton(R.drawable.ic_layer) { chooseLayer() }
-        under.addView(addLayer, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.RIGHT or Gravity.TOP))
+        val right = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        right.addView(roundButton(R.drawable.ic_layer) { chooseLayer() }, dp(38), dp(38))
+        right.addView(
+            roundButton(R.drawable.ic_resize) { aspectPanel() },
+            LinearLayout.LayoutParams(dp(38), dp(38)).apply { topMargin = dp(4) }
+        )
+        under.addView(right, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.RIGHT or Gravity.TOP))
         column.addView(under, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
             setMargins(dp(12), dp(2), dp(12), dp(4))
         })
@@ -320,12 +327,15 @@ class MainActivity : AppCompatActivity() {
         mover.addView(texture, FrameLayout.LayoutParams(0, 0, Gravity.CENTER))
         fxLayer = FxLayer(this)
         mover.addView(fxLayer, FrameLayout.LayoutParams(0, 0, Gravity.CENTER))
-        screen.addView(mover, MATCH_PARENT, MATCH_PARENT)
+        // The video and the old picture of a cut move together inside this group
+        videoGroup = FrameLayout(this)
+        videoGroup.addView(mover, MATCH_PARENT, MATCH_PARENT)
         swipeView = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_XY
             visibility = View.GONE
         }
-        screen.addView(swipeView, MATCH_PARENT, MATCH_PARENT)
+        videoGroup.addView(swipeView, MATCH_PARENT, MATCH_PARENT)
+        screen.addView(videoGroup, MATCH_PARENT, MATCH_PARENT)
         vignette = VignetteView(this)
         screen.addView(vignette, MATCH_PARENT, MATCH_PARENT)
         layers = FrameLayout(this)
@@ -434,13 +444,30 @@ class MainActivity : AppCompatActivity() {
         }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         header.addView(button("بستن ✕") { closeEffects() })
         effectsSheet.addView(header)
-        val grid = GridLayout(this).apply { columnCount = 4 }
-        FX_NAMES.forEachIndexed { kind, name ->
-            val card = Card(this, name, Card.effect(kind))
-            card.setOnClickListener { addFx(kind) }
-            grid.addView(card, GridLayout.LayoutParams().apply { setMargins(dp(6), dp(10), dp(6), 0) })
+        val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun category(title: String, cards: List<Card>) {
+            rows.addView(label(title))
+            val row = LinearLayout(this)
+            cards.forEach { row.addView(it, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT)) }
+            rows.addView(HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(row)
+            })
         }
-        effectsSheet.addView(ScrollView(this).apply { addView(grid) }, MATCH_PARENT, MATCH_PARENT)
+        fun fx(kind: Int) = Card(this, FX_NAMES[kind], Card.effect(kind)).apply { setOnClickListener { addFx(kind) } }
+        category("رنگ و نور", listOf(fx(FX_GRAY), fx(FX_VIGNETTE), fx(FX_GLOW)))
+        category("حرکت", listOf(
+            fx(FX_SHAKE),
+            Card(this, "ولاسیتی", Card.velocity(2)).apply { setOnClickListener { closeEffects(); velocityPanel() } }
+        ))
+        category("تاری", listOf(fx(FX_RADIAL), fx(FX_DIRECTIONAL)))
+        category("اعوجاج", listOf(fx(FX_GLITCH), fx(FX_RGB), fx(FX_DISPLACE)))
+        category("انیمیشن متن", (1..5).map { k ->
+            Card(this, TextMotion.names[k], Card.textMotion(k)).apply {
+                setOnClickListener { closeEffects(); applyTextMotion(k) }
+            }
+        })
+        effectsSheet.addView(ScrollView(this).apply { addView(rows) }, MATCH_PARENT, MATCH_PARENT)
     }
 
     private fun buildBusy() {
@@ -489,7 +516,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openEffects() {
-        val height = (effectsSheet.parent as View).height / 2
+        val height = (effectsSheet.parent as View).height * 3 / 5
         effectsSheet.layoutParams = effectsSheet.layoutParams.also { it.height = height }
         effectsSheet.visibility = View.VISIBLE
         effectsSheet.translationY = height.toFloat()
@@ -587,9 +614,73 @@ class MainActivity : AppCompatActivity() {
         panel.addView(actions)
         panel.addView(label("${FX_NAMES[fx.kind]} — زمانش را از نوار تایم‌لاین تنظیم کن"))
         slider("شدت", 10, 100, (fx.intensity * 100).roundToInt()) { v -> edit { it.copy(intensity = v / 100f) } }
-        if (fx.kind == FX_SHAKE || fx.kind == FX_GLITCH) {
-            slider("سرعت", 0, 100, (fx.speed * 100).roundToInt()) { v -> edit { it.copy(speed = v / 100f) } }
+        if (fx.kind == FX_SHAKE || fx.kind == FX_GLITCH || fx.kind == FX_DISPLACE || fx.kind == FX_DIRECTIONAL) {
+            val name = if (fx.kind == FX_DIRECTIONAL) "زاویه" else "سرعت"
+            slider(name, 0, 100, (fx.speed * 100).roundToInt()) { v -> edit { it.copy(speed = v / 100f) } }
         }
+    }
+
+    private fun velocityPanel() {
+        val index = currentIndex() ?: return
+        if (positionMs >= project.videoMs) return toast("خط سفید باید روی ویدیو باشد")
+        remember()
+        openPanel(dp(150))
+        done()
+        panel.addView(label("ولاسیتی روی تکه‌ای که خط سفید روی آن است. مدت تکه عوض نمی‌شود"))
+        cards(Velocity.names, project.clips[index].velocity, { Card.velocity(it) }) { kind ->
+            replaceClip(index, project.clips[index].copy(velocity = kind))
+            refresh()
+            val start = project.startOf(index)
+            playRange(start, start + project.clips[index].lengthMs)
+        }
+    }
+
+    private fun aspectPanel() {
+        if (currentIndex() == null) return
+        openPanel(dp(130))
+        done()
+        cards(ASPECT_NAMES, project.aspect, { Card.aspect(it) }) { i ->
+            remember()
+            project = project.copy(aspect = i)
+            updatePreview()
+            Store.save(this, project)
+        }
+    }
+
+    private fun applyTextMotion(kind: Int) {
+        val target = selected?.let { project.find(it) } as? TextLayer
+            ?: project.texts.lastOrNull { it.visibleAt(positionMs) }
+        if (target == null) return toast("اول یک متن بساز و روی نوارش بزن")
+        remember()
+        project = project.replace(target.copy(motion = kind))
+        textMotionPanel(target.id)
+    }
+
+    private fun textMotionPanel(id: Long) {
+        val layer = project.texts.find { it.id == id } ?: return
+        pause()
+        closePanel()
+        selected = id
+        timeline.selected = id
+        if (!layer.visibleAt(positionMs)) seek(layer.atMs)
+        openPanel(dp(230))
+        fun edit(change: (TextLayer) -> TextLayer) {
+            val current = project.find(id) as? TextLayer ?: return
+            project = project.replace(change(current))
+            updatePreview()
+        }
+        val actions = LinearLayout(this)
+        actions.addSpaced(button("تأیید ✓", primary = true) { closePanel() })
+        actions.addSpaced(button("▶ پیش‌نمایش") {
+            val current = project.find(id) ?: return@button
+            playRange(current.atMs, current.endMs)
+        })
+        panel.addView(actions)
+        cards(TextMotion.names, layer.motion, { if (it == 0) Card.none() else Card.textMotion(it) }) { k ->
+            edit { it.copy(motion = k) }
+        }
+        slider("شدت", 0, 100, (layer.motionPower * 100).roundToInt()) { v -> edit { it.copy(motionPower = v / 100f) } }
+        slider("سرعت", 0, 100, (layer.motionSpeed * 100).roundToInt()) { v -> edit { it.copy(motionSpeed = v / 100f) } }
     }
 
     private fun playRange(from: Long, to: Long) {
@@ -1089,7 +1180,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun sourceTime(index: Int): Long {
         val clip = project.clips[index]
-        val local = ((positionMs - project.startOf(index)) * clip.speed).toLong()
+        val local = clip.srcFromLocal(positionMs - project.startOf(index))
         return (clip.startMs + local).coerceIn(clip.startMs, clip.endMs)
     }
 
@@ -1294,10 +1385,12 @@ class MainActivity : AppCompatActivity() {
         var at = 0L
         for (clip in project.clips) {
             val last = result.lastOrNull()
-            if (last != null && last.uri == clip.uri && last.to == clip.startMs && last.speed == clip.speed) {
-                result[result.lastIndex] = Segment(last.uri, last.from, clip.endMs, last.speed, last.atMs)
+            if (last != null && last.clip.velocity == 0 && clip.velocity == 0 && last.uri == clip.uri &&
+                last.to == clip.startMs && last.speed == clip.speed
+            ) {
+                result[result.lastIndex] = Segment(last.uri, last.from, clip.endMs, last.speed, last.atMs, last.clip)
             } else {
-                result += Segment(clip.uri, clip.startMs, clip.endMs, clip.speed, at)
+                result += Segment(clip.uri, clip.startMs, clip.endMs, clip.speed, at, clip)
             }
             at += clip.lengthMs
         }
@@ -1307,7 +1400,8 @@ class MainActivity : AppCompatActivity() {
     private fun seekVideo() {
         val index = segments.indexOfLast { it.atMs <= positionMs }.coerceAtLeast(0)
         val segment = segments.getOrNull(index) ?: return
-        val local = ((positionMs - segment.atMs) * segment.speed).toLong()
+        val local = if (segment.clip.velocity != 0) segment.clip.srcFromLocal(positionMs - segment.atMs)
+        else ((positionMs - segment.atMs) * segment.speed).toLong()
         player.seekTo(index, local.coerceIn(0, maxOf(0, segment.to - segment.from - 1)))
     }
 
@@ -1338,8 +1432,9 @@ class MainActivity : AppCompatActivity() {
         val index = player.currentMediaItemIndex
         val segment = segments.getOrNull(index)
         if (segment != null) {
-            if (player.playbackParameters.speed != segment.speed) {
-                player.playbackParameters = PlaybackParameters(segment.speed, segment.speed)
+            val wanted = if (segment.clip.velocity != 0) segment.clip.speedAt(positionMs - segment.atMs) else segment.speed
+            if (abs(player.playbackParameters.speed - wanted) > 0.01f) {
+                player.playbackParameters = PlaybackParameters(wanted, wanted)
             }
             project.clips.getOrNull(project.indexAt(positionMs))?.let {
                 if (player.volume != it.volume) player.volume = it.volume
@@ -1352,8 +1447,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         if (positionMs < project.videoMs && player.playbackState != Player.STATE_ENDED && segment != null) {
-            positionMs = (segment.atMs + (player.currentPosition / segment.speed).toLong())
-                .coerceIn(0, project.videoMs)
+            val inside = if (segment.clip.velocity != 0) segment.clip.localFromSrc(player.currentPosition)
+            else (player.currentPosition / segment.speed).toLong()
+            positionMs = (segment.atMs + inside).coerceIn(0, project.videoMs)
         } else {
             // Past the end of the video the clock keeps going for songs and layers
             positionMs = maxOf(positionMs, project.videoMs) + passed
@@ -1425,8 +1521,48 @@ class MainActivity : AppCompatActivity() {
         mover.translationY = key.y * height
         updateSwipe(index, outWidth, outHeight, width, height)
         updateEffects()
+        applyTransitionLook()
 
         updateLayers(outWidth, width, height, scale)
+    }
+
+    /** Shake, spin and glitch cuts move the whole picture, as in the export. */
+    private fun applyTransitionLook() {
+        var rotation = 0f
+        var scale = 1f
+        var moveX = 0f
+        var moveY = 0f
+        var alpha = 1f
+        val index = project.indexAt(positionMs)
+        val clip = project.clips[index]
+        val p = if (index > 0 && clip.transition >= 6 && positionMs <= project.videoMs) {
+            Transitions.progress(clip, positionMs - project.startOf(index))
+        } else null
+        if (p != null) {
+            val bump = sin(p * 3.14159f)
+            when (clip.transition) {
+                6 -> {
+                    scale = 1 + 0.2f * bump
+                    moveX = sin(p * 47) * 0.05f * bump * screen.width
+                    moveY = kotlin.math.cos(p * 61) * 0.05f * bump * screen.height
+                }
+                7 -> {
+                    rotation = Math.toDegrees((if (p < 0.5f) p * p * 12.566f else -(1 - p) * (1 - p) * 12.566f).toDouble()).toFloat()
+                    scale = 1 + 1.2f * bump
+                }
+                else -> {
+                    val step = (p * 9).toInt()
+                    moveX = ((step * 37 % 11) - 5) / 5f * 0.15f * bump * screen.width
+                    alpha = 1 - 0.25f * bump * (step % 2)
+                }
+            }
+        }
+        videoGroup.rotation = rotation
+        videoGroup.scaleX = scale
+        videoGroup.scaleY = scale
+        videoGroup.translationX = moveX
+        videoGroup.translationY = moveY
+        videoGroup.alpha = alpha
     }
 
     private fun updateEffects() {
@@ -1454,9 +1590,9 @@ class MainActivity : AppCompatActivity() {
         resize(fxLayer, size.width, size.height)
         fxLayer.rotation = texture.rotation
         var picture: Bitmap? = null
-        if ((state.glow > 0f || state.glitch > 0f) && texture.isAvailable && size.width > 8) {
-            val w = size.width / 4
-            val h = maxOf(2, size.height / 4)
+        if (state.needsPicture && texture.isAvailable && size.width > 8) {
+            val w = size.width / 3
+            val h = maxOf(2, size.height / 3)
             val reuse = fxPicture?.takeIf { it.width == w && it.height == h }
                 ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { fxPicture = it }
             picture = texture.getBitmap(reuse)
@@ -1494,7 +1630,7 @@ class MainActivity : AppCompatActivity() {
         val clip = project.clips[index]
         val previous = project.clips.getOrNull(index - 1)
         val p = if (previous == null) null else Transitions.progress(clip, positionMs - project.startOf(index))
-        if (previous == null || p == null) {
+        if (previous == null || p == null || (clip.transition >= 6 && p >= 0.5f)) {
             swipeView.visibility = View.GONE
             return
         }
@@ -1531,12 +1667,15 @@ class MainActivity : AppCompatActivity() {
             val h: Int
             if (item is TextLayer) {
                 // Only the look redraws the picture, not position, time or animation
+                val shown = if (item.id == editingId && !playing) item.content else TextMotion.shown(item, positionMs)
                 val drawn = item.copy(
-                    x = 0f, y = 0f, atMs = 0, endMs = 0, fromMs = 0, animIn = 0, animOut = 0, keys = emptyList()
+                    content = shown, x = 0f, y = 0f, atMs = 0, endMs = 0, fromMs = 0, animIn = 0, animOut = 0,
+                    keys = emptyList(), motion = 0, motionPower = 0f, motionSpeed = 0f,
+                    inMs = 0, inPower = 0f, outMs = 0, outPower = 0f
                 ) to outWidth
                 if (drawn != holder.drawn) {
                     holder.drawn = drawn
-                    view.setImageBitmap(TextRender.bitmap(this, item, outWidth))
+                    view.setImageBitmap(TextRender.bitmap(this, item.copy(content = shown), outWidth))
                 }
                 val bitmap: Bitmap = (view.drawable as BitmapDrawable).bitmap
                 w = (bitmap.width * scale).toInt()

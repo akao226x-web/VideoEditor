@@ -229,7 +229,7 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
             paint.color = Color.WHITE
             for (key in clip.keyframes) {
                 if (key.timeMs < clip.startMs || key.timeMs > clip.endMs) continue
-                val kx = left + (key.timeMs - clip.startMs) / clip.speed * pxPerMs
+                val kx = left + clip.localFromSrc(key.timeMs - clip.startMs) * pxPerMs
                 canvas.save()
                 canvas.rotate(45f, kx, videoBottom - 10 * dp)
                 canvas.drawRect(kx - 5 * dp, videoBottom - 15 * dp, kx + 5 * dp, videoBottom - 5 * dp, paint)

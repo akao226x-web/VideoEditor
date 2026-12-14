@@ -3,7 +3,9 @@ package com.example.videoeditor
 import android.content.Context
 import android.graphics.*
 import android.media.MediaMetadataRetriever
+import kotlin.math.PI
 import kotlin.math.pow
+import kotlin.math.sin
 
 /** Where a text or overlay is drawn at one moment. */
 data class Pose(val x: Float, val y: Float, val zoom: Float, val alpha: Float = 1f)
@@ -28,7 +30,8 @@ object Animations {
         if (item !is TextLayer) return pose
         fun length(ms: Int) = minOf(ms.toLong(), (item.endMs - item.atMs) / 2).coerceAtLeast(1)
         pose = apply(pose, item.animIn, (time - item.atMs).toFloat() / length(item.inMs), item.inPower)
-        return apply(pose, item.animOut, (item.endMs - time).toFloat() / length(item.outMs), item.outPower)
+        pose = apply(pose, item.animOut, (item.endMs - time).toFloat() / length(item.outMs), item.outPower)
+        return TextMotion.apply(item, time, pose)
     }
 
     /** progress is 0 when the text is fully gone and 1 when it has arrived. */
@@ -49,15 +52,70 @@ object Animations {
     }
 }
 
+/** Looping motions of a text. Preview and export both use this. */
+object TextMotion {
+    val names = listOf("بدون", "تایپ", "ضربان", "موج", "لرزش", "چشمک")
+
+    /** The part of the text that is visible; the typing motion shows it letter by letter. */
+    fun shown(layer: TextLayer, time: Long): String {
+        if (layer.motion != 1) return layer.content
+        val count = ((time - layer.atMs) / 1000f * (3 + layer.motionSpeed * 20)).toInt() + 1
+        return layer.content.take(count.coerceAtLeast(1))
+    }
+
+    fun apply(layer: TextLayer, time: Long, pose: Pose): Pose {
+        if (layer.motion < 2) return pose
+        val t = (time - layer.atMs) / 1000f * (1 + layer.motionSpeed * 5) * 2 * PI.toFloat()
+        val power = layer.motionPower
+        return when (layer.motion) {
+            2 -> pose.copy(zoom = pose.zoom * (1 + power * 0.25f * (0.5f + 0.5f * sin(t))))
+            3 -> pose.copy(y = pose.y + sin(t) * power * 0.03f)
+            4 -> pose.copy(
+                x = pose.x + sin(t * 7) * power * 0.012f,
+                y = pose.y + kotlin.math.cos(t * 9 + 1) * power * 0.012f
+            )
+            else -> pose.copy(alpha = pose.alpha * (0.35f + 0.65f * (0.5f + 0.5f * sin(t * 2))))
+        }
+    }
+}
+
+/** Speed ramps inside a piece of video. Every curve has an average of 1, so the length stays the same. */
+object Velocity {
+    val names = listOf("بدون", "آرام-سریع", "سریع-آرام", "شروع آرام", "پایان آرام", "ضربه‌ای")
+    private val cache = HashMap<Int, FloatArray>()
+
+    fun profile(kind: Int): FloatArray = cache.getOrPut(kind) {
+        val raw = FloatArray(16) { i ->
+            val t = (i + 0.5f) / 16
+            val s = sin(PI.toFloat() * t)
+            when (kind) {
+                1 -> 0.3f + 2.8f * s * s
+                2 -> 3.1f - 2.8f * s * s
+                3 -> 0.3f + 2.8f * t
+                4 -> 3.1f - 2.8f * t
+                5 -> if (i % 4 < 2) 0.3f else 2.2f
+                else -> 1f
+            }
+        }
+        val mean = raw.average().toFloat()
+        FloatArray(16) { raw[it] / mean }
+    }
+}
+
 /** A quick swipe that joins a clip to the one before it. */
 object Transitions {
-    val names = listOf("بدون", "کشیدن به بالا", "کشیدن به پایین", "کشیدن به چپ", "کشیدن به راست")
+    val names = listOf(
+        "بدون", "کشیدن به بالا", "کشیدن به پایین", "کشیدن به چپ", "کشیدن به راست",
+        "بلور سوایپ", "لرزش", "چرخش", "گلیچ"
+    )
     /** Movement of the old picture, as fractions of the frame (y grows downwards). */
     fun direction(kind: Int): Pair<Float, Float> = when (kind) {
         1 -> 0f to -1f
         2 -> 0f to 1f
         3 -> -1f to 0f
-        else -> 1f to 0f
+        4 -> 1f to 0f
+        5 -> -1f to 0f
+        else -> 0f to 0f
     }
 
     /** 0..1 while the swipe runs, null otherwise. sinceCut is measured from the start of the new clip. */

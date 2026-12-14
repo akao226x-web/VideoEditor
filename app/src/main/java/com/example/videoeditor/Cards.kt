@@ -71,7 +71,28 @@ class Card(
         /** Two pictures pushing each other. */
         fun transition(kind: Int): (Canvas, Float, Float, Paint) -> Unit = { canvas, side, phase, paint ->
             if (kind == 0) nothing(canvas, side, paint)
-            else {
+            else if (kind >= 5) {
+                val bump = sin(phase.coerceAtMost(1f) * 3.14159f)
+                val newer = phase >= 0.5f
+                canvas.save()
+                if (kind == 6) canvas.translate(sin(phase * 30) * side * 0.08f * bump, kotlin.math.cos(phase * 37) * side * 0.08f * bump)
+                if (kind == 7) canvas.rotate(phase * phase * 360f, side / 2, side / 2)
+                paint.color = if (newer) Color.rgb(30, 160, 170) else DEEP
+                canvas.drawRect(0f, 0f, side, side, paint)
+                paint.color = Color.WHITE
+                paint.textSize = side / 3
+                paint.textAlign = Paint.Align.CENTER
+                canvas.drawText(if (newer) "۲" else "۱", side / 2, side * 0.62f, paint)
+                if (kind == 5) {
+                    paint.color = Color.argb((160 * bump).toInt(), 255, 255, 255)
+                    for (i in 1..4) canvas.drawRect(0f, side * i / 5f - 1.5f, side, side * i / 5f + 1.5f, paint)
+                }
+                if (kind == 8) {
+                    paint.color = Color.argb((200 * bump).toInt(), 230, 40, 110)
+                    for (i in 0..2) canvas.drawRect(side * 0.15f * i, side * (0.15f + 0.3f * i), side, side * (0.22f + 0.3f * i), paint)
+                }
+                canvas.restore()
+            } else {
                 val (dx, dy) = Transitions.direction(kind)
                 val p = phase * phase * (3 - 2 * phase)
                 fun picture(shift: Float, color: Int, letter: String) {
@@ -87,6 +108,60 @@ class Card(
                 picture(p, DEEP, "۱")
                 picture(p - 1, Color.rgb(30, 160, 170), "۲")
             }
+        }
+
+        fun none(): (Canvas, Float, Float, Paint) -> Unit = { canvas, side, _, paint -> nothing(canvas, side, paint) }
+
+        /** Bars show the speed of the video from the start to the end of the piece. */
+        fun velocity(kind: Int): (Canvas, Float, Float, Paint) -> Unit = { canvas, side, phase, paint ->
+            val profile = Velocity.profile(kind)
+            val top = profile.max()
+            val now = (phase.coerceAtMost(0.99f) * 16).toInt()
+            for (i in 0 until 16) {
+                val h = side * 0.78f * profile[i] / top
+                val x = side * (0.06f + i * 0.055f)
+                paint.color = if (i == now) BLUE else DEEP
+                canvas.drawRect(x, side * 0.9f - h, x + side * 0.04f, side * 0.9f, paint)
+            }
+        }
+
+        fun textMotion(kind: Int): (Canvas, Float, Float, Paint) -> Unit = { canvas, side, phase, paint ->
+            val t = phase * 6.28f
+            var x = side / 2
+            var y = side / 2 + side * 0.1f
+            var scale = 1f
+            var alpha = 255
+            var text = "متن نمونه"
+            when (kind) {
+                1 -> text = text.take(1 + (phase * 8).toInt())
+                2 -> scale = 1 + 0.25f * (0.5f + 0.5f * sin(t))
+                3 -> y += sin(t) * side * 0.08f
+                4 -> {
+                    x += sin(t * 7) * side * 0.04f
+                    y += kotlin.math.cos(t * 9) * side * 0.04f
+                }
+                else -> alpha = (90 + 165 * (0.5f + 0.5f * sin(t * 2))).toInt()
+            }
+            paint.color = BLUE
+            paint.alpha = alpha
+            paint.textSize = side * 0.28f
+            paint.textAlign = Paint.Align.CENTER
+            paint.isFakeBoldText = true
+            canvas.save()
+            canvas.scale(scale, scale, x, y)
+            canvas.drawText(text, x, y, paint)
+            canvas.restore()
+        }
+
+        fun aspect(index: Int): (Canvas, Float, Float, Paint) -> Unit = { canvas, side, _, paint ->
+            val pair = ASPECTS.getOrNull(index - 1)
+            val ratio = if (pair == null) 0.8f else pair.first.toFloat() / pair.second
+            val w = if (ratio >= 1) side * 0.7f else side * 0.7f * ratio
+            val h = if (ratio >= 1) side * 0.7f / ratio else side * 0.7f
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = side / 20
+            paint.color = BLUE
+            canvas.drawRect((side - w) / 2, (side - h) / 2, (side + w) / 2, (side + h) / 2, paint)
         }
 
         fun textAnimation(kind: Int, leaving: Boolean): (Canvas, Float, Float, Paint) -> Unit =
@@ -148,6 +223,44 @@ class Card(
                         side * 0.68f, side * 0.32f, radius, Color.argb(230, 255, 250, 200), 0, Shader.TileMode.CLAMP
                     )
                     canvas.drawCircle(side * 0.68f, side * 0.32f, radius, paint)
+                }
+                FX_RGB -> {
+                    scene(0f, 0f, Color.rgb(50, 60, 90), Color.WHITE, Color.rgb(30, 60, 90))
+                    val o = side * 0.05f * (0.5f + 0.5f * sin(phase * 6))
+                    paint.color = Color.argb(170, 255, 0, 0)
+                    canvas.drawCircle(side * 0.68f - o, side * 0.32f, side * 0.13f, paint)
+                    paint.color = Color.argb(170, 0, 255, 255)
+                    canvas.drawCircle(side * 0.68f + o, side * 0.32f, side * 0.13f, paint)
+                }
+                FX_RADIAL -> {
+                    scene(0f, 0f, sky, sun, hill)
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = side / 40
+                    paint.color = Color.argb(150, 255, 255, 255)
+                    for (i in 0 until 14) {
+                        val a = i * 0.4488f
+                        val near = side * (0.12f + 0.1f * phase)
+                        canvas.drawLine(
+                            side / 2 + kotlin.math.cos(a) * near, side / 2 + sin(a) * near,
+                            side / 2 + kotlin.math.cos(a) * side, side / 2 + sin(a) * side, paint
+                        )
+                    }
+                }
+                FX_DIRECTIONAL -> {
+                    scene(0f, 0f, sky, sun, hill)
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = side / 40
+                    paint.color = Color.argb(150, 255, 255, 255)
+                    for (i in 1..7) {
+                        val shift = side * ((phase + i * 0.3f) % 1f)
+                        canvas.drawLine(shift - side * 0.4f, side * i / 8f, shift, side * i / 8f, paint)
+                    }
+                }
+                FX_DISPLACE -> for (i in 0 until 10) {
+                    canvas.save()
+                    canvas.clipRect(0f, side * i / 10f, side, side * (i + 1) / 10f)
+                    scene(sin(i * 0.9f + phase * 6) * side * 0.07f, 0f, sky, sun, hill)
+                    canvas.restore()
                 }
                 else -> {
                     scene(0f, 0f, sky, sun, hill)

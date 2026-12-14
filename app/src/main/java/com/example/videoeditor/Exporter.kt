@@ -45,7 +45,7 @@ class Exporter(private val context: Context, private val project: Project) {
     private val width = size.first
     private val height = size.second
     private val retrievers = HashMap<Long, MediaMetadataRetriever>()
-    private val textPictures = HashMap<Long, Bitmap>()
+    private val textPictures = HashMap<Pair<Long, String>, Bitmap>()
     private val stillPictures = HashMap<Long, Bitmap>()
     private val empty = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
 
@@ -124,7 +124,12 @@ class Exporter(private val context: Context, private val project: Project) {
         var swipe: BitmapOverlay? = null
         if (previous != null && clip.transition != 0) {
             effects += swipeIn(clip)
-            swipe = swipeOut(clip, Transitions.lastFrame(context, previous, width, height, project.fxAt(at - 1).gray))
+            val old = swipeOut(clip, Transitions.lastFrame(context, previous, width, height, project.fxAt(at - 1).gray))
+            if (clip.transition >= 5) {
+                // These cuts lay the old picture over the new one, then a shader treats both together
+                effects += OverlayEffect(listOf(old))
+                effects += TransitionEffect(clip)
+            } else swipe = old
         }
         if (project.effects.any { it.atMs < at + clip.lengthMs && it.endMs > at }) {
             effects += FxEffect(project, at)
@@ -133,13 +138,27 @@ class Exporter(private val context: Context, private val project: Project) {
 
         val builder = EditedMediaItem.Builder(clip.toMediaItem())
             .setEffects(Effects(gain(clip.volume), effects))
-        if (clip.speed != 1f) {
-            builder.setSpeed(object : SpeedProvider {
-                override fun getSpeed(timeUs: Long) = clip.speed
-                override fun getNextSpeedChangeTimeUs(timeUs: Long) = C.TIME_UNSET
-            })
-        }
+        if (clip.speed != 1f || clip.velocity != 0) builder.setSpeed(speedProvider(clip))
         return builder.build()
+    }
+
+    private fun speedProvider(clip: Clip): SpeedProvider {
+        if (clip.velocity == 0) return object : SpeedProvider {
+            override fun getSpeed(timeUs: Long) = clip.speed
+            override fun getNextSpeedChangeTimeUs(timeUs: Long) = C.TIME_UNSET
+        }
+        val profile = Velocity.profile(clip.velocity)
+        val span = (clip.endMs - clip.startMs) * 1000L
+        // Source time (in microseconds from the start of the piece) at which each of the 16 steps begins
+        val edges = LongArray(17) { j -> ((0 until j).sumOf { profile[it].toDouble() } / 16 * span).toLong() }
+        fun step(timeUs: Long) = edges.indexOfLast { it <= timeUs }.coerceIn(0, 15)
+        return object : SpeedProvider {
+            override fun getSpeed(timeUs: Long) = profile[step(timeUs)] * clip.speed
+            override fun getNextSpeedChangeTimeUs(timeUs: Long): Long {
+                val j = step(timeUs)
+                return if (j < 15) edges[j + 1] else C.TIME_UNSET
+            }
+        }
     }
 
     private fun keyframes(clip: Clip, aspect: Float): MatrixTransformation {
@@ -147,7 +166,7 @@ class Exporter(private val context: Context, private val project: Project) {
         var firstUs = C.TIME_UNSET
         return MatrixTransformation { timeUs ->
             if (firstUs == C.TIME_UNSET) firstUs = timeUs
-            val sourceMs = clip.startMs + ((timeUs - firstUs) / 1000 * clip.speed).toLong()
+            val sourceMs = clip.startMs + clip.srcFromLocal((timeUs - firstUs) / 1000)
             val key = clip.transformAt(sourceMs)
             Matrix().apply {
                 postScale(key.zoom * aspect, key.zoom)
@@ -181,6 +200,9 @@ class Exporter(private val context: Context, private val project: Project) {
             override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
                 if (firstUs == C.TIME_UNSET) firstUs = presentationTimeUs
                 val p = Transitions.progress(clip, (presentationTimeUs - firstUs) / 1000) ?: return hidden
+                if (clip.transition >= 6) {
+                    return if (p < 0.5f) StaticOverlaySettings.Builder().build() else hidden
+                }
                 return StaticOverlaySettings.Builder()
                     .setBackgroundFrameAnchor(dx * p, -dy * p)
                     .setOverlayFrameAnchor(-dx * p, dy * p)
@@ -200,8 +222,10 @@ class Exporter(private val context: Context, private val project: Project) {
             layers += layer(overlay, from) { time -> overlayPicture(overlay, time, w, h) }
         }
         project.texts.filter { inRange(it) }.forEach { text ->
-            val picture = textPictures.getOrPut(text.id) { TextRender.bitmap(context, text, width) }
-            layers += layer(text, from) { picture }
+            layers += layer(text, from) { time ->
+                val shown = TextMotion.shown(text, time)
+                textPictures.getOrPut(text.id to shown) { TextRender.bitmap(context, text.copy(content = shown), width) }
+            }
         }
         // One overlay effect can hold only a limited number of pictures
         for (group in layers.chunked(8)) effects += OverlayEffect(group)

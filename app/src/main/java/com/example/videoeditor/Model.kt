@@ -29,7 +29,9 @@ data class Clip(
     val transition: Int = 0,
     val transitionMs: Int = 300,
     /** 0..1: how sharply the swipe accelerates. */
-    val transitionPower: Float = 0.35f
+    val transitionPower: Float = 0.35f,
+    /** Speed ramp inside the piece, see Velocity. The length of the piece does not change. */
+    val velocity: Int = 0
 ) {
     /** Length on the timeline, after the speed change. */
     val lengthMs: Long get() = ((endMs - startMs) / speed).toLong()
@@ -39,6 +41,40 @@ data class Clip(
         keyframes.lastOrNull { it.timeMs <= sourceMs + 20 } ?: base
 
     val isTransformed: Boolean get() = keyframes.isNotEmpty() || base != Keyframe(0)
+
+    /** Source time, counted from startMs, that has been played after localMs of the piece. */
+    fun srcFromLocal(localMs: Long): Long {
+        if (velocity == 0 || endMs <= startMs) return (localMs * speed).toLong()
+        val prof = Velocity.profile(velocity)
+        val f = (localMs.toFloat() / lengthMs.coerceAtLeast(1)).coerceIn(0f, 1f) * 16
+        val i = f.toInt().coerceAtMost(15)
+        var acc = 0f
+        for (j in 0 until i) acc += prof[j]
+        acc += prof[i] * (f - i)
+        return (acc / 16f * (endMs - startMs)).toLong()
+    }
+
+    /** The other way round: how far into the piece a source time (from startMs) is reached. */
+    fun localFromSrc(srcMs: Long): Long {
+        if (velocity == 0 || endMs <= startMs) return (srcMs / speed).toLong()
+        val prof = Velocity.profile(velocity)
+        val target = (srcMs.toFloat() / (endMs - startMs)).coerceIn(0f, 1f) * 16
+        var j = 0
+        var acc = 0f
+        while (j < 15 && acc + prof[j] < target) {
+            acc += prof[j]
+            j++
+        }
+        val frac = ((target - acc) / prof[j]).coerceIn(0f, 1f)
+        return ((j + frac) / 16f * lengthMs).toLong()
+    }
+
+    /** Playback speed of the source at this moment of the piece. */
+    fun speedAt(localMs: Long): Float {
+        if (velocity == 0) return speed
+        val i = (localMs.toFloat() / lengthMs.coerceAtLeast(1) * 16).toInt().coerceIn(0, 15)
+        return Velocity.profile(velocity)[i] * speed
+    }
 }
 
 /** Something that sits on the timeline from atMs to endMs. */
@@ -110,7 +146,11 @@ data class TextLayer(
     val inMs: Int = 500,
     val inPower: Float = 0.4f,
     val outMs: Int = 500,
-    val outPower: Float = 0.4f
+    val outPower: Float = 0.4f,
+    /** Looping text motion, see TextMotion. */
+    val motion: Int = 0,
+    val motionPower: Float = 0.5f,
+    val motionSpeed: Float = 0.5f
 ) : Timed {
     override fun withKeys(keys: List<Keyframe>) = copy(keys = keys)
     override val limitMs: Long get() = Long.MAX_VALUE
@@ -163,7 +203,9 @@ data class Project(
     val sounds: List<Sound> = emptyList(),
     val texts: List<TextLayer> = emptyList(),
     val overlays: List<Overlay> = emptyList(),
-    val effects: List<Fx> = emptyList()
+    val effects: List<Fx> = emptyList(),
+    /** 0 keeps the size of the first video; otherwise an entry of ASPECTS. */
+    val aspect: Int = 0
 ) {
     val videoMs: Long get() = clips.sumOf { it.lengthMs }
 
@@ -209,6 +251,11 @@ data class Project(
 
     /** Output size, taken from the first clip with its short side set to 720. */
     fun canvasSize(): Pair<Int, Int> {
+        ASPECTS.getOrNull(aspect - 1)?.let { (a, b) ->
+            val w = if (a >= b) 720 * a / b else 720
+            val h = if (a >= b) 720 else 720 * b / a
+            return w / 2 * 2 to h / 2 * 2
+        }
         val first = clips.firstOrNull() ?: return 1280 to 720
         val turned = first.rotation % 180 != 0
         val w = if (turned) first.height else first.width
@@ -217,6 +264,9 @@ data class Project(
         return (w * scale / 2).toInt() * 2 to (h * scale / 2).toInt() * 2
     }
 }
+
+val ASPECTS = listOf(9 to 16, 16 to 9, 1 to 1, 4 to 5, 3 to 4)
+val ASPECT_NAMES = listOf("اصلی", "9:16", "16:9", "1:1", "4:5", "3:4")
 
 private var lastId = 0L
 
