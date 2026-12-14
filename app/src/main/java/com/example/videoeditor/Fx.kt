@@ -221,8 +221,15 @@ class FxLayer(context: Context) : View(context) {
         if (state.glitch > 0f) {
             canvas.drawColor(Color.BLACK)
             val bands = state.bandsAt(time)
+            paint.colorFilter = gray
             for (i in 0 until 8) {
                 val part = Rect(0, source.height * i / 8, source.width, source.height * (i + 1) / 8)
+                if (gray != null) {
+                    // Black and white leaves no colours to split
+                    val shift = bands[i] * width
+                    canvas.drawBitmap(source, part, RectF(shift, height * i / 8f, width + shift, height * (i + 1) / 8f), paint)
+                    continue
+                }
                 channelPaints.forEachIndexed { channel, channelPaint ->
                     val shift = (bands[i] + (channel - 1) * state.split) * width
                     canvas.drawBitmap(
@@ -236,10 +243,6 @@ class FxLayer(context: Context) : View(context) {
             for (spread in listOf(0f, width * 0.012f, width * 0.025f)) {
                 canvas.drawBitmap(source, null, RectF(all).apply { inset(-spread, -spread) }, glowPaint)
             }
-        }
-        if (gray != null && state.glitch > 0f) {
-            paint.colorFilter = gray
-            canvas.drawBitmap(source, null, all, paint)
         }
     }
 }
