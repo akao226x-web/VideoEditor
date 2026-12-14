@@ -814,9 +814,9 @@ class MainActivity : AppCompatActivity() {
         caption.visibility = if (layer == null) View.GONE else View.VISIBLE
         if (layer == null) return
         // Position does not change the picture, so dragging does not redraw it
-        val key = layer.copy(x = 0f, y = 0f) to outWidth
-        if (key != captionKey) {
-            captionKey = key
+        val drawn = layer.copy(x = 0f, y = 0f) to outWidth
+        if (drawn != captionKey) {
+            captionKey = drawn
             caption.setImageBitmap(TextRender.bitmap(this, layer, outWidth))
         }
         val bitmap = (caption.drawable as BitmapDrawable).bitmap
