@@ -65,7 +65,7 @@ class TimelineView(
 
             val rect = RectF(left + dp, top, right - dp, bottom)
             paint.style = Paint.Style.FILL
-            paint.color = Color.rgb(60, 60, 68)
+            paint.color = Color.rgb(30, 40, 54)
             canvas.drawRect(rect, paint)
 
             val tile = bottom - top
@@ -83,7 +83,7 @@ class TimelineView(
             }
             canvas.restore()
 
-            paint.color = Color.YELLOW
+            paint.color = Color.rgb(159, 216, 255)
             for (key in clip.keyframes) {
                 if (key.timeMs < clip.startMs || key.timeMs > clip.endMs) continue
                 val kx = left + (key.timeMs - clip.startMs) / clip.speed * pxPerMs
@@ -103,7 +103,7 @@ class TimelineView(
 
         if (project.music != null && project.clips.isNotEmpty()) {
             paint.style = Paint.Style.FILL
-            paint.color = Color.rgb(30, 160, 120)
+            paint.color = Color.rgb(70, 130, 180)
             val left = middle - positionMs * pxPerMs
             canvas.drawRect(left, bottom + 6 * dp, left + project.lengthMs * pxPerMs, bottom + 22 * dp, paint)
         }

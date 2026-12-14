@@ -2,9 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application
         android:label="@string/app_name"
-        android:icon="@android:drawable/ic_menu_slideshow"
+        android:icon="@drawable/ic_cut"
         android:supportsRtl="true"
-        android:theme="@style/Theme.Material3.Dark.NoActionBar">
+        android:theme="@style/Theme.VideoEditor">
         <activity
             android:name=".MainActivity"
             android:exported="true"

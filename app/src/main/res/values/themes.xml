@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.VideoEditor" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">#9FD8FF</item>
+        <item name="colorOnPrimary">#05080C</item>
+        <item name="colorAccent">#9FD8FF</item>
+        <item name="colorSurface">#141A23</item>
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:statusBarColor">#07090D</item>
+        <item name="android:navigationBarColor">#07090D</item>
+    </style>
+</resources>

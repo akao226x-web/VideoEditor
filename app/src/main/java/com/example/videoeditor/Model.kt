@@ -22,30 +22,37 @@ data class Clip(
     val volume: Float = 1f,
     val rotation: Int = 0,
     val gray: Boolean = false,
-    val keyframes: List<Keyframe> = emptyList()
+    val keyframes: List<Keyframe> = emptyList(),
+    /** Position and zoom before the first keyframe. */
+    val base: Keyframe = Keyframe(0)
 ) {
     /** Length on the timeline, after the speed change. */
     val lengthMs: Long get() = ((endMs - startMs) / speed).toLong()
 
-    fun transformAt(sourceMs: Long): Keyframe {
-        if (keyframes.isEmpty()) return Keyframe(sourceMs)
-        val after = keyframes.indexOfFirst { it.timeMs >= sourceMs }
-        if (after == 0) return keyframes.first()
-        if (after < 0) return keyframes.last()
-        val a = keyframes[after - 1]
-        val b = keyframes[after]
-        val f = (sourceMs - a.timeMs).toFloat() / (b.timeMs - a.timeMs)
-        fun mix(from: Float, to: Float) = from + (to - from) * f
-        return Keyframe(sourceMs, mix(a.zoom, b.zoom), mix(a.x, b.x), mix(a.y, b.y), mix(a.angle, b.angle))
-    }
+    /** Each keyframe holds its values until the next one. */
+    fun transformAt(sourceMs: Long): Keyframe =
+        keyframes.lastOrNull { it.timeMs <= sourceMs + 20 } ?: base
+
+    val isTransformed: Boolean get() = keyframes.isNotEmpty() || base != Keyframe(0)
 }
+
+/** x and y are the centre of the text as a fraction of the frame; size is in output pixels. */
+data class TextLayer(
+    val content: String,
+    val color: Int = -1,
+    val background: Int = 0x99000000.toInt(),
+    val x: Float = 0.5f,
+    val y: Float = 0.82f,
+    val size: Float = 56f,
+    val font: Int = 0
+)
 
 data class Project(
     val clips: List<Clip> = emptyList(),
     val music: Uri? = null,
     val musicDurationMs: Long = 0,
     val musicVolume: Float = 0.8f,
-    val text: String = ""
+    val text: TextLayer? = null
 ) {
     val lengthMs: Long get() = clips.sumOf { it.lengthMs }
 
