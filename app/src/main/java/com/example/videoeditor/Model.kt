@@ -39,6 +39,7 @@ data class Clip(
 /** x and y are the centre of the text as a fraction of the frame; size is in output pixels. */
 data class TextLayer(
     val content: String,
+    val id: Long = 0,
     val color: Int = -1,
     val background: Int = 0x99000000.toInt(),
     val x: Float = 0.5f,
@@ -52,7 +53,7 @@ data class Project(
     val music: Uri? = null,
     val musicDurationMs: Long = 0,
     val musicVolume: Float = 0.8f,
-    val text: TextLayer? = null
+    val texts: List<TextLayer> = emptyList()
 ) {
     val lengthMs: Long get() = clips.sumOf { it.lengthMs }
 

@@ -23,6 +23,7 @@ import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
 import android.widget.*
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.OptIn
@@ -61,8 +62,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var screen: FrameLayout
     private lateinit var mover: FrameLayout
     private lateinit var texture: TextureView
-    private lateinit var caption: ImageView
-    private var captionKey: Pair<TextLayer, Int>? = null
+    private class Caption(val view: ImageView, var drawn: Pair<TextLayer, Int>? = null)
+    private val captions = HashMap<Long, Caption>()
+    private var editingId: Long? = null
+    private var selectedId: Long? = null
+    private lateinit var editChip: TextView
+    private lateinit var loading: TextView
+    private lateinit var effectsSheet: LinearLayout
+    private var waveformUri: Uri? = null
+    private var started = false
     private lateinit var timeLabel: TextView
     private lateinit var playButton: ImageView
     private lateinit var timeline: TimelineView
@@ -97,7 +105,20 @@ class MainActivity : AppCompatActivity() {
         musicPlayer = ExoPlayer.Builder(this).build()
         musicPlayer.repeatMode = Player.REPEAT_MODE_ONE
         project = Store.load(this)
+        positionMs = Store.loadPosition(this).coerceIn(0, project.lengthMs)
+        Media.cleanUp(this, project)
         buildUi()
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                when {
+                    transformer != null -> {}
+                    effectsSheet.visibility == View.VISIBLE -> closeEffects()
+                    panelScroll.visibility == View.VISIBLE -> closePanel()
+                    // Leave the app running, so nothing is lost
+                    else -> moveTaskToBack(true)
+                }
+            }
+        })
         player.setVideoTextureView(texture)
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
@@ -150,12 +171,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(8), dp(4), dp(8), dp(4))
         }
         top.addSpaced(button("خروجی", primary = true) { export() })
-        timeLabel = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            textDirection = View.TEXT_DIRECTION_LTR
-        }
-        top.addView(timeLabel, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        top.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         top.addSpaced(button("پروژه جدید") { newProject() })
         column.addView(top)
 
@@ -169,10 +185,8 @@ class MainActivity : AppCompatActivity() {
         }
         mover = FrameLayout(this)
         texture = TextureView(this)
-        caption = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY }
         mover.addView(texture, FrameLayout.LayoutParams(0, 0, Gravity.CENTER))
         screen.addView(mover, MATCH_PARENT, MATCH_PARENT)
-        screen.addView(caption, FrameLayout.LayoutParams(0, 0, Gravity.TOP or Gravity.LEFT))
         stage.addView(screen, FrameLayout.LayoutParams(0, 0, Gravity.CENTER))
         playButton = ImageView(this).apply {
             setImageResource(R.drawable.ic_play)
@@ -181,11 +195,32 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { togglePlay() }
         }
         stage.addView(playButton, FrameLayout.LayoutParams(dp(64), dp(64), Gravity.CENTER))
+        editChip = button("✎ ویرایش متن", primary = true) {
+            selectedId?.let { textPanel(it) }
+        }
+        editChip.visibility = View.GONE
+        stage.addView(editChip, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        loading = TextView(this).apply {
+            text = "در حال وارد کردن…"
+            setTextColor(Color.WHITE)
+            background = rounded(0xEE141A23.toInt())
+            setPadding(dp(16), dp(10), dp(16), dp(10))
+            visibility = View.GONE
+        }
+        stage.addView(loading, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         stage.setOnTouchListener { _, event -> onStageTouch(event) }
         stage.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
             if (r - l != or - ol || b - t != ob - ot) stage.post { updatePreview() }
         }
         column.addView(stage, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+
+        timeLabel = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            gravity = Gravity.CENTER
+            textDirection = View.TEXT_DIRECTION_LTR
+        }
+        column.addView(timeLabel, MATCH_PARENT, WRAP_CONTENT)
 
         timeline = TimelineView(this) { time ->
             pause()
@@ -193,7 +228,7 @@ class MainActivity : AppCompatActivity() {
             seek(time)
         }
         timeline.layoutDirection = View.LAYOUT_DIRECTION_LTR
-        column.addView(timeline, MATCH_PARENT, dp(96))
+        column.addView(timeline, MATCH_PARENT, dp(132))
 
         panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -230,6 +265,29 @@ class MainActivity : AppCompatActivity() {
             transformer = null
             setBusy(false)
         })
+        effectsSheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(dp(16), dp(12), dp(16), dp(16))
+            background = rounded(0xFF101720.toInt(), 24)
+            isClickable = true
+            visibility = View.GONE
+        }
+        val header = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        header.addView(TextView(this).apply {
+            text = "افکت‌ها"
+            textSize = 18f
+            setTextColor(Color.WHITE)
+        }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        header.addView(button("بستن ✕") { closeEffects() })
+        effectsSheet.addView(header)
+        effectsSheet.addView(TextView(this).apply {
+            text = "به‌زودی…"
+            setTextColor(0xFF8FA6BC.toInt())
+            gravity = Gravity.CENTER
+        }, MATCH_PARENT, MATCH_PARENT)
+        root.addView(effectsSheet, FrameLayout.LayoutParams(MATCH_PARENT, 0, Gravity.BOTTOM))
+
         root.addView(busy, MATCH_PARENT, MATCH_PARENT)
         setContentView(root)
     }
@@ -262,7 +320,8 @@ class MainActivity : AppCompatActivity() {
         tool(R.drawable.ic_cut, "برش") { split() }
         tool(R.drawable.ic_delete, "حذف") { deleteClip() }
         tool(R.drawable.ic_key, "کی‌فریم") { toggleKeyframe() }
-        tool(R.drawable.ic_text, "متن") { textTool() }
+        tool(R.drawable.ic_text, "متن") { if (currentIndex() != null) textDialog(null) }
+        tool(R.drawable.ic_effect, "افکت") { openEffects() }
         tool(R.drawable.ic_music, "آهنگ") { chooseMusic() }
         tool(R.drawable.ic_volume, "صدا") { volumePanel() }
         tool(R.drawable.ic_speed, "سرعت") { speedPanel() }
@@ -287,9 +346,33 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun closePanel() {
-        if (panelScroll.visibility == View.VISIBLE) Store.save(this, project)
+        val wasOpen = panelScroll.visibility == View.VISIBLE
         panelScroll.visibility = View.GONE
         toolbar.visibility = View.VISIBLE
+        editingId = null
+        hideChip()
+        if (wasOpen) {
+            Store.save(this, project)
+            updatePreview()
+        }
+    }
+
+    private fun hideChip() {
+        selectedId = null
+        editChip.visibility = View.GONE
+    }
+
+    private fun openEffects() {
+        val height = (effectsSheet.parent as View).height / 2
+        effectsSheet.layoutParams = effectsSheet.layoutParams.also { it.height = height }
+        effectsSheet.visibility = View.VISIBLE
+        effectsSheet.translationY = height.toFloat()
+        effectsSheet.animate().translationY(0f).setDuration(250).withEndAction(null).start()
+    }
+
+    private fun closeEffects() {
+        effectsSheet.animate().translationY(effectsSheet.height.toFloat()).setDuration(200)
+            .withEndAction { effectsSheet.visibility = View.GONE }.start()
     }
 
     private fun slider(label: String, min: Int, max: Int, value: Int, onChange: (Int) -> Unit) {
@@ -327,6 +410,7 @@ class MainActivity : AppCompatActivity() {
         if (project.music != null) {
             slider("صدای آهنگ (٪)", 0, 100, (project.musicVolume * 100).roundToInt()) { v ->
                 project = project.copy(musicVolume = v / 100f)
+                timeline.project = project
             }
         }
         panel.addView(button("تأیید ✓", primary = true) { closePanel() })
@@ -406,7 +490,7 @@ class MainActivity : AppCompatActivity() {
             startSpread = hypot(dx, dy).coerceAtLeast(1f)
             startTurn = Math.toDegrees(atan2(dy, dx).toDouble()).toFloat()
         }
-        startText = project.text
+        startText = project.texts.find { it.id == editingId }
         val index = project.indexAt(positionMs)
         startVideo = project.clips[index].transformAt(sourceTime(index))
     }
@@ -419,9 +503,7 @@ class MainActivity : AppCompatActivity() {
                     pause()
                     return false
                 }
-                val x = e.x - screen.left - caption.x
-                val y = e.y - screen.top - caption.y
-                onText = project.text != null && x in 0f..caption.width.toFloat() && y in 0f..caption.height.toFloat()
+                onText = editingId != null && textAt(e) == editingId
                 moved = false
                 anchor(e)
             }
@@ -429,12 +511,28 @@ class MainActivity : AppCompatActivity() {
             MotionEvent.ACTION_POINTER_UP -> anchor(e, e.actionIndex)
             MotionEvent.ACTION_MOVE -> drag(e)
             MotionEvent.ACTION_UP -> {
+                val tapped = textAt(e)
                 if (moved) Store.save(this, project)
-                else if (onText) textPanel()
+                else if (editingId != null) {}
+                else if (tapped != null) {
+                    // Confirmed text is locked; tapping it only offers to edit
+                    selectedId = tapped
+                    editChip.visibility = View.VISIBLE
+                } else if (selectedId != null) hideChip()
                 else togglePlay()
             }
         }
         return true
+    }
+
+    /** The id of the topmost text under the finger. */
+    private fun textAt(e: MotionEvent): Long? {
+        val x = e.x - screen.left
+        val y = e.y - screen.top
+        return project.texts.lastOrNull {
+            val view = captions[it.id]?.view ?: return@lastOrNull false
+            x - view.translationX in 0f..view.width.toFloat() && y - view.translationY in 0f..view.height.toFloat()
+        }?.id
     }
 
     private fun drag(e: MotionEvent) {
@@ -459,13 +557,13 @@ class MainActivity : AppCompatActivity() {
         val moveY = (cy - startY) / screen.height
         val text = startText
         if (onText && text != null) {
-            project = project.copy(
-                text = text.copy(
+            editText {
+                text.copy(
                     x = (text.x + moveX).coerceIn(0f, 1f),
                     y = (text.y + moveY).coerceIn(0f, 1f),
                     size = (text.size * zoom).coerceIn(24f, 220f)
                 )
-            )
+            }
         } else {
             setTransform(
                 project.indexAt(positionMs),
@@ -482,33 +580,33 @@ class MainActivity : AppCompatActivity() {
 
     // ---------- Text ----------
 
-    private fun textTool() {
-        if (currentIndex() == null) return
-        if (project.text == null) textDialog() else textPanel()
-    }
-
-    private fun textDialog() {
-        val input = EditText(this).apply { setText(project.text?.content.orEmpty()) }
+    /** With no id a new text is added. */
+    private fun textDialog(id: Long?) {
+        val old = project.texts.find { it.id == id }
+        val input = EditText(this).apply { setText(old?.content.orEmpty()) }
         AlertDialog.Builder(this)
-            .setTitle("متن روی ویدیو")
+            .setTitle(if (old == null) "متن جدید" else "ویرایش متن")
             .setView(input)
             .setPositiveButton("تأیید") { _, _ ->
                 val content = input.text.toString().trim()
+                if (content.isEmpty()) return@setPositiveButton
                 remember()
+                // New texts start a little higher each time so they do not hide each other
+                val layer = old?.copy(content = content)
+                    ?: TextLayer(content, System.currentTimeMillis(), y = 0.82f - (project.texts.size % 6) * 0.12f)
                 project = project.copy(
-                    text = if (content.isEmpty()) null
-                    else (project.text ?: TextLayer(content)).copy(content = content)
+                    texts = if (old == null) project.texts + layer
+                    else project.texts.map { if (it.id == layer.id) layer else it }
                 )
-                updatePreview()
                 Store.save(this, project)
-                if (project.text != null) textPanel()
+                textPanel(layer.id)
             }
             .setNegativeButton("انصراف", null)
             .show()
     }
 
     private fun editText(edit: (TextLayer) -> TextLayer) {
-        project = project.copy(text = project.text?.let(edit))
+        project = project.copy(texts = project.texts.map { if (it.id == editingId) edit(it) else it })
         updatePreview()
     }
 
@@ -540,18 +638,21 @@ class MainActivity : AppCompatActivity() {
         setOnClickListener { action() }
     }
 
-    private fun textPanel() {
-        val layer = project.text ?: return
+    private fun textPanel(id: Long) {
+        val layer = project.texts.find { it.id == id } ?: return
         pause()
+        hideChip()
+        editingId = id
         remember()
         openPanel(dp(230))
         val actions = LinearLayout(this)
-        actions.addSpaced(button("تأیید ✓", primary = true) { closePanel() })
-        actions.addSpaced(button("ویرایش متن") { closePanel(); textDialog() })
+        actions.addSpaced(button("تأیید ✓", primary = true) {
+            closePanel()
+            toast("متن ثابت شد. برای تغییر، روی آن بزن")
+        })
+        actions.addSpaced(button("ویرایش متن") { closePanel(); textDialog(id) })
         actions.addSpaced(button("حذف متن") {
-            editText { it }
-            project = project.copy(text = null)
-            updatePreview()
+            project = project.copy(texts = project.texts.filter { it.id != id })
             closePanel()
         })
         panel.addView(actions)
@@ -563,6 +664,7 @@ class MainActivity : AppCompatActivity() {
         panel.addView(label("رنگ پس‌زمینه"))
         strip((listOf(0, 0x99000000.toInt()) + COLORS).map { c -> swatch(c) { editText { it.copy(background = c) } } })
         panel.addView(label("فونت"))
+        updatePreview()
         strip(TextRender.fontNames.mapIndexed { i, name ->
             button(name) { editText { it.copy(font = i) } }.apply { typeface = TextRender.typeface(this@MainActivity, i) }
         })
@@ -632,22 +734,24 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun addVideo(uri: Uri) {
-        Store.keepAccess(this, uri)
+        loading.visibility = View.VISIBLE
         thread {
+            val local = Media.import(this, uri)
             val retriever = MediaMetadataRetriever()
             val clip = runCatching {
-                retriever.setDataSource(this, uri)
+                retriever.setDataSource(this, local!!)
                 fun read(key: Int) = retriever.extractMetadata(key)!!.toInt()
                 var width = read(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
                 var height = read(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)
                 val turn = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)
                 if (turn == "90" || turn == "270") width = height.also { height = width }
                 val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong()
-                Clip(uri, duration, width, height)
+                Clip(local, duration, width, height)
             }.getOrNull()
             runCatching { retriever.release() }
             runOnUiThread {
-                if (clip == null) toast("این ویدیو خوانده نشد")
+                loading.visibility = View.GONE
+                if (clip == null) toast("این ویدیو وارد نشد. حافظه‌ی گوشی را بررسی کن")
                 else {
                     // Show the new clip straight away
                     positionMs = project.lengthMs
@@ -683,15 +787,33 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun addMusic(uri: Uri) {
-        Store.keepAccess(this, uri)
-        val retriever = MediaMetadataRetriever()
-        val duration = runCatching {
-            retriever.setDataSource(this, uri)
-            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong()
-        }.getOrDefault(0L)
-        runCatching { retriever.release() }
-        if (duration <= 0) return toast("این آهنگ خوانده نشد")
-        change(project.copy(music = uri, musicDurationMs = duration))
+        loading.visibility = View.VISIBLE
+        thread {
+            val local = Media.import(this, uri)
+            val retriever = MediaMetadataRetriever()
+            val duration = runCatching {
+                retriever.setDataSource(this, local!!)
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)!!.toLong()
+            }.getOrDefault(0L)
+            runCatching { retriever.release() }
+            runOnUiThread {
+                loading.visibility = View.GONE
+                if (local == null || duration <= 0) toast("این آهنگ وارد نشد")
+                else change(project.copy(music = local, musicDurationMs = duration))
+            }
+        }
+    }
+
+    private fun loadWaveform() {
+        val uri = project.music
+        if (uri == waveformUri) return
+        waveformUri = uri
+        timeline.waveform = null
+        if (uri == null) return
+        thread {
+            val peaks = runCatching { Media.waveform(this, uri) }.getOrDefault(FloatArray(1))
+            runOnUiThread { if (waveformUri == uri) timeline.waveform = peaks }
+        }
     }
 
     // ---------- Preview ----------
@@ -701,6 +823,7 @@ class MainActivity : AppCompatActivity() {
         pause()
         timeline.project = project
         Store.save(this, project)
+        loadWaveform()
         player.setMediaItems(project.clips.map { it.toMediaItem() })
         player.prepare()
         val music = project.music
@@ -776,7 +899,7 @@ class MainActivity : AppCompatActivity() {
     /** Lays out the preview the same way the exported video will look. */
     private fun updatePreview() {
         timeline.positionMs = positionMs
-        timeLabel.text = "${clock(positionMs)} / ${clock(project.lengthMs)}"
+        timeLabel.text = "${clock(positionMs)}  /  ${clock(project.lengthMs)}"
         playButton.visibility = if (player.playWhenReady || project.clips.isEmpty()) View.GONE else View.VISIBLE
         screen.visibility = if (project.clips.isEmpty()) View.INVISIBLE else View.VISIBLE
         if (project.clips.isEmpty() || stage.width == 0) return
@@ -810,21 +933,33 @@ class MainActivity : AppCompatActivity() {
         mover.translationX = key.x * width
         mover.translationY = key.y * height
 
-        val layer = project.text
-        caption.visibility = if (layer == null) View.GONE else View.VISIBLE
-        if (layer == null) return
-        // Position does not change the picture, so dragging does not redraw it
-        val drawn = layer.copy(x = 0f, y = 0f) to outWidth
-        if (drawn != captionKey) {
-            captionKey = drawn
-            caption.setImageBitmap(TextRender.bitmap(this, layer, outWidth))
+        updateCaptions(outWidth, width, height, scale)
+    }
+
+    private fun updateCaptions(outWidth: Int, width: Int, height: Int, scale: Float) {
+        val ids = project.texts.map { it.id }.toSet()
+        captions.keys.filter { it !in ids }.forEach { screen.removeView(captions.remove(it)!!.view) }
+        for (layer in project.texts) {
+            val caption = captions.getOrPut(layer.id) {
+                val view = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY }
+                screen.addView(view, FrameLayout.LayoutParams(0, 0, Gravity.TOP or Gravity.LEFT))
+                Caption(view)
+            }
+            // Position does not change the picture, so dragging does not redraw it
+            val drawn = layer.copy(x = 0f, y = 0f) to outWidth
+            if (drawn != caption.drawn) {
+                caption.drawn = drawn
+                caption.view.setImageBitmap(TextRender.bitmap(this, layer, outWidth))
+            }
+            val bitmap = (caption.view.drawable as BitmapDrawable).bitmap
+            val textWidth = (bitmap.width * scale).toInt()
+            val textHeight = (bitmap.height * scale).toInt()
+            resize(caption.view, textWidth, textHeight)
+            caption.view.translationX = layer.x * width - textWidth / 2f
+            caption.view.translationY = layer.y * height - textHeight / 2f
+            caption.view.foreground =
+                if (layer.id == editingId) GradientDrawable().apply { setStroke(dp(1), ACCENT) } else null
         }
-        val bitmap = (caption.drawable as BitmapDrawable).bitmap
-        val textWidth = (bitmap.width * scale).toInt()
-        val textHeight = (bitmap.height * scale).toInt()
-        resize(caption, textWidth, textHeight)
-        caption.translationX = layer.x * width - textWidth / 2f
-        caption.translationY = layer.y * height - textHeight / 2f
     }
 
     private fun resize(view: View, width: Int, height: Int) {
@@ -930,9 +1065,17 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this, message, Toast.LENGTH_LONG).show()
     }
 
+    override fun onStart() {
+        super.onStart()
+        // Coming back to the app: reload the players so the picture is not left blank
+        if (started && transformer == null) refresh()
+        started = true
+    }
+
     override fun onStop() {
         super.onStop()
         Store.save(this, project)
+        Store.savePosition(this, positionMs)
         pause()
     }
 

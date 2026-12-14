@@ -39,8 +39,8 @@ object Exporter {
 
     fun composition(context: Context, project: Project): Composition {
         val (width, height) = project.canvasSize()
-        val text = project.text?.let { it to TextRender.bitmap(context, it, width) }
-        val items = project.clips.map { clip(it, text, width, height) }
+        val texts = project.texts.map { it to TextRender.bitmap(context, it, width) }
+        val items = project.clips.map { clip(it, texts, width, height) }
         // Declaring both track types makes Media3 fill clips without sound with silence
         val video = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_VIDEO))
             .addItems(items)
@@ -63,7 +63,7 @@ object Exporter {
     private fun gain(volume: Float): List<AudioProcessor> =
         listOf(GainProcessor(DefaultGainProvider.Builder(volume).build()))
 
-    private fun clip(clip: Clip, text: Pair<TextLayer, Bitmap>?, width: Int, height: Int): EditedMediaItem {
+    private fun clip(clip: Clip, texts: List<Pair<TextLayer, Bitmap>>, width: Int, height: Int): EditedMediaItem {
         val effects = mutableListOf<Effect>()
         if (clip.rotation != 0) {
             // Media3 rotates counter-clockwise
@@ -74,11 +74,14 @@ object Exporter {
         effects += Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT)
         if (clip.gray) effects += RgbFilter.createGrayscaleFilter()
         if (clip.isTransformed) effects += keyframes(clip, width.toFloat() / height)
-        text?.let { (layer, bitmap) ->
-            val settings = StaticOverlaySettings.Builder()
-                .setBackgroundFrameAnchor(layer.x * 2 - 1, 1 - layer.y * 2)
-                .build()
-            effects += OverlayEffect(listOf(BitmapOverlay.createStaticBitmapOverlay(bitmap, settings)))
+        // One overlay effect can hold only a limited number of pictures
+        for (group in texts.chunked(8)) {
+            effects += OverlayEffect(group.map { (layer, bitmap) ->
+                val settings = StaticOverlaySettings.Builder()
+                    .setBackgroundFrameAnchor(layer.x * 2 - 1, 1 - layer.y * 2)
+                    .build()
+                BitmapOverlay.createStaticBitmapOverlay(bitmap, settings)
+            })
         }
 
         val builder = EditedMediaItem.Builder(clip.toMediaItem())

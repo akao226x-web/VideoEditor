@@ -1,7 +1,6 @@
 package com.example.videoeditor
 
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
@@ -10,11 +9,11 @@ import org.json.JSONObject
 object Store {
     private fun prefs(context: Context) = context.getSharedPreferences("project", Context.MODE_PRIVATE)
 
-    fun keepAccess(context: Context, uri: Uri) {
-        runCatching {
-            context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
+    fun savePosition(context: Context, position: Long) {
+        prefs(context).edit().putLong("position", position).apply()
     }
+
+    fun loadPosition(context: Context) = prefs(context).getLong("position", 0)
 
     private fun key(k: Keyframe) = JSONArray()
         .put(k.timeMs).put(k.zoom.toDouble()).put(k.x.toDouble()).put(k.y.toDouble()).put(k.angle.toDouble())
@@ -42,13 +41,15 @@ object Store {
             .put("musicDuration", project.musicDurationMs)
             .put("musicVolume", project.musicVolume.toDouble())
         project.music?.let { json.put("music", it.toString()) }
-        project.text?.let {
-            json.put(
-                "text", JSONObject().put("content", it.content).put("color", it.color)
+        val texts = JSONArray()
+        project.texts.forEach {
+            texts.put(
+                JSONObject().put("id", it.id).put("content", it.content).put("color", it.color)
                     .put("background", it.background).put("x", it.x.toDouble()).put("y", it.y.toDouble())
                     .put("size", it.size.toDouble()).put("font", it.font)
             )
         }
+        json.put("texts", texts)
         prefs(context).edit().putString("json", json.toString()).apply()
     }
 
@@ -71,16 +72,17 @@ object Store {
             )
         }.filter { readable(context, it.uri) }
         val music = if (json.has("music")) Uri.parse(json.getString("music")) else null
-        val text = json.optJSONObject("text")?.let {
+        val list = json.getJSONArray("texts")
+        val texts = (0 until list.length()).map { list.getJSONObject(it) }.map {
             TextLayer(
-                it.getString("content"), it.getInt("color"), it.getInt("background"),
+                it.getString("content"), it.getLong("id"), it.getInt("color"), it.getInt("background"),
                 it.getDouble("x").toFloat(), it.getDouble("y").toFloat(),
                 it.getDouble("size").toFloat(), it.getInt("font")
             )
         }
         Project(
             clips, music?.takeIf { readable(context, it) }, json.getLong("musicDuration"),
-            json.getDouble("musicVolume").toFloat(), text
+            json.getDouble("musicVolume").toFloat(), texts
         )
     }.getOrDefault(Project())
 }
