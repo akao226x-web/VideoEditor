@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.videoeditor"
         minSdk = 29
         targetSdk = 36
-        versionCode = 5
-        versionName = "5.0"
+        versionCode = 6
+        versionName = "6.0"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

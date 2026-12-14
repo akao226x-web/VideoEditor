@@ -56,7 +56,7 @@ class Exporter(private val context: Context, private val project: Project) {
     }
 
     fun composition(): Composition {
-        val items = project.clips.mapIndexed { i, clip -> clipItem(clip, project.startOf(i)) }.toMutableList()
+        val items = project.clips.mapIndexed { i, clip -> clipItem(clip, project.startOf(i), project.clips.getOrNull(i - 1)) }.toMutableList()
         // A black picture fills the time where songs or layers outlast the video
         val tail = project.lengthMs - project.videoMs
         if (tail > 50) items += blackItem(project.videoMs, tail)
@@ -66,20 +66,32 @@ class Exporter(private val context: Context, private val project: Project) {
             .addItems(items)
             .build()
         val sequences = mutableListOf(video)
-        project.sounds.forEach { sequences += audio(it.uri, it, it.volume) }
+        project.sounds.forEach { sound ->
+            sequences += audio(sound.uri, sound) { sound.volumeAt(it) }
+        }
         project.overlays.filter { it.isVideo && it.hasSound }
-            .forEach { sequences += audio(it.uri, it, it.volume) }
+            .forEach { overlay -> sequences += audio(overlay.uri, overlay) { overlay.volume } }
         return Composition.Builder(sequences).build()
     }
 
-    private fun audio(uri: Uri, item: Timed, volume: Float): EditedMediaItemSequence {
+    private fun audio(uri: Uri, item: Timed, volume: (Long) -> Float): EditedMediaItemSequence {
         val edited = EditedMediaItem.Builder(clipped(uri, item.fromMs, item.fromMs + item.endMs - item.atMs))
             .setRemoveVideo(true)
-            .setEffects(Effects(gain(volume), emptyList()))
+            .setEffects(Effects(listOf(GainProcessor(changingGain(item, volume))), emptyList()))
             .build()
         val builder = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
         if (item.atMs > 0) builder.addGap(item.atMs * 1000)
         return builder.addItem(edited).build()
+    }
+
+    /** Volume that follows the keyframes; the time starts where this piece starts. */
+    private fun changingGain(item: Timed, volume: (Long) -> Float) = object : GainProcessor.GainProvider {
+        override fun getGainFactorAtSamplePosition(samplePosition: Long, sampleRate: Int): Float =
+            volume(item.atMs + samplePosition * 1000 / sampleRate).coerceIn(0f, 1f)
+
+        override fun isUnityUntil(samplePosition: Long, sampleRate: Int): Long =
+            if (getGainFactorAtSamplePosition(samplePosition, sampleRate) == 1f) samplePosition + 1
+            else C.TIME_UNSET
     }
 
     private fun gain(volume: Float): List<AudioProcessor> =
@@ -93,14 +105,14 @@ class Exporter(private val context: Context, private val project: Project) {
         val effects = mutableListOf<Effect>(
             Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT)
         )
-        addLayers(effects, at, at + length, 1f)
+        addLayers(effects, at, at + length, null)
         return EditedMediaItem.Builder(item)
             .setFrameRate(30)
             .setEffects(Effects(emptyList(), effects))
             .build()
     }
 
-    private fun clipItem(clip: Clip, at: Long): EditedMediaItem {
+    private fun clipItem(clip: Clip, at: Long, previous: Clip?): EditedMediaItem {
         val effects = mutableListOf<Effect>()
         if (clip.rotation != 0) {
             // Media3 rotates counter-clockwise
@@ -111,7 +123,12 @@ class Exporter(private val context: Context, private val project: Project) {
         effects += Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT)
         if (clip.gray) effects += RgbFilter.createGrayscaleFilter()
         if (clip.isTransformed) effects += keyframes(clip, width.toFloat() / height)
-        addLayers(effects, at, at + clip.lengthMs, clip.speed)
+        var swipe: BitmapOverlay? = null
+        if (previous != null && clip.transition != 0) {
+            effects += swipeIn(clip)
+            swipe = swipeOut(clip, Transitions.lastFrame(context, previous, width, height))
+        }
+        addLayers(effects, at, at + clip.lengthMs, swipe)
 
         val builder = EditedMediaItem.Builder(clip.toMediaItem())
             .setEffects(Effects(gain(clip.volume), effects))
@@ -140,27 +157,56 @@ class Exporter(private val context: Context, private val project: Project) {
         }
     }
 
+    /** The new picture slides in behind the old one. */
+    private fun swipeIn(clip: Clip): MatrixTransformation {
+        val (dx, dy) = Transitions.direction(clip.transition)
+        var firstUs = C.TIME_UNSET
+        return MatrixTransformation { timeUs ->
+            if (firstUs == C.TIME_UNSET) firstUs = timeUs
+            val p = Transitions.progress(clip, (timeUs - firstUs) / 1000) ?: 1f
+            Matrix().apply { postTranslate(dx * (p - 1) * 2, -dy * (p - 1) * 2) }
+        }
+    }
+
+    /** The last picture of the previous clip slides out. */
+    private fun swipeOut(clip: Clip, picture: Bitmap): BitmapOverlay {
+        val (dx, dy) = Transitions.direction(clip.transition)
+        val hidden = StaticOverlaySettings.Builder().setAlphaScale(0f).build()
+        return object : BitmapOverlay() {
+            private var firstUs = C.TIME_UNSET
+
+            override fun getBitmap(presentationTimeUs: Long): Bitmap = picture
+
+            override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
+                if (firstUs == C.TIME_UNSET) firstUs = presentationTimeUs
+                val p = Transitions.progress(clip, (presentationTimeUs - firstUs) / 1000) ?: return hidden
+                return StaticOverlaySettings.Builder()
+                    .setBackgroundFrameAnchor(dx * p, -dy * p)
+                    .setOverlayFrameAnchor(-dx * p, dy * p)
+                    .build()
+            }
+        }
+    }
+
     /** Pictures, videos and texts that are visible somewhere between from and to on the timeline. */
-    private fun addLayers(effects: MutableList<Effect>, from: Long, to: Long, speed: Float) {
+    private fun addLayers(effects: MutableList<Effect>, from: Long, to: Long, below: BitmapOverlay?) {
         fun inRange(item: Timed) = item.atMs < to && item.endMs > from
         val layers = mutableListOf<BitmapOverlay>()
+        if (below != null) layers += below
         project.overlays.filter { inRange(it) }.forEach { overlay ->
             val w = maxOf(2, (overlay.scale * width).toInt())
             val h = maxOf(2, w * overlay.height / overlay.width)
-            layers += layer(overlay, from, overlay.x, overlay.y) { time -> overlayPicture(overlay, time, w, h) }
+            layers += layer(overlay, from) { time -> overlayPicture(overlay, time, w, h) }
         }
         project.texts.filter { inRange(it) }.forEach { text ->
             val picture = textPictures.getOrPut(text.id) { TextRender.bitmap(context, text, width) }
-            layers += layer(text, from, text.x, text.y) { picture }
+            layers += layer(text, from) { picture }
         }
         // One overlay effect can hold only a limited number of pictures
         for (group in layers.chunked(8)) effects += OverlayEffect(group)
     }
 
-    private fun layer(
-        item: Timed, clipStart: Long, x: Float, y: Float, picture: (Long) -> Bitmap
-    ): BitmapOverlay {
-        val shown = StaticOverlaySettings.Builder().setBackgroundFrameAnchor(x * 2 - 1, 1 - y * 2).build()
+    private fun layer(item: Timed, clipStart: Long, picture: (Long) -> Bitmap): BitmapOverlay {
         val hidden = StaticOverlaySettings.Builder().setAlphaScale(0f).build()
         return object : BitmapOverlay() {
             private var firstUs = C.TIME_UNSET
@@ -175,8 +221,18 @@ class Exporter(private val context: Context, private val project: Project) {
                 return if (item.visibleAt(time)) picture(time) else empty
             }
 
-            override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings =
-                if (item.visibleAt(timeline(presentationTimeUs))) shown else hidden
+            override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
+                val time = timeline(presentationTimeUs)
+                if (!item.visibleAt(time)) return hidden
+                val pose = Animations.pose(item, time)
+                return StaticOverlaySettings.Builder()
+                    .setBackgroundFrameAnchor(
+                        (pose.x * 2 - 1).coerceIn(-1f, 1f), (1 - pose.y * 2).coerceIn(-1f, 1f)
+                    )
+                    .setScale(pose.zoom, pose.zoom)
+                    .setAlphaScale(pose.alpha)
+                    .build()
+            }
         }
     }
 

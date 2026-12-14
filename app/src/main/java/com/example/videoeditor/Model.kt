@@ -24,7 +24,9 @@ data class Clip(
     val gray: Boolean = false,
     val keyframes: List<Keyframe> = emptyList(),
     /** Position and zoom before the first keyframe. */
-    val base: Keyframe = Keyframe(0)
+    val base: Keyframe = Keyframe(0),
+    /** Swipe from the previous clip into this one, see Transitions. */
+    val transition: Int = 0
 ) {
     /** Length on the timeline, after the speed change. */
     val lengthMs: Long get() = ((endMs - startMs) / speed).toLong()
@@ -48,7 +50,24 @@ sealed interface Timed {
 
     fun retimed(at: Long, end: Long, from: Long, newId: Long = id): Timed
 
+    /** Keyframes. For a song, zoom holds the volume. */
+    val keys: List<Keyframe>
+
+    fun withKeys(keys: List<Keyframe>): Timed
+
     fun visibleAt(time: Long) = time >= atMs && time < endMs
+
+    /** The keyframe time that belongs to a moment on the timeline. */
+    fun localTime(time: Long) = fromMs + time - atMs
+
+    fun keyAt(time: Long): Keyframe? = keys.lastOrNull { it.timeMs <= localTime(time) + 20 }
+
+    /** Adds or replaces the keyframe at this moment. */
+    fun keyed(value: Keyframe, time: Long): Timed {
+        val local = localTime(time)
+        val others = keys.filter { kotlin.math.abs(it.timeMs - local) > 100 }
+        return withKeys((others + value.copy(timeMs = local)).sortedBy { it.timeMs })
+    }
 }
 
 data class Sound(
@@ -58,8 +77,11 @@ data class Sound(
     override val atMs: Long,
     override val endMs: Long,
     override val fromMs: Long = 0,
-    val volume: Float = 0.8f
+    val volume: Float = 0.8f,
+    override val keys: List<Keyframe> = emptyList()
 ) : Timed {
+    override fun withKeys(keys: List<Keyframe>) = copy(keys = keys)
+    fun volumeAt(time: Long): Float = keyAt(time)?.zoom ?: volume
     override fun retimed(at: Long, end: Long, from: Long, newId: Long) =
         copy(id = newId, atMs = at, endMs = end, fromMs = from)
 }
@@ -75,12 +97,18 @@ data class TextLayer(
     val x: Float = 0.5f,
     val y: Float = 0.82f,
     val size: Float = 56f,
-    val font: Int = 0
+    val font: Int = 0,
+    val stroke: Int = 0,
+    val glow: Boolean = false,
+    val animIn: Int = 0,
+    val animOut: Int = 0,
+    override val fromMs: Long = 0,
+    override val keys: List<Keyframe> = emptyList()
 ) : Timed {
-    override val fromMs: Long get() = 0
+    override fun withKeys(keys: List<Keyframe>) = copy(keys = keys)
     override val limitMs: Long get() = Long.MAX_VALUE
     override fun retimed(at: Long, end: Long, from: Long, newId: Long) =
-        copy(id = newId, atMs = at, endMs = end)
+        copy(id = newId, atMs = at, endMs = end, fromMs = from)
 }
 
 /** A picture or video on top of the main video. scale is its width as a fraction of the frame. */
@@ -98,10 +126,12 @@ data class Overlay(
     val x: Float = 0.5f,
     val y: Float = 0.4f,
     val scale: Float = 0.5f,
-    val volume: Float = 1f
+    val volume: Float = 1f,
+    override val keys: List<Keyframe> = emptyList()
 ) : Timed {
+    override fun withKeys(keys: List<Keyframe>) = copy(keys = keys)
     override fun retimed(at: Long, end: Long, from: Long, newId: Long) =
-        copy(id = newId, atMs = at, endMs = end, fromMs = if (isVideo) from else 0)
+        copy(id = newId, atMs = at, endMs = end, fromMs = from)
 }
 
 data class Project(

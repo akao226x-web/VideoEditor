@@ -33,6 +33,13 @@ object Store {
 
     private fun JSONObject.float(name: String) = getDouble(name).toFloat()
 
+    private fun keys(list: List<Keyframe>) = JSONArray().apply { list.forEach { put(key(it)) } }
+
+    private fun keys(o: JSONObject): List<Keyframe> {
+        val array = o.optJSONArray("keys") ?: return emptyList()
+        return (0 until array.length()).map { key(array.getJSONArray(it)) }
+    }
+
     fun save(context: Context, project: Project) {
         val clips = list(project.clips) { c ->
             JSONObject().put("uri", c.uri.toString()).put("duration", c.sourceDurationMs)
@@ -41,25 +48,27 @@ object Store {
                 .put("speed", c.speed.toDouble()).put("volume", c.volume.toDouble())
                 .put("rotation", c.rotation).put("gray", c.gray)
                 .put("keys", JSONArray().apply { c.keyframes.forEach { put(key(it)) } })
-                .put("base", key(c.base))
+                .put("base", key(c.base)).put("transition", c.transition)
         }
         val sounds = list(project.sounds) {
             JSONObject().put("id", it.id).put("uri", it.uri.toString()).put("limit", it.limitMs)
                 .put("at", it.atMs).put("end", it.endMs).put("from", it.fromMs)
-                .put("volume", it.volume.toDouble())
+                .put("volume", it.volume.toDouble()).put("keys", keys(it.keys))
         }
         val texts = list(project.texts) {
             JSONObject().put("id", it.id).put("content", it.content).put("at", it.atMs).put("end", it.endMs)
                 .put("color", it.color).put("background", it.background)
                 .put("x", it.x.toDouble()).put("y", it.y.toDouble())
                 .put("size", it.size.toDouble()).put("font", it.font)
+                .put("stroke", it.stroke).put("glow", it.glow).put("in", it.animIn).put("out", it.animOut)
+                .put("from", it.fromMs).put("keys", keys(it.keys))
         }
         val overlays = list(project.overlays) {
             JSONObject().put("id", it.id).put("uri", it.uri.toString()).put("video", it.isVideo)
                 .put("sound", it.hasSound).put("width", it.width).put("height", it.height)
                 .put("limit", it.limitMs).put("at", it.atMs).put("end", it.endMs).put("from", it.fromMs)
                 .put("x", it.x.toDouble()).put("y", it.y.toDouble())
-                .put("scale", it.scale.toDouble()).put("volume", it.volume.toDouble())
+                .put("scale", it.scale.toDouble()).put("volume", it.volume.toDouble()).put("keys", keys(it.keys))
         }
         val json = JSONObject().put("clips", clips).put("sounds", sounds)
             .put("texts", texts).put("overlays", overlays)
@@ -75,14 +84,14 @@ object Store {
                 o.getLong("start"), o.getLong("end"), o.float("speed"), o.float("volume"),
                 o.getInt("rotation"), o.getBoolean("gray"),
                 (0 until keys.length()).map { key(keys.getJSONArray(it)) },
-                key(o.getJSONArray("base"))
+                key(o.getJSONArray("base")), o.optInt("transition")
             )
         }
         val videoMs = clips.sumOf { it.lengthMs }
         var sounds = read(json, "sounds") {
             Sound(
                 it.getLong("id"), Uri.parse(it.getString("uri")), it.getLong("limit"),
-                it.getLong("at"), it.getLong("end"), it.getLong("from"), it.float("volume")
+                it.getLong("at"), it.getLong("end"), it.getLong("from"), it.float("volume"), keys(it)
             )
         }
         // Projects from version 4 had a single song
@@ -97,7 +106,9 @@ object Store {
                 it.getString("content"), it.getLong("id"),
                 it.optLong("at", 0), it.optLong("end", videoMs),
                 it.getInt("color"), it.getInt("background"),
-                it.float("x"), it.float("y"), it.float("size"), it.getInt("font")
+                it.float("x"), it.float("y"), it.float("size"), it.getInt("font"),
+                it.optInt("stroke"), it.optBoolean("glow"), it.optInt("in"), it.optInt("out"),
+                it.optLong("from"), keys(it)
             )
         }
         val overlays = read(json, "overlays") {
@@ -105,7 +116,7 @@ object Store {
                 it.getLong("id"), Uri.parse(it.getString("uri")), it.getBoolean("video"),
                 it.getBoolean("sound"), it.getInt("width"), it.getInt("height"), it.getLong("limit"),
                 it.getLong("at"), it.getLong("end"), it.getLong("from"),
-                it.float("x"), it.float("y"), it.float("scale"), it.float("volume")
+                it.float("x"), it.float("y"), it.float("scale"), it.float("volume"), keys(it)
             )
         }
         Project(clips, sounds, texts, overlays)

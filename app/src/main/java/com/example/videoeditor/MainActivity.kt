@@ -63,6 +63,10 @@ class MainActivity : AppCompatActivity() {
     private var selected: Long? = null
     private var editingId: Long? = null
     private var started = false
+    /** When previewing a cut, playback stops here. */
+    private var stopAt: Long? = null
+    private lateinit var swipeView: ImageView
+    private var swipeKey: Any? = null
 
     private lateinit var player: ExoPlayer
     /** One small player for the sound of every song and overlay video. */
@@ -103,9 +107,13 @@ class MainActivity : AppCompatActivity() {
         registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             if (uri != null) addVideo(uri)
         }
-    private val overlayPicker =
+    private val photoLayerPicker =
         registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-            if (uri != null) addOverlay(uri)
+            if (uri != null) addOverlay(uri, false)
+        }
+    private val videoLayerPicker =
+        registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+            if (uri != null) addOverlay(uri, true)
         }
     private val musicPicker =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -224,11 +232,7 @@ class MainActivity : AppCompatActivity() {
             textDirection = View.TEXT_DIRECTION_LTR
         }
         under.addView(timeLabel, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
-        val addLayer = roundButton(R.drawable.ic_layer) {
-            if (currentIndex() != null) overlayPicker.launch(
-                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-            )
-        }
+        val addLayer = roundButton(R.drawable.ic_layer) { chooseLayer() }
         under.addView(addLayer, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.RIGHT or Gravity.TOP))
         column.addView(under, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
             setMargins(dp(12), dp(2), dp(12), dp(4))
@@ -254,15 +258,17 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onEdit(item: Timed) {
-                project = project.replace(item)
-                timeline.project = project
+                val current = project.find(item.id) ?: return
+                project = project.replace(current.retimed(item.atMs, item.endMs, item.fromMs))
                 updatePreview()
             }
+
+            override fun onTransition(index: Int) = transitionPanel(index)
 
             override fun onEditEnd() = refresh()
         })
         timeline.layoutDirection = View.LAYOUT_DIRECTION_LTR
-        column.addView(timeline, MATCH_PARENT, dp(156))
+        column.addView(timeline, MATCH_PARENT, dp(176))
 
         panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -298,6 +304,11 @@ class MainActivity : AppCompatActivity() {
         texture = TextureView(this)
         mover.addView(texture, FrameLayout.LayoutParams(0, 0, Gravity.CENTER))
         screen.addView(mover, MATCH_PARENT, MATCH_PARENT)
+        swipeView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
+            visibility = View.GONE
+        }
+        screen.addView(swipeView, MATCH_PARENT, MATCH_PARENT)
         layers = FrameLayout(this)
         screen.addView(layers, MATCH_PARENT, MATCH_PARENT)
         stage.addView(screen, FrameLayout.LayoutParams(0, 0, Gravity.CENTER))
@@ -324,6 +335,21 @@ class MainActivity : AppCompatActivity() {
         stage.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
             if (r - l != or - ol || b - t != ob - ot) stage.post { updatePreview() }
         }
+    }
+
+    private fun chooseLayer() {
+        if (currentIndex() == null) return
+        AlertDialog.Builder(this)
+            .setTitle("چه چیزی روی ویدیو بیاید؟")
+            .setItems(arrayOf("عکس", "ویدیو")) { _, choice ->
+                if (choice == 0) photoLayerPicker.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+                else videoLayerPicker.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                )
+            }
+            .show()
     }
 
     private fun buildToolbar(): View {
@@ -484,9 +510,15 @@ class MainActivity : AppCompatActivity() {
         if (item is Sound) {
             remember()
             openPanel()
-            slider("صدای این تکه از آهنگ (٪)", 0, 100, (item.volume * 100).roundToInt()) { v ->
-                project = project.replace(item.copy(volume = v / 100f))
-                timeline.project = project
+            val shown = if (item.visibleAt(positionMs)) item.volumeAt(positionMs) else item.volume
+            slider("صدای این تکه از آهنگ (٪)", 0, 100, (shown * 100).roundToInt()) { v ->
+                val sound = project.find(item.id) as? Sound ?: return@slider
+                // With keyframes the slider sets the volume from the playhead on
+                project = project.replace(
+                    if (sound.keys.isEmpty() || !sound.visibleAt(positionMs)) sound.copy(volume = v / 100f)
+                    else sound.keyed(Keyframe(0, zoom = v / 100f), positionMs)
+                )
+                updatePreview()
             }
             done()
         } else if (item is Overlay && item.hasSound) {
@@ -521,7 +553,29 @@ class MainActivity : AppCompatActivity() {
 
     // ---------- Keyframes ----------
 
+    private fun toggleItemKeyframe(item: Timed) {
+        if (!item.visibleAt(positionMs)) return toast("خط سفید باید روی نوار انتخاب‌شده باشد")
+        val local = item.localTime(positionMs)
+        val others = item.keys.filter { abs(it.timeMs - local) > 150 }
+        remember()
+        if (others.size < item.keys.size) {
+            project = project.replace(item.withKeys(others))
+            toast("کی‌فریم حذف شد")
+        } else {
+            val value = if (item is Sound) Keyframe(0, zoom = item.volumeAt(positionMs))
+            else Animations.rest(item, positionMs).let { Keyframe(0, it.zoom, it.x, it.y) }
+            project = project.replace(item.keyed(value, positionMs))
+            toast(
+                if (item is Sound) "کی‌فریم صدا اضافه شد. با دکمه‌ی صدا مقدارش را تنظیم کن"
+                else "کی‌فریم اضافه شد. حالا با انگشت جابه‌جا یا بزرگ و کوچک کن"
+            )
+        }
+        updatePreview()
+        Store.save(this, project)
+    }
+
     private fun toggleKeyframe() {
+        selected?.let { project.find(it) }?.let { return toggleItemKeyframe(it) }
         val index = currentIndex() ?: return
         if (positionMs >= project.videoMs) return toast("خط سفید باید روی ویدیو باشد")
         val clip = project.clips[index]
@@ -611,7 +665,10 @@ class MainActivity : AppCompatActivity() {
                 }
                 // Text moves only while it is being edited; a selected overlay can always move
                 val under = layerAt(e)
-                held = under?.takeIf { it == editingId || (it == selected && project.find(it) is Overlay) }
+                held = under?.takeIf { id ->
+                    val item = project.find(id)
+                    id == editingId || (id == selected && (item is Overlay || item?.keys?.isNotEmpty() == true))
+                }
                 moved = false
                 anchor(e)
             }
@@ -652,20 +709,7 @@ class MainActivity : AppCompatActivity() {
         val moveX = (cx - startX) / screen.width
         val moveY = (cy - startY) / screen.height
         when (val item = startItem) {
-            is TextLayer -> project = project.replace(
-                item.copy(
-                    x = (item.x + moveX).coerceIn(0f, 1f),
-                    y = (item.y + moveY).coerceIn(0f, 1f),
-                    size = (item.size * zoom).coerceIn(24f, 220f)
-                )
-            )
-            is Overlay -> project = project.replace(
-                item.copy(
-                    x = (item.x + moveX).coerceIn(0f, 1f),
-                    y = (item.y + moveY).coerceIn(0f, 1f),
-                    scale = (item.scale * zoom).coerceIn(0.1f, 1.5f)
-                )
-            )
+            is TextLayer, is Overlay -> moveLayer(item, moveX, moveY, zoom)
             else -> setTransform(
                 project.indexAt(positionMs),
                 startVideo.copy(
@@ -676,6 +720,51 @@ class MainActivity : AppCompatActivity() {
                 )
             )
         }
+        updatePreview()
+    }
+
+    private fun moveLayer(item: Timed, moveX: Float, moveY: Float, zoom: Float) {
+        val pose = Animations.rest(item, positionMs)
+        val x = (pose.x + moveX).coerceIn(0f, 1f)
+        val y = (pose.y + moveY).coerceIn(0f, 1f)
+        project = project.replace(
+            when {
+                item.keys.isNotEmpty() && item.visibleAt(positionMs) ->
+                    item.keyed(Keyframe(0, (pose.zoom * zoom).coerceIn(0.2f, 5f), x, y), positionMs)
+                item is TextLayer -> item.copy(x = x, y = y, size = (item.size * zoom).coerceIn(24f, 220f))
+                item is Overlay -> item.copy(x = x, y = y, scale = (item.scale * zoom).coerceIn(0.1f, 1.5f))
+                else -> item
+            }
+        )
+    }
+
+    // ---------- Transitions ----------
+
+    private fun transitionPanel(index: Int) {
+        pause()
+        closePanel()
+        select(null)
+        remember()
+        openPanel()
+        panel.addView(label("افکت بین این دو ویدیو"))
+        strip(Transitions.names.mapIndexed { kind, name ->
+            button(name, primary = project.clips[index].transition == kind) {
+                replaceClip(index, project.clips[index].copy(transition = kind))
+                previewCut(index)
+            }
+        })
+        done()
+        seek(project.startOf(index))
+    }
+
+    private fun previewCut(index: Int) {
+        pause()
+        val cut = project.startOf(index)
+        seek(cut - 800)
+        stopAt = cut + 700
+        playing = true
+        lastTick = SystemClock.elapsedRealtime()
+        player.play()
         updatePreview()
     }
 
@@ -756,7 +845,7 @@ class MainActivity : AppCompatActivity() {
         editChip.visibility = View.GONE
         editingId = id
         remember()
-        openPanel(dp(200))
+        openPanel(dp(230))
         val actions = LinearLayout(this)
         actions.addSpaced(button("تأیید ✓", primary = true) {
             closePanel()
@@ -774,15 +863,100 @@ class MainActivity : AppCompatActivity() {
         panel.addView(label("با انگشت روی تصویر متن را جابه‌جا کن"))
         slider("اندازه", 24, 220, layer.size.roundToInt()) { v -> editText { it.copy(size = v.toFloat()) } }
 
+        panel.addView(label("استایل آماده"))
+        strip(STYLES.map { (name, style) -> button(name) { editText(style) } })
         panel.addView(label("رنگ متن"))
-        strip(COLORS.map { c -> swatch(c) { editText { it.copy(color = c) } } })
+        colorRow(listOf(), { it.color }) { c -> editText { it.copy(color = c) } }
         panel.addView(label("رنگ پس‌زمینه"))
-        strip((listOf(0, 0x99000000.toInt()) + COLORS).map { c -> swatch(c) { editText { it.copy(background = c) } } })
+        colorRow(listOf(0, 0x99000000.toInt()), { it.background }) { c -> editText { it.copy(background = c) } }
+        panel.addView(label("رنگ خط دور"))
+        colorRow(listOf(0), { it.stroke }) { c -> editText { it.copy(stroke = c) } }
         panel.addView(label("فونت"))
-        updatePreview()
         strip(TextRender.fontNames.mapIndexed { i, name ->
             button(name) { editText { it.copy(font = i) } }.apply { typeface = TextRender.typeface(this@MainActivity, i) }
         })
+        panel.addView(label("انیمیشن ورود"))
+        strip(Animations.inNames.mapIndexed { i, name ->
+            button(name) { editText { it.copy(animIn = i) }; showAnimation(id, false) }
+        })
+        panel.addView(label("انیمیشن خروج"))
+        strip(Animations.outNames.mapIndexed { i, name ->
+            button(name) { editText { it.copy(animOut = i) }; showAnimation(id, true) }
+        })
+        updatePreview()
+    }
+
+    private fun colorRow(extra: List<Int>, current: (TextLayer) -> Int, apply: (Int) -> Unit) {
+        val custom = button("＋ دلخواه") {
+            val now = project.texts.find { it.id == editingId }?.let(current) ?: -1
+            colorDialog(now, apply)
+        }
+        strip(listOf<View>(custom) + (extra + COLORS).map { c -> swatch(c) { apply(c) } })
+    }
+
+    /** Hue, saturation, brightness and opacity sliders with a sample of the result. */
+    private fun colorDialog(start: Int, apply: (Int) -> Unit) {
+        val begin = if (start == 0) 0xFF1E88E5.toInt() else start
+        val hsv = FloatArray(3).also { Color.colorToHSV(begin, it) }
+        var alpha = Color.alpha(begin)
+        val sample = View(this)
+        fun colour() = Color.HSVToColor(alpha, hsv)
+        fun show() { sample.background = rounded(colour()) }
+        show()
+
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), 0)
+        }
+        box.addView(sample, MATCH_PARENT, dp(44))
+        fun row(title: String, max: Int, value: Int, set: (Int) -> Unit) {
+            box.addView(label(title))
+            val bar = SeekBar(this).apply {
+                this.max = max
+                progress = value
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+            }
+            bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar, progress: Int, fromUser: Boolean) {
+                    set(progress)
+                    show()
+                }
+                override fun onStartTrackingTouch(s: SeekBar) {}
+                override fun onStopTrackingTouch(s: SeekBar) {}
+            })
+            box.addView(bar, MATCH_PARENT, WRAP_CONTENT)
+        }
+        row("رنگ", 360, hsv[0].toInt()) { hsv[0] = it.toFloat() }
+        row("غلظت", 100, (hsv[1] * 100).toInt()) { hsv[1] = it / 100f }
+        row("روشنایی", 100, (hsv[2] * 100).toInt()) { hsv[2] = it / 100f }
+        row("شفافیت", 255, alpha) { alpha = it }
+
+        AlertDialog.Builder(this)
+            .setTitle("رنگ دلخواه")
+            .setView(box)
+            .setPositiveButton("تأیید") { _, _ -> apply(colour()) }
+            .setNegativeButton("انصراف", null)
+            .show()
+    }
+
+    /** Plays the start or end of a text so the chosen animation can be seen. */
+    private fun showAnimation(id: Long, leaving: Boolean) {
+        val layer = project.texts.find { it.id == id } ?: return
+        pause()
+        val from = if (leaving) maxOf(layer.atMs, layer.endMs - 900) else layer.atMs
+        seek(from)
+        stopAt = minOf(from + 900, layer.endMs - 20)
+        editingId = null
+        playing = true
+        lastTick = SystemClock.elapsedRealtime()
+        if (positionMs < project.videoMs) player.play()
+        updatePreview()
+        handler.postDelayed({
+            if (panelScroll.visibility == View.VISIBLE) {
+                editingId = id
+                updatePreview()
+            }
+        }, 1200)
     }
 
     // ---------- Editing ----------
@@ -853,7 +1027,7 @@ class MainActivity : AppCompatActivity() {
         }
         val clips = project.clips.toMutableList()
         clips[index] = clip.copy(endMs = at)
-        clips.add(index + 1, clip.copy(startMs = at))
+        clips.add(index + 1, clip.copy(startMs = at, transition = 0))
         change(project.copy(clips = clips))
     }
 
@@ -924,8 +1098,7 @@ class MainActivity : AppCompatActivity() {
         select(sound.id)
     }
 
-    private fun addOverlay(uri: Uri) {
-        val isVideo = contentResolver.getType(uri)?.startsWith("video") == true
+    private fun addOverlay(uri: Uri, isVideo: Boolean) {
         importFile(uri, { local, retriever ->
             val (at, end) = newSpan()
             if (isVideo) {
@@ -1027,6 +1200,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun pause() {
+        stopAt = null
         playing = false
         player.pause()
         audioPlayers.values.forEach { it.pause() }
@@ -1059,13 +1233,14 @@ class MainActivity : AppCompatActivity() {
             positionMs = project.lengthMs
             pause()
         }
+        if (stopAt?.let { positionMs >= it } == true) pause()
         updatePreview()
         syncAudio()
     }
 
     private fun syncAudio() {
         if (!playing) return
-        val items: List<Pair<Timed, Float>> = project.sounds.map { it to it.volume } +
+        val items: List<Pair<Timed, Float>> = project.sounds.map { it to it.volumeAt(positionMs) } +
             project.overlays.map { it to it.volume }
         for ((item, volume) in items) {
             val audio = audioPlayers[item.id] ?: continue
@@ -1084,6 +1259,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Lays out the preview the same way the exported video will look. */
     private fun updatePreview() {
+        timeline.project = project
         timeline.positionMs = positionMs
         timeLabel.text = "${clock(positionMs)}  /  ${clock(project.lengthMs)}"
         playButton.visibility = if (playing || project.clips.isEmpty()) View.GONE else View.VISIBLE
@@ -1120,8 +1296,39 @@ class MainActivity : AppCompatActivity() {
         mover.rotation = key.angle
         mover.translationX = key.x * width
         mover.translationY = key.y * height
+        updateSwipe(index, outWidth, outHeight, width, height)
 
         updateLayers(outWidth, width, height, scale)
+    }
+
+    private fun updateSwipe(index: Int, outWidth: Int, outHeight: Int, width: Int, height: Int) {
+        val clip = project.clips[index]
+        val previous = project.clips.getOrNull(index - 1)
+        if (previous == null || clip.transition == 0) {
+            swipeView.visibility = View.GONE
+            return
+        }
+        // Prepare the old picture before it is needed
+        val wanted = listOf(previous, outWidth, outHeight)
+        if (wanted != swipeKey) {
+            swipeKey = wanted
+            swipeView.setImageDrawable(null)
+            frameLoader.execute {
+                val picture = Transitions.lastFrame(this, previous, outWidth / 2, outHeight / 2)
+                handler.post { if (swipeKey == wanted) swipeView.setImageBitmap(picture) }
+            }
+        }
+        val p = Transitions.progress(clip, positionMs - project.startOf(index))
+        if (p == null) {
+            swipeView.visibility = View.GONE
+            return
+        }
+        val (dx, dy) = Transitions.direction(clip.transition)
+        mover.translationX += dx * (p - 1) * width
+        mover.translationY += dy * (p - 1) * height
+        swipeView.visibility = View.VISIBLE
+        swipeView.translationX = dx * p * width
+        swipeView.translationY = dy * p * height
     }
 
     private fun updateLayers(outWidth: Int, width: Int, height: Int, scale: Float) {
@@ -1142,13 +1349,16 @@ class MainActivity : AppCompatActivity() {
             view.foreground =
                 if (item.id == editingId || item.id == selected) GradientDrawable().apply { setStroke(dp(1), ACCENT) }
                 else null
-            val x: Float
-            val y: Float
+            // While its text is edited, show it at rest without the animation
+            val pose = if (item.id == editingId) Animations.rest(item, positionMs)
+            else Animations.pose(item, positionMs)
             val w: Int
             val h: Int
             if (item is TextLayer) {
-                // Position and time do not change the picture, so they do not redraw it
-                val drawn = item.copy(x = 0f, y = 0f, atMs = 0, endMs = 0) to outWidth
+                // Only the look redraws the picture, not position, time or animation
+                val drawn = item.copy(
+                    x = 0f, y = 0f, atMs = 0, endMs = 0, fromMs = 0, animIn = 0, animOut = 0, keys = emptyList()
+                ) to outWidth
                 if (drawn != holder.drawn) {
                     holder.drawn = drawn
                     view.setImageBitmap(TextRender.bitmap(this, item, outWidth))
@@ -1156,19 +1366,18 @@ class MainActivity : AppCompatActivity() {
                 val bitmap: Bitmap = (view.drawable as BitmapDrawable).bitmap
                 w = (bitmap.width * scale).toInt()
                 h = (bitmap.height * scale).toInt()
-                x = item.x
-                y = item.y
             } else {
                 val overlay = item as Overlay
                 w = (overlay.scale * width).toInt()
                 h = w * overlay.height / overlay.width
-                x = overlay.x
-                y = overlay.y
                 if (view.visibility == View.VISIBLE) loadPicture(overlay, holder)
             }
             resize(view, w, h)
-            view.translationX = x * width - w / 2f
-            view.translationY = y * height - h / 2f
+            view.scaleX = pose.zoom
+            view.scaleY = pose.zoom
+            view.alpha = pose.alpha
+            view.translationX = pose.x * width - w / 2f
+            view.translationY = pose.y * height - h / 2f
         }
     }
 
@@ -1337,6 +1546,23 @@ class MainActivity : AppCompatActivity() {
     }
 
     private companion object {
+        fun style(color: Int, background: Int = 0, stroke: Int = 0, glow: Boolean = false, font: Int? = null) =
+            { t: TextLayer ->
+                t.copy(color = color, background = background, stroke = stroke, glow = glow, font = font ?: t.font)
+            }
+
+        val STYLES: List<Pair<String, (TextLayer) -> TextLayer>> = listOf(
+            "ساده" to style(-1),
+            "دورخط" to style(-1, stroke = 0xFF000000.toInt()),
+            "زیرنویس" to style(0xFFFFEB3B.toInt(), stroke = 0xFF000000.toInt()),
+            "کادر مشکی" to style(-1, background = 0xCC000000.toInt()),
+            "کادر آبی" to style(0xFF07090D.toInt(), background = 0xFF9FD8FF.toInt()),
+            "کادر سفید" to style(0xFF07090D.toInt(), background = -1),
+            "نئون آبی" to style(0xFF9FD8FF.toInt(), glow = true),
+            "نئون صورتی" to style(0xFFFF4FA3.toInt(), glow = true),
+            "پاپ" to style(-1, stroke = 0xFFEC407A.toInt(), font = 1),
+            "طلایی" to style(0xFFFFD54F.toInt(), stroke = 0xFF5D3A00.toInt(), font = 6)
+        )
         val ACCENT = 0xFF9FD8FF.toInt()
         val INK = 0xFF07090D.toInt()
         val SURFACE = 0xFF141A23.toInt()

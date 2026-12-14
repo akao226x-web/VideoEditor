@@ -28,6 +28,8 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
         fun onEditStart()
         fun onEdit(item: Timed)
         fun onEditEnd()
+        /** The arrow above the cut before clip number index. */
+        fun onTransition(index: Int)
     }
 
     var project = Project()
@@ -46,8 +48,9 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
     private val loader = Executors.newSingleThreadExecutor()
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
 
-    private val videoTop = 24 * dp
-    private val videoBottom = 72 * dp
+    private val videoTop = 46 * dp
+    private val videoBottom = 94 * dp
+    private val cutY = 34 * dp
     private var scroll = 0f
     private var rows = emptyList<Pair<Timed, RectF>>()
 
@@ -92,7 +95,8 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
                 dragged = false
                 mode = Mode.SCROLL
                 target = null
-                rows.find { it.first.id == selected }?.let { (item, rect) ->
+                rows.find { it.first.id == selected }?.let { (_, rect) ->
+                    val item = selected?.let { project.find(it) } ?: return@let
                     val reach = 18 * dp
                     if (event.y in rect.top - 4 * dp..rect.bottom + 4 * dp) {
                         mode = when {
@@ -155,6 +159,12 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
     }
 
     private fun tap(x: Float, y: Float) {
+        for (index in 1 until project.clips.size) {
+            if (abs(x - xOf(project.startOf(index))) < 20 * dp && abs(y - cutY) < 16 * dp) {
+                listener.onTransition(index)
+                return
+            }
+        }
         val bar = rows.find { it.second.contains(x, y) }
         val onVideo = y in videoTop..videoBottom && timeAt(x) in 0 until project.videoMs
         when {
@@ -179,6 +189,7 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
         canvas.restore()
 
         drawVideo(canvas)
+        drawCuts(canvas)
         drawRuler(canvas)
 
         paint.style = Paint.Style.FILL
@@ -234,6 +245,24 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
         }
     }
 
+    /** A round arrow button above every cut; filled once a swipe is chosen. */
+    private fun drawCuts(canvas: Canvas) {
+        for (index in 1 until project.clips.size) {
+            val x = xOf(project.startOf(index))
+            if (x < -20 * dp || x > width + 20 * dp) continue
+            val active = project.clips[index].transition != 0
+            paint.style = Paint.Style.FILL
+            paint.color = if (active) Color.rgb(159, 216, 255) else Color.rgb(45, 55, 70)
+            canvas.drawCircle(x, cutY, 11 * dp, paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 2 * dp
+            paint.color = if (active) Color.rgb(7, 9, 13) else Color.WHITE
+            canvas.drawLine(x - 6 * dp, cutY, x + 6 * dp, cutY, paint)
+            canvas.drawLine(x + 6 * dp, cutY, x + 2 * dp, cutY - 4 * dp, paint)
+            canvas.drawLine(x + 6 * dp, cutY, x + 2 * dp, cutY + 4 * dp, paint)
+        }
+    }
+
     private fun drawBar(canvas: Canvas, item: Timed, rect: RectF) {
         if (rect.right < 0 || rect.left > width) return
         paint.style = Paint.Style.FILL
@@ -257,6 +286,15 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
                 else -> ""
             }
             canvas.drawText(label, maxOf(rect.left, 0f) + 12 * dp, rect.centerY() + 4 * dp, paint)
+        }
+        paint.style = Paint.Style.FILL
+        paint.color = Color.WHITE
+        for (key in item.keys) {
+            val kx = xOf(item.atMs + key.timeMs - item.fromMs)
+            canvas.save()
+            canvas.rotate(45f, kx, rect.bottom - 7 * dp)
+            canvas.drawRect(kx - 4 * dp, rect.bottom - 11 * dp, kx + 4 * dp, rect.bottom - 3 * dp, paint)
+            canvas.restore()
         }
         canvas.restore()
 
@@ -289,7 +327,8 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
             val bucket = ((sound.fromMs + (x - rect.left) / pxPerMs) / Media.BUCKET_MS).toInt()
             var peak = 0f
             for (i in bucket until minOf(bucket + count, peaks.size)) peak = maxOf(peak, peaks[i])
-            val half = maxOf(dp / 2, peak * sound.volume * rect.height() / 2)
+            val volume = sound.volumeAt(sound.atMs + ((x - rect.left) / pxPerMs).toLong())
+            val half = maxOf(dp / 2, peak * volume * rect.height() / 2)
             canvas.drawRect(x, rect.centerY() - half, x + 2 * dp, rect.centerY() + half, paint)
             x += step
         }
