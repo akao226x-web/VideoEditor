@@ -36,26 +36,107 @@ data class Clip(
     val isTransformed: Boolean get() = keyframes.isNotEmpty() || base != Keyframe(0)
 }
 
+/** Something that sits on the timeline from atMs to endMs. */
+sealed interface Timed {
+    val id: Long
+    val atMs: Long
+    val endMs: Long
+    /** Where playback starts inside the source file. */
+    val fromMs: Long
+    /** Length of the source file, or Long.MAX_VALUE for text and pictures. */
+    val limitMs: Long
+
+    fun retimed(at: Long, end: Long, from: Long, newId: Long = id): Timed
+
+    fun visibleAt(time: Long) = time >= atMs && time < endMs
+}
+
+data class Sound(
+    override val id: Long,
+    val uri: Uri,
+    override val limitMs: Long,
+    override val atMs: Long,
+    override val endMs: Long,
+    override val fromMs: Long = 0,
+    val volume: Float = 0.8f
+) : Timed {
+    override fun retimed(at: Long, end: Long, from: Long, newId: Long) =
+        copy(id = newId, atMs = at, endMs = end, fromMs = from)
+}
+
 /** x and y are the centre of the text as a fraction of the frame; size is in output pixels. */
 data class TextLayer(
     val content: String,
-    val id: Long = 0,
+    override val id: Long,
+    override val atMs: Long,
+    override val endMs: Long,
     val color: Int = -1,
     val background: Int = 0x99000000.toInt(),
     val x: Float = 0.5f,
     val y: Float = 0.82f,
     val size: Float = 56f,
     val font: Int = 0
-)
+) : Timed {
+    override val fromMs: Long get() = 0
+    override val limitMs: Long get() = Long.MAX_VALUE
+    override fun retimed(at: Long, end: Long, from: Long, newId: Long) =
+        copy(id = newId, atMs = at, endMs = end)
+}
+
+/** A picture or video on top of the main video. scale is its width as a fraction of the frame. */
+data class Overlay(
+    override val id: Long,
+    val uri: Uri,
+    val isVideo: Boolean,
+    val hasSound: Boolean,
+    val width: Int,
+    val height: Int,
+    override val limitMs: Long,
+    override val atMs: Long,
+    override val endMs: Long,
+    override val fromMs: Long = 0,
+    val x: Float = 0.5f,
+    val y: Float = 0.4f,
+    val scale: Float = 0.5f,
+    val volume: Float = 1f
+) : Timed {
+    override fun retimed(at: Long, end: Long, from: Long, newId: Long) =
+        copy(id = newId, atMs = at, endMs = end, fromMs = if (isVideo) from else 0)
+}
 
 data class Project(
     val clips: List<Clip> = emptyList(),
-    val music: Uri? = null,
-    val musicDurationMs: Long = 0,
-    val musicVolume: Float = 0.8f,
-    val texts: List<TextLayer> = emptyList()
+    val sounds: List<Sound> = emptyList(),
+    val texts: List<TextLayer> = emptyList(),
+    val overlays: List<Overlay> = emptyList()
 ) {
-    val lengthMs: Long get() = clips.sumOf { it.lengthMs }
+    val videoMs: Long get() = clips.sumOf { it.lengthMs }
+
+    val items: List<Timed> get() = sounds + texts + overlays
+
+    /** The whole result: songs and layers may run past the end of the main video. */
+    val lengthMs: Long
+        get() = if (clips.isEmpty()) 0 else maxOf(videoMs, items.maxOfOrNull { it.endMs } ?: 0)
+
+    fun find(id: Long): Timed? = items.find { it.id == id }
+
+    fun replace(item: Timed): Project = when (item) {
+        is Sound -> copy(sounds = sounds.map { if (it.id == item.id) item else it })
+        is TextLayer -> copy(texts = texts.map { if (it.id == item.id) item else it })
+        is Overlay -> copy(overlays = overlays.map { if (it.id == item.id) item else it })
+    }
+
+    fun add(item: Timed): Project = when (item) {
+        is Sound -> copy(sounds = sounds + item)
+        is TextLayer -> copy(texts = texts + item)
+        is Overlay -> copy(overlays = overlays + item)
+    }
+
+    fun remove(id: Long): Project = copy(
+        sounds = sounds.filter { it.id != id },
+        texts = texts.filter { it.id != id },
+        overlays = overlays.filter { it.id != id }
+    )
 
     fun startOf(index: Int): Long = clips.take(index).sumOf { it.lengthMs }
 
@@ -77,4 +158,11 @@ data class Project(
         val scale = 720f / minOf(w, h)
         return (w * scale / 2).toInt() * 2 to (h * scale / 2).toInt() * 2
     }
+}
+
+private var lastId = 0L
+
+fun newId(): Long {
+    lastId = maxOf(lastId + 1, System.currentTimeMillis())
+    return lastId
 }

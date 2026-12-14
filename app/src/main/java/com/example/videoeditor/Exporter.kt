@@ -2,68 +2,105 @@ package com.example.videoeditor
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.Matrix
+import android.media.MediaMetadataRetriever
+import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
+import androidx.media3.common.OverlaySettings
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.DefaultGainProvider
 import androidx.media3.common.audio.GainProcessor
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.MatrixTransformation
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.RgbFilter
 import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.effect.StaticOverlaySettings
-import androidx.media3.effect.BitmapOverlay
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
+import java.io.File
 
-fun Clip.toMediaItem(): MediaItem = MediaItem.Builder()
+fun Clip.toMediaItem(): MediaItem = clipped(uri, startMs, endMs)
+
+private fun clipped(uri: Uri, from: Long, to: Long) = MediaItem.Builder()
     .setUri(uri)
     .setClippingConfiguration(
-        MediaItem.ClippingConfiguration.Builder()
-            .setStartPositionMs(startMs)
-            .setEndPositionMs(endMs)
-            .build()
+        MediaItem.ClippingConfiguration.Builder().setStartPositionMs(from).setEndPositionMs(to).build()
     )
     .build()
 
+/** One export. Call release() when it is over. */
 @OptIn(UnstableApi::class)
-object Exporter {
+class Exporter(private val context: Context, private val project: Project) {
 
-    fun composition(context: Context, project: Project): Composition {
-        val (width, height) = project.canvasSize()
-        val texts = project.texts.map { it to TextRender.bitmap(context, it, width) }
-        val items = project.clips.map { clip(it, texts, width, height) }
+    private val size = project.canvasSize()
+    private val width = size.first
+    private val height = size.second
+    private val retrievers = HashMap<Long, MediaMetadataRetriever>()
+    private val textPictures = HashMap<Long, Bitmap>()
+    private val stillPictures = HashMap<Long, Bitmap>()
+    private val empty = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
+
+    fun release() {
+        retrievers.values.forEach { runCatching { it.release() } }
+        retrievers.clear()
+    }
+
+    fun composition(): Composition {
+        val items = project.clips.mapIndexed { i, clip -> clipItem(clip, project.startOf(i)) }.toMutableList()
+        // A black picture fills the time where songs or layers outlast the video
+        val tail = project.lengthMs - project.videoMs
+        if (tail > 50) items += blackItem(project.videoMs, tail)
+
         // Declaring both track types makes Media3 fill clips without sound with silence
         val video = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO, C.TRACK_TYPE_VIDEO))
             .addItems(items)
             .build()
         val sequences = mutableListOf(video)
-
-        project.music?.let { uri ->
-            val music = EditedMediaItem.Builder(MediaItem.fromUri(uri))
-                .setRemoveVideo(true)
-                .setEffects(Effects(gain(project.musicVolume), emptyList()))
-                .build()
-            sequences += EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
-                .addItem(music)
-                .setIsLooping(true)
-                .build()
-        }
+        project.sounds.forEach { sequences += audio(it.uri, it, it.volume) }
+        project.overlays.filter { it.isVideo && it.hasSound }
+            .forEach { sequences += audio(it.uri, it, it.volume) }
         return Composition.Builder(sequences).build()
+    }
+
+    private fun audio(uri: Uri, item: Timed, volume: Float): EditedMediaItemSequence {
+        val edited = EditedMediaItem.Builder(clipped(uri, item.fromMs, item.fromMs + item.endMs - item.atMs))
+            .setRemoveVideo(true)
+            .setEffects(Effects(gain(volume), emptyList()))
+            .build()
+        val builder = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
+        if (item.atMs > 0) builder.addGap(item.atMs * 1000)
+        return builder.addItem(edited).build()
     }
 
     private fun gain(volume: Float): List<AudioProcessor> =
         listOf(GainProcessor(DefaultGainProvider.Builder(volume).build()))
 
-    private fun clip(clip: Clip, texts: List<Pair<TextLayer, Bitmap>>, width: Int, height: Int): EditedMediaItem {
+    private fun blackItem(at: Long, length: Long): EditedMediaItem {
+        val file = File(context.cacheDir, "black.png")
+        val black = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLACK) }
+        file.outputStream().use { black.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val item = MediaItem.Builder().setUri(Uri.fromFile(file)).setImageDurationMs(length).build()
+        val effects = mutableListOf<Effect>(
+            Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT)
+        )
+        addLayers(effects, at, at + length, 1f)
+        return EditedMediaItem.Builder(item)
+            .setFrameRate(30)
+            .setEffects(Effects(emptyList(), effects))
+            .build()
+    }
+
+    private fun clipItem(clip: Clip, at: Long): EditedMediaItem {
         val effects = mutableListOf<Effect>()
         if (clip.rotation != 0) {
             // Media3 rotates counter-clockwise
@@ -74,15 +111,7 @@ object Exporter {
         effects += Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT)
         if (clip.gray) effects += RgbFilter.createGrayscaleFilter()
         if (clip.isTransformed) effects += keyframes(clip, width.toFloat() / height)
-        // One overlay effect can hold only a limited number of pictures
-        for (group in texts.chunked(8)) {
-            effects += OverlayEffect(group.map { (layer, bitmap) ->
-                val settings = StaticOverlaySettings.Builder()
-                    .setBackgroundFrameAnchor(layer.x * 2 - 1, 1 - layer.y * 2)
-                    .build()
-                BitmapOverlay.createStaticBitmapOverlay(bitmap, settings)
-            })
-        }
+        addLayers(effects, at, at + clip.lengthMs, clip.speed)
 
         val builder = EditedMediaItem.Builder(clip.toMediaItem())
             .setEffects(Effects(gain(clip.volume), effects))
@@ -109,5 +138,64 @@ object Exporter {
                 postTranslate(key.x * 2, -key.y * 2)
             }
         }
+    }
+
+    /** Pictures, videos and texts that are visible somewhere between from and to on the timeline. */
+    private fun addLayers(effects: MutableList<Effect>, from: Long, to: Long, speed: Float) {
+        fun inRange(item: Timed) = item.atMs < to && item.endMs > from
+        val layers = mutableListOf<BitmapOverlay>()
+        project.overlays.filter { inRange(it) }.forEach { overlay ->
+            val w = maxOf(2, (overlay.scale * width).toInt())
+            val h = maxOf(2, w * overlay.height / overlay.width)
+            layers += layer(overlay, from, overlay.x, overlay.y) { time -> overlayPicture(overlay, time, w, h) }
+        }
+        project.texts.filter { inRange(it) }.forEach { text ->
+            val picture = textPictures.getOrPut(text.id) { TextRender.bitmap(context, text, width) }
+            layers += layer(text, from, text.x, text.y) { picture }
+        }
+        // One overlay effect can hold only a limited number of pictures
+        for (group in layers.chunked(8)) effects += OverlayEffect(group)
+    }
+
+    private fun layer(
+        item: Timed, clipStart: Long, x: Float, y: Float, picture: (Long) -> Bitmap
+    ): BitmapOverlay {
+        val shown = StaticOverlaySettings.Builder().setBackgroundFrameAnchor(x * 2 - 1, 1 - y * 2).build()
+        val hidden = StaticOverlaySettings.Builder().setAlphaScale(0f).build()
+        return object : BitmapOverlay() {
+            private var firstUs = C.TIME_UNSET
+
+            private fun timeline(timeUs: Long): Long {
+                if (firstUs == C.TIME_UNSET) firstUs = timeUs
+                return clipStart + (timeUs - firstUs) / 1000
+            }
+
+            override fun getBitmap(presentationTimeUs: Long): Bitmap {
+                val time = timeline(presentationTimeUs)
+                return if (item.visibleAt(time)) picture(time) else empty
+            }
+
+            override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings =
+                if (item.visibleAt(timeline(presentationTimeUs))) shown else hidden
+        }
+    }
+
+    private val videoFrames = HashMap<Long, Pair<Long, Bitmap>>()
+
+    private fun overlayPicture(overlay: Overlay, time: Long, w: Int, h: Int): Bitmap {
+        if (!overlay.isVideo) {
+            return stillPictures.getOrPut(overlay.id) {
+                Bitmap.createScaledBitmap(Media.picture(context, overlay.uri, maxOf(w, h)), w, h, true)
+            }
+        }
+        // Reading single frames is slow, so the small video runs at 15 pictures a second
+        val step = (overlay.fromMs + time - overlay.atMs) / 66
+        videoFrames[overlay.id]?.let { if (it.first == step) return it.second }
+        val retriever = retrievers.getOrPut(overlay.id) {
+            MediaMetadataRetriever().apply { setDataSource(context, overlay.uri) }
+        }
+        val frame = Media.frame(retriever, step * 66, w, h) ?: videoFrames[overlay.id]?.second ?: empty
+        videoFrames[overlay.id] = step to frame
+        return frame
     }
 }

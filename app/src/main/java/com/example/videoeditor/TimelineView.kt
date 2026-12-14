@@ -4,24 +4,39 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.*
 import android.media.MediaMetadataRetriever
-import android.view.GestureDetector
+import android.net.Uri
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import java.util.concurrent.Executors
+import kotlin.math.abs
 
-/** Scrolling timeline with a fixed playhead in the middle. */
-@SuppressLint("ViewConstructor")
-class TimelineView(
-    context: Context,
-    private val onScrub: (Long) -> Unit
-) : View(context) {
+/** Id used when the selection is a piece of the main video. */
+const val VIDEO = -1L
+
+/**
+ * Scrolling timeline with a fixed playhead in the middle. Under the video there is one bar for
+ * every song, text and overlay; a selected bar can be moved and its ends dragged.
+ */
+@SuppressLint("ViewConstructor", "ClickableViewAccessibility")
+class TimelineView(context: Context, private val listener: Listener) : View(context) {
+
+    interface Listener {
+        fun onScrub(time: Long)
+        /** VIDEO, the id of a bar, or null when the selection is cleared. */
+        fun onSelect(id: Long?)
+        fun onEditStart()
+        fun onEdit(item: Timed)
+        fun onEditEnd()
+    }
 
     var project = Project()
         set(value) { field = value; invalidate() }
     var positionMs = 0L
         set(value) { field = value; invalidate() }
-
-    var waveform: FloatArray? = null
+    var selected: Long? = null
+        set(value) { field = value; invalidate() }
+    var waveforms: Map<Uri, FloatArray> = emptyMap()
         set(value) { field = value; invalidate() }
 
     private val dp = resources.displayMetrics.density
@@ -29,49 +44,163 @@ class TimelineView(
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val thumbs = HashMap<String, Bitmap?>()
     private val loader = Executors.newSingleThreadExecutor()
-    private var scrubPosition = 0f
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop
 
-    private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
-        override fun onDown(e: MotionEvent): Boolean {
-            scrubPosition = positionMs.toFloat()
-            return true
+    private val videoTop = 24 * dp
+    private val videoBottom = 72 * dp
+    private var scroll = 0f
+    private var rows = emptyList<Pair<Timed, RectF>>()
+
+    private enum class Mode { SCROLL, MOVE, LEFT, RIGHT }
+    private var mode = Mode.SCROLL
+    private var downX = 0f
+    private var downY = 0f
+    private var downPosition = 0L
+    private var downScroll = 0f
+    private var dragged = false
+    private var target: Timed? = null
+
+    private fun xOf(time: Long) = width / 2f + (time - positionMs) * pxPerMs
+    private fun timeAt(x: Float) = positionMs + ((x - width / 2f) / pxPerMs).toLong()
+
+    /** Songs first, then overlays, then texts; bars that do not overlap share a row. */
+    private fun layoutRows(): List<Pair<Timed, RectF>> {
+        val result = mutableListOf<Pair<Timed, RectF>>()
+        var top = videoBottom + 6 * dp - scroll
+        for (group in listOf(project.sounds, project.overlays, project.texts)) {
+            val ends = mutableListOf<Long>()
+            val height = if (group.firstOrNull() is Sound) 36 * dp else 24 * dp
+            for (item in group.sortedBy { it.atMs }) {
+                var row = ends.indexOfFirst { it <= item.atMs }
+                if (row < 0) { row = ends.size; ends.add(0) }
+                ends[row] = item.endMs
+                val y = top + row * (height + 4 * dp)
+                result += item to RectF(xOf(item.atMs), y, xOf(item.endMs), y + height)
+            }
+            top += ends.size * (height + 4 * dp)
         }
+        return result
+    }
 
-        override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
-            scrubPosition = (scrubPosition + dx / pxPerMs).coerceIn(0f, project.lengthMs.toFloat())
-            onScrub(scrubPosition.toLong())
-            return true
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = event.x
+                downY = event.y
+                downPosition = positionMs
+                downScroll = scroll
+                dragged = false
+                mode = Mode.SCROLL
+                target = null
+                rows.find { it.first.id == selected }?.let { (item, rect) ->
+                    val reach = 18 * dp
+                    if (event.y in rect.top - 4 * dp..rect.bottom + 4 * dp) {
+                        mode = when {
+                            abs(event.x - rect.left) < reach -> Mode.LEFT
+                            abs(event.x - rect.right) < reach -> Mode.RIGHT
+                            event.x in rect.left..rect.right -> Mode.MOVE
+                            else -> Mode.SCROLL
+                        }
+                        if (mode != Mode.SCROLL) target = item
+                    }
+                }
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = event.x - downX
+                val dy = event.y - downY
+                if (!dragged && abs(dx) < slop && abs(dy) < slop) return true
+                if (!dragged) {
+                    dragged = true
+                    if (target != null) listener.onEditStart()
+                }
+                val item = target
+                if (item == null) {
+                    val lowest = (rows.maxOfOrNull { it.second.bottom } ?: 0f) + scroll
+                    scroll = (downScroll - dy).coerceIn(0f, maxOf(0f, lowest - height + 4 * dp))
+                    listener.onScrub((downPosition - (dx / pxPerMs).toLong()).coerceIn(0, project.lengthMs))
+                    invalidate()
+                } else {
+                    listener.onEdit(adjust(item, (dx / pxPerMs).toLong()))
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (dragged) {
+                    if (target != null) listener.onEditEnd()
+                } else if (event.actionMasked == MotionEvent.ACTION_UP) tap(event.x, event.y)
+            }
         }
+        return true
+    }
 
-        override fun onSingleTapUp(e: MotionEvent): Boolean {
-            val time = positionMs + ((e.x - width / 2f) / pxPerMs).toLong()
-            onScrub(time.coerceIn(0, project.lengthMs))
-            return true
+    private fun adjust(item: Timed, delta: Long): Timed {
+        val shortest = 200L
+        return when (mode) {
+            Mode.MOVE -> {
+                val at = (item.atMs + delta).coerceAtLeast(0)
+                item.retimed(at, at + item.endMs - item.atMs, item.fromMs)
+            }
+            Mode.LEFT -> {
+                // A song or video cannot start before the beginning of its file
+                val earliest = if (item.limitMs == Long.MAX_VALUE) -item.atMs else maxOf(-item.atMs, -item.fromMs)
+                val d = delta.coerceIn(earliest, maxOf(earliest, item.endMs - item.atMs - shortest))
+                item.retimed(item.atMs + d, item.endMs, item.fromMs + d)
+            }
+            else -> {
+                val latest = if (item.limitMs == Long.MAX_VALUE) Long.MAX_VALUE
+                else item.atMs + item.limitMs - item.fromMs
+                val end = (item.endMs + delta).coerceIn(item.atMs + shortest, maxOf(item.atMs + shortest, latest))
+                item.retimed(item.atMs, end, item.fromMs)
+            }
         }
-    })
+    }
 
-    @SuppressLint("ClickableViewAccessibility")
-    override fun onTouchEvent(event: MotionEvent): Boolean = gestures.onTouchEvent(event)
+    private fun tap(x: Float, y: Float) {
+        val bar = rows.find { it.second.contains(x, y) }
+        val onVideo = y in videoTop..videoBottom && timeAt(x) in 0 until project.videoMs
+        when {
+            bar != null -> listener.onSelect(if (bar.first.id == selected) null else bar.first.id)
+            onVideo -> {
+                listener.onScrub(timeAt(x))
+                listener.onSelect(VIDEO)
+            }
+            else -> {
+                listener.onSelect(null)
+                listener.onScrub(timeAt(x).coerceIn(0, project.lengthMs))
+            }
+        }
+    }
 
     override fun onDraw(canvas: Canvas) {
-        val middle = width / 2f
-        val top = 24 * dp
-        val bottom = top + 56 * dp
+        rows = layoutRows()
+
+        canvas.save()
+        canvas.clipRect(0f, videoBottom + 2 * dp, width.toFloat(), height.toFloat())
+        rows.forEach { (item, rect) -> drawBar(canvas, item, rect) }
+        canvas.restore()
+
+        drawVideo(canvas)
+        drawRuler(canvas)
+
+        paint.style = Paint.Style.FILL
+        paint.color = Color.WHITE
+        canvas.drawRect(width / 2f - dp, 0f, width / 2f + dp, height.toFloat(), paint)
+    }
+
+    private fun drawVideo(canvas: Canvas) {
         val current = project.indexAt(positionMs)
         var start = 0L
-
         project.clips.forEachIndexed { index, clip ->
-            val left = middle + (start - positionMs) * pxPerMs
+            val left = xOf(start)
             val right = left + clip.lengthMs * pxPerMs
             start += clip.lengthMs
             if (right < 0 || left > width) return@forEachIndexed
 
-            val rect = RectF(left + dp, top, right - dp, bottom)
+            val rect = RectF(left + dp, videoTop, right - dp, videoBottom)
             paint.style = Paint.Style.FILL
             paint.color = Color.rgb(30, 40, 54)
             canvas.drawRect(rect, paint)
 
-            val tile = bottom - top
+            val tile = videoBottom - videoTop
             canvas.save()
             canvas.clipRect(rect)
             var x = left
@@ -79,87 +208,106 @@ class TimelineView(
                 if (x + tile > 0 && x < width) {
                     val sourceMs = clip.startMs + ((x - left) / pxPerMs * clip.speed).toLong()
                     thumbnail(clip, sourceMs / 1000)?.let {
-                        canvas.drawBitmap(it, null, RectF(x, top, x + tile, bottom), null)
+                        canvas.drawBitmap(it, null, RectF(x, videoTop, x + tile, videoBottom), null)
                     }
                 }
                 x += tile
             }
             canvas.restore()
 
-            paint.color = Color.rgb(159, 216, 255)
+            paint.color = Color.WHITE
             for (key in clip.keyframes) {
                 if (key.timeMs < clip.startMs || key.timeMs > clip.endMs) continue
                 val kx = left + (key.timeMs - clip.startMs) / clip.speed * pxPerMs
                 canvas.save()
-                canvas.rotate(45f, kx, bottom - 10 * dp)
-                canvas.drawRect(kx - 5 * dp, bottom - 15 * dp, kx + 5 * dp, bottom - 5 * dp, paint)
+                canvas.rotate(45f, kx, videoBottom - 10 * dp)
+                canvas.drawRect(kx - 5 * dp, videoBottom - 15 * dp, kx + 5 * dp, videoBottom - 5 * dp, paint)
                 canvas.restore()
             }
 
-            if (index == current) {
+            if (index == current && (selected == null || selected == VIDEO)) {
                 paint.style = Paint.Style.STROKE
-                paint.strokeWidth = 3 * dp
-                paint.color = Color.WHITE
+                paint.strokeWidth = (if (selected == VIDEO) 3 else 1) * dp
+                paint.color = if (selected == VIDEO) Color.WHITE else Color.GRAY
                 canvas.drawRect(rect, paint)
             }
         }
-
-        drawRuler(canvas, middle)
-        if (project.music != null && project.clips.isNotEmpty()) {
-            drawSong(canvas, middle, bottom + 6 * dp, bottom + 50 * dp)
-        }
-
-        paint.style = Paint.Style.FILL
-        paint.color = Color.WHITE
-        canvas.drawRect(middle - dp, 0f, middle + dp, height.toFloat(), paint)
     }
 
-    private fun drawRuler(canvas: Canvas, middle: Float) {
+    private fun drawBar(canvas: Canvas, item: Timed, rect: RectF) {
+        if (rect.right < 0 || rect.left > width) return
+        paint.style = Paint.Style.FILL
+        paint.color = when (item) {
+            is Sound -> Color.rgb(18, 44, 66)
+            is Overlay -> Color.rgb(64, 52, 104)
+            is TextLayer -> Color.rgb(24, 92, 108)
+        }
+        canvas.drawRoundRect(rect, 5 * dp, 5 * dp, paint)
+
+        canvas.save()
+        canvas.clipRect(rect)
+        if (item is Sound) drawWave(canvas, item, rect)
+        else {
+            paint.color = Color.WHITE
+            paint.textSize = 11 * dp
+            paint.textAlign = Paint.Align.LEFT
+            val label = when (item) {
+                is TextLayer -> item.content.replace('\n', ' ')
+                is Overlay -> if (item.isVideo) "ویدیو" else "عکس"
+                else -> ""
+            }
+            canvas.drawText(label, maxOf(rect.left, 0f) + 12 * dp, rect.centerY() + 4 * dp, paint)
+        }
+        canvas.restore()
+
+        if (item.id == selected) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 2 * dp
+            paint.color = Color.WHITE
+            canvas.drawRoundRect(rect, 5 * dp, 5 * dp, paint)
+            paint.style = Paint.Style.FILL
+            for (x in listOf(rect.left, rect.right)) {
+                canvas.drawRoundRect(x - 5 * dp, rect.top, x + 5 * dp, rect.bottom, 3 * dp, 3 * dp, paint)
+            }
+        }
+    }
+
+    private fun drawWave(canvas: Canvas, sound: Sound, rect: RectF) {
+        paint.color = Color.rgb(159, 216, 255)
+        val peaks = waveforms[sound.uri]
+        if (peaks == null) {
+            paint.textSize = 11 * dp
+            paint.textAlign = Paint.Align.LEFT
+            canvas.drawText("در حال خواندن موج صدا…", maxOf(rect.left, 0f) + 12 * dp, rect.centerY() + 4 * dp, paint)
+            return
+        }
+        val step = 3 * dp
+        val count = (step / pxPerMs / Media.BUCKET_MS).toInt().coerceAtLeast(1)
+        // Bars stay attached to the song while scrolling
+        var x = rect.left + (maxOf(0f, -rect.left) / step).toInt() * step
+        while (x < minOf(rect.right, width.toFloat())) {
+            val bucket = ((sound.fromMs + (x - rect.left) / pxPerMs) / Media.BUCKET_MS).toInt()
+            var peak = 0f
+            for (i in bucket until minOf(bucket + count, peaks.size)) peak = maxOf(peak, peaks[i])
+            val half = maxOf(dp / 2, peak * sound.volume * rect.height() / 2)
+            canvas.drawRect(x, rect.centerY() - half, x + 2 * dp, rect.centerY() + half, paint)
+            x += step
+        }
+    }
+
+    private fun drawRuler(canvas: Canvas) {
         paint.style = Paint.Style.FILL
         paint.textSize = 10 * dp
         paint.textAlign = Paint.Align.CENTER
         val total = project.lengthMs
-        val first = ((positionMs - middle / pxPerMs) / 1000).toLong().coerceAtLeast(0)
-        val last = ((positionMs + (width - middle) / pxPerMs) / 1000).toLong().coerceAtMost(total / 1000)
+        val first = (timeAt(0f) / 1000).coerceAtLeast(0)
+        val last = (timeAt(width.toFloat()) / 1000).coerceAtMost(total / 1000)
         for (second in first..last) {
-            val x = middle + (second * 1000 - positionMs) * pxPerMs
+            val x = xOf(second * 1000)
             paint.color = Color.rgb(150, 170, 190)
             canvas.drawText("%d:%02d".format(second / 60, second % 60), x, 12 * dp, paint)
             canvas.drawRect(x - dp / 2, 15 * dp, x + dp / 2, 21 * dp, paint)
-            val half = x + 500 * pxPerMs
-            if (second * 1000 + 500 <= total) canvas.drawCircle(half, 18 * dp, 1.5f * dp, paint)
-        }
-    }
-
-    private fun drawSong(canvas: Canvas, middle: Float, top: Float, bottom: Float) {
-        val start = middle - positionMs * pxPerMs
-        val end = start + project.lengthMs * pxPerMs
-        paint.style = Paint.Style.FILL
-        paint.color = Color.rgb(18, 44, 66)
-        canvas.drawRect(start, top, end, bottom, paint)
-
-        val peaks = waveform
-        val length = project.musicDurationMs
-        if (peaks == null || length <= 0) {
-            paint.color = Color.rgb(159, 216, 255)
-            paint.textAlign = Paint.Align.CENTER
-            canvas.drawText("در حال خواندن موج صدا…", middle, (top + bottom) / 2 + 4 * dp, paint)
-            return
-        }
-        paint.color = Color.rgb(159, 216, 255)
-        val step = 3 * dp
-        val centre = (top + bottom) / 2
-        val bucketsPerStep = (step / pxPerMs / Media.BUCKET_MS).toInt().coerceAtLeast(1)
-        // Bars stay attached to the song while scrolling
-        var x = start + (maxOf(0f, -start) / step).toInt() * step
-        while (x < minOf(end, width.toFloat())) {
-            val time = ((x - start) / pxPerMs).toLong() % length
-            val bucket = (time / Media.BUCKET_MS).toInt()
-            var peak = 0f
-            for (i in bucket until minOf(bucket + bucketsPerStep, peaks.size)) peak = maxOf(peak, peaks[i])
-            val half = maxOf(dp / 2, peak * project.musicVolume * (bottom - top) / 2)
-            canvas.drawRect(x, centre - half, x + 2 * dp, centre + half, paint)
-            x += step
+            if (second * 1000 + 500 <= total) canvas.drawCircle(x + 500 * pxPerMs, 18 * dp, 1.5f * dp, paint)
         }
     }
 

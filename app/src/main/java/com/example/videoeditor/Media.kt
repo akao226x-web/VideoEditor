@@ -1,6 +1,9 @@
 package com.example.videoeditor
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.ImageDecoder
+import android.media.MediaMetadataRetriever
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -26,9 +29,26 @@ object Media {
 
     /** Removes copies that the saved project no longer uses. */
     fun cleanUp(context: Context, project: Project) {
-        val used = (project.clips.map { it.uri } + listOfNotNull(project.music)).mapNotNull { it.path }.toSet()
+        val used = (project.clips.map { it.uri } + project.sounds.map { it.uri } + project.overlays.map { it.uri }).mapNotNull { it.path }.toSet()
         folder(context).listFiles()?.filter { it.path !in used }?.forEach { it.delete() }
     }
+
+    /** A picture, upright and no larger than maxSide. */
+    fun picture(context: Context, uri: Uri, maxSide: Int): Bitmap =
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
+            decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+            val largest = maxOf(info.size.width, info.size.height)
+            if (largest > maxSide) {
+                decoder.setTargetSize(
+                    maxOf(1, info.size.width * maxSide / largest), maxOf(1, info.size.height * maxSide / largest)
+                )
+            }
+        }
+
+    fun frame(retriever: MediaMetadataRetriever, ms: Long, width: Int, height: Int): Bitmap? =
+        retriever.getScaledFrameAtTime(
+            ms * 1000, MediaMetadataRetriever.OPTION_CLOSEST, maxOf(2, width), maxOf(2, height)
+        )?.let { if (it.config == Bitmap.Config.ARGB_8888) it else it.copy(Bitmap.Config.ARGB_8888, false) }
 
     const val BUCKET_MS = 50L
 
