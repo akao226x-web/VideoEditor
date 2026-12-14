@@ -49,6 +49,7 @@ object Store {
                 .put("rotation", c.rotation).put("gray", c.gray)
                 .put("keys", JSONArray().apply { c.keyframes.forEach { put(key(it)) } })
                 .put("base", key(c.base)).put("transition", c.transition)
+                .put("swipeMs", c.transitionMs).put("swipePower", c.transitionPower.toDouble())
         }
         val sounds = list(project.sounds) {
             JSONObject().put("id", it.id).put("uri", it.uri.toString()).put("limit", it.limitMs)
@@ -62,6 +63,8 @@ object Store {
                 .put("size", it.size.toDouble()).put("font", it.font)
                 .put("stroke", it.stroke).put("glow", it.glow).put("in", it.animIn).put("out", it.animOut)
                 .put("from", it.fromMs).put("keys", keys(it.keys))
+                .put("inMs", it.inMs).put("inPower", it.inPower.toDouble())
+                .put("outMs", it.outMs).put("outPower", it.outPower.toDouble())
         }
         val overlays = list(project.overlays) {
             JSONObject().put("id", it.id).put("uri", it.uri.toString()).put("video", it.isVideo)
@@ -70,7 +73,11 @@ object Store {
                 .put("x", it.x.toDouble()).put("y", it.y.toDouble())
                 .put("scale", it.scale.toDouble()).put("volume", it.volume.toDouble()).put("keys", keys(it.keys))
         }
-        val json = JSONObject().put("clips", clips).put("sounds", sounds)
+        val effects = list(project.effects) {
+            JSONObject().put("id", it.id).put("kind", it.kind).put("at", it.atMs).put("end", it.endMs)
+                .put("intensity", it.intensity.toDouble()).put("speed", it.speed.toDouble()).put("from", it.fromMs)
+        }
+        val json = JSONObject().put("effects", effects).put("clips", clips).put("sounds", sounds)
             .put("texts", texts).put("overlays", overlays)
         prefs(context).edit().putString("json", json.toString()).apply()
     }
@@ -84,7 +91,8 @@ object Store {
                 o.getLong("start"), o.getLong("end"), o.float("speed"), o.float("volume"),
                 o.getInt("rotation"), o.getBoolean("gray"),
                 (0 until keys.length()).map { key(keys.getJSONArray(it)) },
-                key(o.getJSONArray("base")), o.optInt("transition")
+                key(o.getJSONArray("base")), o.optInt("transition"),
+                o.optInt("swipeMs", 300), o.optDouble("swipePower", 0.35).toFloat()
             )
         }
         val videoMs = clips.sumOf { it.lengthMs }
@@ -108,7 +116,9 @@ object Store {
                 it.getInt("color"), it.getInt("background"),
                 it.float("x"), it.float("y"), it.float("size"), it.getInt("font"),
                 it.optInt("stroke"), it.optBoolean("glow"), it.optInt("in"), it.optInt("out"),
-                it.optLong("from"), keys(it)
+                it.optLong("from"), keys(it),
+                it.optInt("inMs", 500), it.optDouble("inPower", 0.4).toFloat(),
+                it.optInt("outMs", 500), it.optDouble("outPower", 0.4).toFloat()
             )
         }
         val overlays = read(json, "overlays") {
@@ -119,6 +129,18 @@ object Store {
                 it.float("x"), it.float("y"), it.float("scale"), it.float("volume"), keys(it)
             )
         }
-        Project(clips, sounds, texts, overlays)
+        var effects = read(json, "effects") {
+            Fx(
+                it.getLong("id"), it.getInt("kind"), it.getLong("at"), it.getLong("end"),
+                it.float("intensity"), it.float("speed"), it.getLong("from")
+            )
+        }
+        // Black and white used to belong to a clip; it is now an effect on the timeline
+        var start = 0L
+        for (clip in clips) {
+            if (clip.gray) effects = effects + Fx(newId(), FX_GRAY, start, start + clip.lengthMs, 1f)
+            start += clip.lengthMs
+        }
+        Project(clips.map { it.copy(gray = false) }, sounds, texts, overlays, effects)
     }.getOrDefault(Project())
 }

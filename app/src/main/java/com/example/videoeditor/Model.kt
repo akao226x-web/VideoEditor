@@ -26,7 +26,10 @@ data class Clip(
     /** Position and zoom before the first keyframe. */
     val base: Keyframe = Keyframe(0),
     /** Swipe from the previous clip into this one, see Transitions. */
-    val transition: Int = 0
+    val transition: Int = 0,
+    val transitionMs: Int = 300,
+    /** 0..1: how sharply the swipe accelerates. */
+    val transitionPower: Float = 0.35f
 ) {
     /** Length on the timeline, after the speed change. */
     val lengthMs: Long get() = ((endMs - startMs) / speed).toLong()
@@ -103,7 +106,11 @@ data class TextLayer(
     val animIn: Int = 0,
     val animOut: Int = 0,
     override val fromMs: Long = 0,
-    override val keys: List<Keyframe> = emptyList()
+    override val keys: List<Keyframe> = emptyList(),
+    val inMs: Int = 500,
+    val inPower: Float = 0.4f,
+    val outMs: Int = 500,
+    val outPower: Float = 0.4f
 ) : Timed {
     override fun withKeys(keys: List<Keyframe>) = copy(keys = keys)
     override val limitMs: Long get() = Long.MAX_VALUE
@@ -134,19 +141,37 @@ data class Overlay(
         copy(id = newId, atMs = at, endMs = end, fromMs = from)
 }
 
+/** A picture effect on the video for a stretch of time. kind is one of the FX_ constants. */
+data class Fx(
+    override val id: Long,
+    val kind: Int,
+    override val atMs: Long,
+    override val endMs: Long,
+    val intensity: Float = 0.6f,
+    val speed: Float = 0.5f,
+    override val fromMs: Long = 0
+) : Timed {
+    override val limitMs: Long get() = Long.MAX_VALUE
+    override val keys: List<Keyframe> get() = emptyList()
+    override fun withKeys(keys: List<Keyframe>) = this
+    override fun retimed(at: Long, end: Long, from: Long, newId: Long) =
+        copy(id = newId, atMs = at, endMs = end, fromMs = from)
+}
+
 data class Project(
     val clips: List<Clip> = emptyList(),
     val sounds: List<Sound> = emptyList(),
     val texts: List<TextLayer> = emptyList(),
-    val overlays: List<Overlay> = emptyList()
+    val overlays: List<Overlay> = emptyList(),
+    val effects: List<Fx> = emptyList()
 ) {
     val videoMs: Long get() = clips.sumOf { it.lengthMs }
 
-    val items: List<Timed> get() = sounds + texts + overlays
+    val items: List<Timed> get() = sounds + texts + overlays + effects
 
     /** The whole result: songs and layers may run past the end of the main video. */
     val lengthMs: Long
-        get() = if (clips.isEmpty()) 0 else maxOf(videoMs, items.maxOfOrNull { it.endMs } ?: 0)
+        get() = if (clips.isEmpty()) 0 else maxOf(videoMs, items.filter { it !is Fx }.maxOfOrNull { it.endMs } ?: 0)
 
     fun find(id: Long): Timed? = items.find { it.id == id }
 
@@ -154,18 +179,21 @@ data class Project(
         is Sound -> copy(sounds = sounds.map { if (it.id == item.id) item else it })
         is TextLayer -> copy(texts = texts.map { if (it.id == item.id) item else it })
         is Overlay -> copy(overlays = overlays.map { if (it.id == item.id) item else it })
+        is Fx -> copy(effects = effects.map { if (it.id == item.id) item else it })
     }
 
     fun add(item: Timed): Project = when (item) {
         is Sound -> copy(sounds = sounds + item)
         is TextLayer -> copy(texts = texts + item)
         is Overlay -> copy(overlays = overlays + item)
+        is Fx -> copy(effects = effects + item)
     }
 
     fun remove(id: Long): Project = copy(
         sounds = sounds.filter { it.id != id },
         texts = texts.filter { it.id != id },
-        overlays = overlays.filter { it.id != id }
+        overlays = overlays.filter { it.id != id },
+        effects = effects.filter { it.id != id }
     )
 
     fun startOf(index: Int): Long = clips.take(index).sumOf { it.lengthMs }

@@ -20,7 +20,6 @@ import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.MatrixTransformation
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
-import androidx.media3.effect.RgbFilter
 import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.effect.StaticOverlaySettings
 import androidx.media3.transformer.Composition
@@ -31,7 +30,7 @@ import java.io.File
 
 fun Clip.toMediaItem(): MediaItem = clipped(uri, startMs, endMs)
 
-private fun clipped(uri: Uri, from: Long, to: Long) = MediaItem.Builder()
+fun clipped(uri: Uri, from: Long, to: Long) = MediaItem.Builder()
     .setUri(uri)
     .setClippingConfiguration(
         MediaItem.ClippingConfiguration.Builder().setStartPositionMs(from).setEndPositionMs(to).build()
@@ -121,12 +120,14 @@ class Exporter(private val context: Context, private val project: Project) {
                 .build()
         }
         effects += Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT)
-        if (clip.gray) effects += RgbFilter.createGrayscaleFilter()
         if (clip.isTransformed) effects += keyframes(clip, width.toFloat() / height)
         var swipe: BitmapOverlay? = null
         if (previous != null && clip.transition != 0) {
             effects += swipeIn(clip)
-            swipe = swipeOut(clip, Transitions.lastFrame(context, previous, width, height))
+            swipe = swipeOut(clip, Transitions.lastFrame(context, previous, width, height, project.fxAt(at - 1).gray))
+        }
+        if (project.effects.any { it.atMs < at + clip.lengthMs && it.endMs > at }) {
+            effects += FxEffect(project, at)
         }
         addLayers(effects, at, at + clip.lengthMs, swipe)
 

@@ -70,7 +70,7 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
     private fun layoutRows(): List<Pair<Timed, RectF>> {
         val result = mutableListOf<Pair<Timed, RectF>>()
         var top = videoBottom + 6 * dp - scroll
-        for (group in listOf(project.sounds, project.overlays, project.texts)) {
+        for (group in listOf(project.effects, project.sounds, project.overlays, project.texts)) {
             val ends = mutableListOf<Long>()
             val height = if (group.firstOrNull() is Sound) 36 * dp else 24 * dp
             for (item in group.sortedBy { it.atMs }) {
@@ -270,6 +270,7 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
             is Sound -> Color.rgb(18, 44, 66)
             is Overlay -> Color.rgb(64, 52, 104)
             is TextLayer -> Color.rgb(24, 92, 108)
+            is Fx -> Color.rgb(128, 72, 40)
         }
         canvas.drawRoundRect(rect, 5 * dp, 5 * dp, paint)
 
@@ -283,6 +284,7 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
             val label = when (item) {
                 is TextLayer -> item.content.replace('\n', ' ')
                 is Overlay -> if (item.isVideo) "ویدیو" else "عکس"
+                is Fx -> "✦ " + FX_NAMES[item.kind]
                 else -> ""
             }
             canvas.drawText(label, maxOf(rect.left, 0f) + 12 * dp, rect.centerY() + 4 * dp, paint)

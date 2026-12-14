@@ -3,6 +3,7 @@ package com.example.videoeditor
 import android.content.Context
 import android.graphics.*
 import android.media.MediaMetadataRetriever
+import kotlin.math.pow
 
 /** Where a text or overlay is drawn at one moment. */
 data class Pose(val x: Float, val y: Float, val zoom: Float, val alpha: Float = 1f)
@@ -11,8 +12,6 @@ data class Pose(val x: Float, val y: Float, val zoom: Float, val alpha: Float = 
 object Animations {
     val inNames = listOf("بدون", "محو", "از پایین", "از بالا", "از چپ", "از راست", "بزرگ‌شدن")
     val outNames = listOf("بدون", "محو", "به پایین", "به بالا", "به چپ", "به راست", "کوچک‌شدن")
-    private const val DURATION = 500L
-
     /** The position set by the user, without any animation. */
     fun rest(item: Timed, time: Long): Pose {
         val key = item.keyAt(time)
@@ -27,17 +26,17 @@ object Animations {
     fun pose(item: Timed, time: Long): Pose {
         var pose = rest(item, time)
         if (item !is TextLayer) return pose
-        val length = minOf(DURATION, (item.endMs - item.atMs) / 2).coerceAtLeast(1)
-        pose = apply(pose, item.animIn, (time - item.atMs).toFloat() / length)
-        return apply(pose, item.animOut, (item.endMs - time).toFloat() / length)
+        fun length(ms: Int) = minOf(ms.toLong(), (item.endMs - item.atMs) / 2).coerceAtLeast(1)
+        pose = apply(pose, item.animIn, (time - item.atMs).toFloat() / length(item.inMs), item.inPower)
+        return apply(pose, item.animOut, (item.endMs - time).toFloat() / length(item.outMs), item.outPower)
     }
 
     /** progress is 0 when the text is fully gone and 1 when it has arrived. */
-    private fun apply(pose: Pose, kind: Int, progress: Float): Pose {
+    private fun apply(pose: Pose, kind: Int, progress: Float, power: Float): Pose {
         if (kind == 0 || progress >= 1f) return pose
         val p = progress.coerceIn(0f, 1f)
         val eased = 1 - (1 - p) * (1 - p)
-        val away = (1 - eased) * 0.2f
+        val away = (1 - eased) * (0.04f + power * 0.4f)
         val faded = pose.copy(alpha = pose.alpha * eased)
         return when (kind) {
             1 -> faded
@@ -45,7 +44,7 @@ object Animations {
             3 -> faded.copy(y = pose.y - away)
             4 -> faded.copy(x = pose.x - away)
             5 -> faded.copy(x = pose.x + away)
-            else -> faded.copy(zoom = pose.zoom * (0.2f + 0.8f * eased))
+            else -> faded.copy(zoom = pose.zoom * (1 - (0.2f + 0.8f * power) * (1 - eased)).coerceAtLeast(0.05f))
         }
     }
 }
@@ -53,8 +52,6 @@ object Animations {
 /** A quick swipe that joins a clip to the one before it. */
 object Transitions {
     val names = listOf("بدون", "کشیدن به بالا", "کشیدن به پایین", "کشیدن به چپ", "کشیدن به راست")
-    private const val DURATION = 300L
-
     /** Movement of the old picture, as fractions of the frame (y grows downwards). */
     fun direction(kind: Int): Pair<Float, Float> = when (kind) {
         1 -> 0f to -1f
@@ -65,14 +62,15 @@ object Transitions {
 
     /** 0..1 while the swipe runs, null otherwise. sinceCut is measured from the start of the new clip. */
     fun progress(clip: Clip, sinceCut: Long): Float? {
-        val length = minOf(DURATION, clip.lengthMs)
+        val length = minOf(clip.transitionMs.toLong(), clip.lengthMs)
         if (clip.transition == 0 || sinceCut < 0 || sinceCut >= length) return null
         val p = sinceCut.toFloat() / length
-        return p * p * (3 - 2 * p)
+        val sharp = 1 + clip.transitionPower * 3
+        return if (p < 0.5f) 0.5f * (2 * p).pow(sharp) else 1 - 0.5f * (2 - 2 * p).pow(sharp)
     }
 
     /** The final picture of a clip, exactly as it looks in the frame. */
-    fun lastFrame(context: Context, clip: Clip, width: Int, height: Int): Bitmap {
+    fun lastFrame(context: Context, clip: Clip, width: Int, height: Int, gray: Float): Bitmap {
         val result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(result)
         canvas.drawColor(Color.BLACK)
@@ -92,7 +90,7 @@ object Transitions {
         )
         val key = clip.transformAt(clip.endMs)
         val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-        if (clip.gray) paint.colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
+        if (gray > 0) paint.colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(1 - gray) })
         canvas.translate(width * (0.5f + key.x), height * (0.5f + key.y))
         canvas.rotate(key.angle)
         canvas.scale(key.zoom, key.zoom)
