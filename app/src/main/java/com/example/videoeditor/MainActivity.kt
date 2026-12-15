@@ -101,6 +101,7 @@ class MainActivity : AppCompatActivity() {
     /** Last pictures of clips, prepared ahead so a swipe starts without a pause. */
     private val swipePictures = HashMap<List<Any>, Bitmap?>()
     private var grayAmount = -1f
+    private var cinemaAmount = -1f
     private var grayFilter: ColorMatrixColorFilter? = null
     private val editBorder by lazy { GradientDrawable().apply { setStroke(dp(1), ACCENT) } }
 
@@ -272,9 +273,9 @@ class MainActivity : AppCompatActivity() {
         val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val steps = LinearLayout(this)
         steps.addView(roundButton(R.drawable.ic_undo) { undo() }, dp(36), dp(36))
-        // The same arrow turned round: goes forward again after going back
+        // Goes forward again after going back
         steps.addView(
-            roundButton(R.drawable.ic_undo) { redo() }.apply { scaleX = -1f },
+            roundButton(R.drawable.ic_redo) { redo() },
             LinearLayout.LayoutParams(dp(36), dp(36)).apply { leftMargin = dp(6) }
         )
         left.addView(steps)
@@ -376,7 +377,17 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(8), dp(16), dp(8))
         }
-        panelScroll = ScrollView(this).apply {
+        // A panel never takes more than a third of the screen, so the video frame stays big
+        panelScroll = object : ScrollView(this) {
+            override fun onMeasure(widthSpec: Int, heightSpec: Int) {
+                val cap = (resources.displayMetrics.heightPixels * 0.30f).toInt()
+                val limited = if (View.MeasureSpec.getMode(heightSpec) == View.MeasureSpec.EXACTLY) heightSpec
+                else View.MeasureSpec.makeMeasureSpec(
+                    minOf(cap, View.MeasureSpec.getSize(heightSpec).takeIf { it > 0 } ?: cap), View.MeasureSpec.AT_MOST
+                )
+                super.onMeasure(widthSpec, limited)
+            }
+        }.apply {
             background = rounded(0xFF140D1F.toInt(), 18).apply { setStroke(dp(1), 0x33C9A6FF) }
             visibility = View.GONE
             addView(panel)
@@ -697,12 +708,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildToolbar(): View {
-        val row = LinearLayout(this).apply { setPadding(dp(4), dp(6), dp(4), dp(10)) }
+        val row = LinearLayout(this).apply { setPadding(dp(6), dp(8), dp(6), dp(10)) }
+        // A flat tool: the icon with its name under it, no box around it
         fun tool(icon: Int, label: String, action: () -> Unit) {
-            val square = LinearLayout(this).apply {
+            val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER
-                background = rounded(SURFACE).apply { setStroke(dp(1), 0x33C9A6FF) }
+                gravity = Gravity.CENTER_HORIZONTAL
                 setOnClickListener {
                     pause()
                     if (pickMode != 0) exitPick()
@@ -710,14 +721,16 @@ class MainActivity : AppCompatActivity() {
                     action()
                 }
             }
-            square.addView(ImageView(this).apply { setImageResource(icon) }, dp(28), dp(28))
-            square.addView(TextView(this).apply {
+            item.addView(ImageView(this).apply { setImageResource(icon) }, dp(28), dp(28))
+            item.addView(TextView(this).apply {
                 text = label
-                textSize = 12f
+                textSize = 11f
+                maxLines = 1
                 gravity = Gravity.CENTER
-                setTextColor(0xFFEADFFF.toInt())
-            })
-            row.addView(square, LinearLayout.LayoutParams(dp(72), dp(72)).apply { setMargins(dp(3), 0, dp(3), 0) })
+                setTextColor(0xFFB9B3C9.toInt())
+                setPadding(0, dp(4), 0, 0)
+            }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+            row.addView(item, LinearLayout.LayoutParams(dp(68), WRAP_CONTENT))
         }
         tool(R.drawable.ic_add, "ویدیو") {
             videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
@@ -725,6 +738,7 @@ class MainActivity : AppCompatActivity() {
         tool(R.drawable.ic_cut, "برش") { split() }
         tool(R.drawable.ic_delete, "حذف") { delete() }
         tool(R.drawable.ic_text, "متن") { if (currentIndex() != null) textDialog(null) }
+        tool(R.drawable.ic_subtitle, "زیرنویس") { if (currentIndex() != null) subtitleMenu() }
         tool(R.drawable.ic_music, "آهنگ") { if (currentIndex() != null) musicPicker.launch(arrayOf("audio/*")) }
         tool(R.drawable.ic_volume, "صدا") { volumePanel() }
         tool(R.drawable.ic_effect, "افکت") { openEffects() }
@@ -735,6 +749,10 @@ class MainActivity : AppCompatActivity() {
         tool(R.drawable.ic_reset, "اندازه اول") { editClip { it.copy(keyframes = emptyList(), base = Keyframe(0)) } }
         return HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
+            background = GradientDrawable().apply {
+                setColor(0xFF110E18.toInt())
+                cornerRadii = floatArrayOf(dp(20).toFloat(), dp(20).toFloat(), dp(20).toFloat(), dp(20).toFloat(), 0f, 0f, 0f, 0f)
+            }
             addView(row)
         }
     }
@@ -767,7 +785,7 @@ class MainActivity : AppCompatActivity() {
             })
         }
         fun fx(kind: Int) = Card(this, FX_NAMES[kind], Card.effect(kind)).apply { setOnClickListener { addFx(kind) } }
-        category("رنگ و نور", listOf(fx(FX_GRAY), fx(FX_VIGNETTE), fx(FX_GLOW)))
+        category("رنگ و نور", listOf(fx(FX_CINEMA), fx(FX_GRAY), fx(FX_VIGNETTE), fx(FX_GLOW)))
         category("حرکت", listOf(fx(FX_SHAKE), fx(FX_VELOCITY)))
         category("تاری", listOf(fx(FX_RADIAL), fx(FX_DIRECTIONAL)))
         category("اعوجاج", listOf(fx(FX_GLITCH), fx(FX_RGB), fx(FX_DISPLACE)))
@@ -801,14 +819,28 @@ class MainActivity : AppCompatActivity() {
 
     private fun openPanel(height: Int = WRAP_CONTENT) {
         panel.removeAllViews()
-        panelScroll.layoutParams = panelScroll.layoutParams.also { it.height = height }
+        val cap = (resources.displayMetrics.heightPixels * 0.30f).toInt()
+        panelScroll.layoutParams = panelScroll.layoutParams.also {
+            it.height = if (height == WRAP_CONTENT) height else minOf(height, cap)
+        }
+        setTimelineHeight(dp(128))
         panelScroll.scrollTo(0, 0)
         panelScroll.visibility = View.VISIBLE
         toolbar.visibility = View.GONE
     }
 
+    /** The timeline is shorter while a panel is open, which leaves more room for the video. */
+    private fun setTimelineHeight(height: Int) {
+        val params = timeline.layoutParams ?: return
+        if (params.height != height) {
+            params.height = height
+            timeline.layoutParams = params
+        }
+    }
+
     private fun closePanel() {
         val wasOpen = panelScroll.visibility == View.VISIBLE
+        setTimelineHeight(dp(176))
         panelScroll.visibility = View.GONE
         toolbar.visibility = View.VISIBLE
         editingId = null
@@ -1312,6 +1344,128 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Three seconds from the playhead, kept inside the video where possible. */
+    private fun subtitleMenu() {
+        AlertDialog.Builder(this)
+            .setTitle("زیرنویس")
+            .setItems(arrayOf("ساخت زیرنویس خودکار (فارسی)", "تغییر استایل زیرنویس‌ها", "کلید API")) { _, which ->
+                when (which) {
+                    0 -> if (apiKey().isEmpty()) askApiKey { pickSubtitleStyle { runSubtitles(it) } }
+                    else pickSubtitleStyle { runSubtitles(it) }
+                    1 -> if (project.texts.none { it.subtitle }) toast("هنوز زیرنویسی ساخته نشده")
+                    else pickSubtitleStyle { style ->
+                        change(project.copy(texts = project.texts.map { if (it.subtitle) SubtitleStyles.apply(style, it) else it }))
+                        Store.save(this, project)
+                    }
+                    else -> askApiKey {}
+                }
+            }
+            .show()
+    }
+
+    private fun apiKey() = getSharedPreferences("settings", MODE_PRIVATE).getString("openai_key", "").orEmpty()
+
+    private fun askApiKey(then: () -> Unit) {
+        val input = EditText(this).apply {
+            setText(apiKey())
+            hint = "sk-..."
+            setSingleLine()
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rounded(0x22C9A6FF, 14).apply { setStroke(dp(1), 0x66C9A6FF) }
+        }
+        val box = FrameLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0) }
+        box.addView(input, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        AlertDialog.Builder(this)
+            .setTitle("کلید API (OpenAI)")
+            .setMessage("برای تشخیص گفتار و ترجمه لازم است. کلید فقط روی همین گوشی ذخیره می‌شود.")
+            .setView(box)
+            .setPositiveButton("ذخیره") { _, _ ->
+                val key = input.text.toString().trim()
+                if (key.isEmpty()) return@setPositiveButton
+                getSharedPreferences("settings", MODE_PRIVATE).edit().putString("openai_key", key).apply()
+                then()
+            }
+            .setNegativeButton("انصراف", null)
+            .show()
+    }
+
+    private fun pickSubtitleStyle(then: (Int) -> Unit) {
+        AlertDialog.Builder(this)
+            .setTitle("استایل زیرنویس")
+            .setItems(SubtitleStyles.names.toTypedArray()) { _, which -> then(which) }
+            .show()
+    }
+
+    /** Takes the speech of every video piece, writes it in Persian and puts it on the timeline as texts. */
+    private fun runSubtitles(style: Int) {
+        val key = apiKey()
+        val snapshot = project
+        if (snapshot.clips.isEmpty()) return
+        pause()
+        val message = TextView(this).apply { textSize = 14f; setPadding(dp(16), 0, 0, 0) }
+        val row = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(24), dp(20), dp(24), dp(8))
+            addView(ProgressBar(this@MainActivity), dp(40), dp(40))
+            addView(message)
+        }
+        var cancelled = false
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("زیرنویس خودکار")
+            .setView(row)
+            .setCancelable(false)
+            .setNegativeButton("انصراف") { _, _ -> cancelled = true }
+            .show()
+        fun say(text: String) = runOnUiThread { message.text = text }
+        fun onUi(action: () -> Unit) = runOnUiThread {
+            if (dialog.isShowing) dialog.dismiss()
+            if (!isFinishing && !isDestroyed) action()
+        }
+        thread {
+            try {
+                val lines = ArrayList<SpokenLine>()
+                snapshot.clips.forEachIndexed { i, clip ->
+                    if (cancelled) return@thread
+                    say("استخراج صدا (${i + 1} از ${snapshot.clips.size})…")
+                    val file = File(cacheDir, "subtitle_$i.m4a").also { it.delete() }
+                    Subtitles.extractAudio(this, clip.uri, clip.startMs, clip.endMs, file)
+                    if (cancelled) return@thread
+                    say("تشخیص گفتار (${i + 1} از ${snapshot.clips.size})…")
+                    val heard = Subtitles.transcribe(file, key)
+                    file.delete()
+                    val begin = snapshot.startOf(i)
+                    val limit = begin + clip.lengthMs
+                    for (line in heard) {
+                        val at = begin + (line.startMs / clip.speed).toLong()
+                        val end = minOf(limit, begin + (line.endMs / clip.speed).toLong())
+                        if (at < limit && end > at) lines += line.copy(startMs = at, endMs = end)
+                    }
+                }
+                if (cancelled) return@thread
+                if (lines.isEmpty()) {
+                    onUi { toast("صحبتی پیدا نشد") }
+                    return@thread
+                }
+                say("ترجمه به فارسی…")
+                val persian = Subtitles.toPersian(lines, key).flatMap { Subtitles.split(it) }
+                if (cancelled) return@thread
+                onUi {
+                    val made = persian.filter { it.endMs - it.startMs >= 200 && it.text.isNotBlank() }.map {
+                        SubtitleStyles.apply(style, TextLayer(it.text, newId(), it.startMs, it.endMs, subtitle = true))
+                    }
+                    change(project.copy(texts = project.texts.filter { !it.subtitle } + made))
+                    Store.save(this, project)
+                    toast("${made.size} زیرنویس ساخته شد")
+                }
+            } catch (e: Subtitles.Failure) {
+                onUi { toast(e.message ?: "خطا") }
+            } catch (e: java.net.UnknownHostException) {
+                onUi { toast("اینترنت وصل نیست") }
+            } catch (e: Exception) {
+                onUi { toast("خطا: ${e.message}") }
+            }
+        }
+    }
+
     private fun newSpan(longest: Long = 3000): Pair<Long, Long> {
         val at = if (positionMs > project.videoMs - 500) maxOf(0, project.videoMs - longest) else positionMs
         return at to minOf(at + longest, maxOf(project.videoMs, at + 500))
@@ -2216,13 +2370,15 @@ class MainActivity : AppCompatActivity() {
     private fun updateEffects() {
         if (project.clips.isEmpty() || screen.width == 0) return
         val state = project.fxAt(positionMs)
-        if (state.gray != grayAmount) {
+        if (state.gray != grayAmount || state.cinema != cinemaAmount) {
             grayAmount = state.gray
-            grayFilter = if (state.gray <= 0f) null
-            else ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(1 - state.gray) })
+            cinemaAmount = state.cinema
+            grayFilter = if (state.gray <= 0f && state.cinema <= 0f) null
+            else ColorMatrixColorFilter(state.colorMatrix())
             texture.setLayerPaint(grayFilter?.let { Paint().apply { colorFilter = it } })
         }
-        vignette.strength = state.vignette
+        vignette.strength = state.vignetteTotal
+        vignette.cinema = state.cinema
 
         val clip = project.clips[project.indexAt(positionMs)]
         val key = clip.transformAt(sourceTime(project.indexAt(positionMs)))

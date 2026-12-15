@@ -145,7 +145,7 @@ object Store {
                 .put("shadowY", it.shadowY.toDouble()).put("bgPadding", it.bgPadding.toDouble())
                 .put("bgRadius", it.bgRadius.toDouble())
                 .put("follow", keys(it.follow)).put("followDx", it.followDx.toDouble())
-                .put("followDy", it.followDy.toDouble())
+                .put("followDy", it.followDy.toDouble()).put("subtitle", it.subtitle)
         }
         val overlays = list(project.overlays) {
             JSONObject().put("id", it.id).put("uri", it.uri.toString()).put("video", it.isVideo)
@@ -218,7 +218,8 @@ object Store {
                 it.optDouble("shadowBlur", 0.3).toFloat(), it.optDouble("shadowX", 0.05).toFloat(),
                 it.optDouble("shadowY", 0.08).toFloat(), it.optDouble("bgPadding", 0.3).toFloat(),
                 it.optDouble("bgRadius", 0.3).toFloat(), keys(it, "follow"),
-                it.optDouble("followDx", 0.0).toFloat(), it.optDouble("followDy", 0.0).toFloat()
+                it.optDouble("followDx", 0.0).toFloat(), it.optDouble("followDy", 0.0).toFloat(),
+                it.optBoolean("subtitle")
             )
         }
         val overlays = read(json, "overlays") {
