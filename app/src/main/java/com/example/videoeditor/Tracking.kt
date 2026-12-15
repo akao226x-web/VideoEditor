@@ -24,7 +24,7 @@ object Mapping {
         return (x * c - y * s) to (x * s + y * c)
     }
 
-    private fun fit(clip: Clip, w: Int, h: Int): Float {
+    fun fit(clip: Clip, w: Int, h: Int): Float {
         val turned = clip.rotation % 180 != 0
         return min(
             w.toFloat() / (if (turned) clip.height else clip.width),

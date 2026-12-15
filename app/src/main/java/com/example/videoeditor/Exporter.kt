@@ -253,6 +253,7 @@ class Exporter(private val context: Context, private val project: Project) {
      */
     private fun maskOverlay(clip: Clip): BitmapOverlay {
         val cutout = clip.cutout!!
+        if (cutout.maskId != null) return personOverlay(clip)
         val bw = maxOf(2, width * 3 / 2)
         val bh = maxOf(2, height * 3 / 2)
         val bitmap = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
@@ -280,6 +281,25 @@ class Exporter(private val context: Context, private val project: Project) {
                     .setBackgroundFrameAnchor((dx * 2).coerceIn(-1f, 1f), (-dy * 2).coerceIn(-1f, 1f))
                     .build()
             }
+        }
+    }
+
+    /** The background colour with the person cut out, a new picture for every step of the cut-out. */
+    private fun personOverlay(clip: Clip): BitmapOverlay = object : BitmapOverlay() {
+        private var firstUs = C.TIME_UNSET
+        private var lastKey = ""
+        private var last: Bitmap = empty
+
+        override fun getBitmap(presentationTimeUs: Long): Bitmap {
+            if (firstUs == C.TIME_UNSET) firstUs = presentationTimeUs
+            val source = clip.startMs + clip.srcFromLocal((presentationTimeUs - firstUs) / 1000)
+            val key = clip.transformAt(source)
+            val id = "${source / Segmenter.STEP}|${key.zoom}|${key.x}|${key.y}|${key.angle}"
+            if (id != lastKey) {
+                lastKey = id
+                last = MaskRender.inverse(context, clip, key, source, width, height) ?: empty
+            }
+            return last
         }
     }
 

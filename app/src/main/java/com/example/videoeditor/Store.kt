@@ -120,7 +120,8 @@ object Store {
                 .put("volKeys", keys(c.volumeKeys))
                 .put("cutout", c.cutout?.let {
                     JSONObject().put("color", it.color).put("points", JSONArray(it.points.map { p -> p.toDouble() }))
-                        .put("track", keys(it.track))
+                        .put("track", keys(it.track)).put("maskId", it.maskId ?: JSONObject.NULL)
+                        .put("maskFrom", it.maskFrom).put("maskTo", it.maskTo)
                 } ?: JSONObject.NULL)
         }
         val sounds = list(project.sounds) {
@@ -181,7 +182,9 @@ object Store {
                 o.optInt("swipeMs", 300), o.optDouble("swipePower", 0.35).toFloat(), 0, keys(o, "volKeys"),
                 o.optJSONObject("cutout")?.let { c ->
                     val pts = c.getJSONArray("points")
-                    Cutout((0 until pts.length()).map { pts.getDouble(it).toFloat() }, c.getInt("color"), keys(c, "track"))
+                    Cutout((0 until pts.length()).map { pts.getDouble(it).toFloat() }, c.getInt("color"), keys(c, "track"),
+                        c.optString("maskId").takeIf { id -> id.isNotEmpty() && id != "null" }, c.optLong("maskFrom"), c.optLong("maskTo")
+                    )
                 }
             )
         }

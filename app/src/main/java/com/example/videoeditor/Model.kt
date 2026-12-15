@@ -6,7 +6,11 @@ import android.net.Uri
  * The shape that stays visible, as x,y pairs on the canvas (0..1) where it was drawn, the colour of the
  * rest, and how far the subject has moved since then (x,y of the keys, in source time).
  */
-data class Cutout(val points: List<Float>, val color: Int, val track: List<Keyframe>) {
+data class Cutout(
+    val points: List<Float>, val color: Int, val track: List<Keyframe>,
+    /** When set, the person was cut out picture by picture (see Segmenter) instead of using the line. */
+    val maskId: String? = null, val maskFrom: Long = 0, val maskTo: Long = 0
+) {
     fun offsetAt(sourceMs: Long): Pair<Float, Float> = Follow.between(track, sourceMs)
 }
 

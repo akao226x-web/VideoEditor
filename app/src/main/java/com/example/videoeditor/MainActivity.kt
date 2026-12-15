@@ -76,6 +76,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var homeList: LinearLayout
     private val homeThumbs = ConcurrentHashMap<String, Bitmap>()
     private lateinit var maskFrame: MaskFrame
+    private lateinit var maskImage: ImageView
+    private var maskShown = ""
+    private val future = ArrayDeque<Project>()
     private lateinit var pick: PickView
     private lateinit var pickBar: LinearLayout
     private lateinit var pickAction: TextView
@@ -267,7 +270,14 @@ class MainActivity : AppCompatActivity() {
         // Under the frame: undo and keyframe on the left, add layer on the right
         val under = FrameLayout(this).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR }
         val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        left.addView(roundButton(R.drawable.ic_undo) { undo() }, dp(36), dp(36))
+        val steps = LinearLayout(this)
+        steps.addView(roundButton(R.drawable.ic_undo) { undo() }, dp(36), dp(36))
+        // The same arrow turned round: goes forward again after going back
+        steps.addView(
+            roundButton(R.drawable.ic_undo) { redo() }.apply { scaleX = -1f },
+            LinearLayout.LayoutParams(dp(36), dp(36)).apply { leftMargin = dp(6) }
+        )
+        left.addView(steps)
         left.addView(
             roundButton(R.drawable.ic_key, closes = false) { toggleKeyframe() },
             LinearLayout.LayoutParams(dp(36), dp(36)).apply { topMargin = dp(4) }
@@ -574,6 +584,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun openEditor() {
         history.clear()
+        future.clear()
         selected = null
         timeline.selected = null
         editingId = null
@@ -626,6 +637,11 @@ class MainActivity : AppCompatActivity() {
         maskFrame = MaskFrame(this)
         maskFrame.addView(videoGroup, MATCH_PARENT, MATCH_PARENT)
         screen.addView(maskFrame, MATCH_PARENT, MATCH_PARENT)
+        maskImage = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
+            visibility = View.GONE
+        }
+        screen.addView(maskImage, MATCH_PARENT, MATCH_PARENT)
         vignette = VignetteView(this)
         screen.addView(vignette, MATCH_PARENT, MATCH_PARENT)
         layers = FrameLayout(this)
@@ -1606,6 +1622,7 @@ class MainActivity : AppCompatActivity() {
     private fun remember() {
         history.addLast(project)
         if (history.size > 30) history.removeFirst()
+        future.clear()
     }
 
     private fun change(new: Project) {
@@ -1662,7 +1679,16 @@ class MainActivity : AppCompatActivity() {
 
     private fun undo() {
         val previous = history.removeLastOrNull() ?: return toast("چیزی برای برگشت نیست")
+        future.addLast(project)
         project = previous
+        select(null)
+        refresh()
+    }
+
+    private fun redo() {
+        val next = future.removeLastOrNull() ?: return toast("چیزی برای جلو رفتن نیست")
+        history.addLast(project)
+        project = next
         select(null)
         refresh()
     }
@@ -1815,11 +1841,34 @@ class MainActivity : AppCompatActivity() {
             }
         } else {
             val outline = pick.outline.toList()
+            val colour0 = cutoutColor
+            val lassoUv = outline.map { Mapping.fromCanvas(clip, key, w, h, it.first, it.second) }
+            segmentAsync(clip, src, lassoUv) { range, id ->
+                if (range != null) {
+                    exitPick()
+                    Segmenter.remove(this, clip.cutout?.maskId)
+                    change(project.copy(clips = project.clips.toMutableList().also {
+                        it[index] = clip.copy(
+                            cutout = Cutout(outline.flatMap { p -> listOf(p.first, p.second) }, colour0, emptyList(), id, range.first, range.second)
+                        )
+                    }))
+                    toast("پس‌زمینه حذف شد")
+                } else {
+                    toast("آدمی داخل خط پیدا نشد؛ همان خط دنبال می‌شود")
+                    followLine(clip, index, src, key, w, h, outline)
+                }
+            }
+        }
+    }
+
+    /** Without a person to find, the drawn line itself is moved along with the picture. */
+    private fun followLine(clip: Clip, index: Int, src: Long, key: Keyframe, w: Int, h: Int, outline: List<Pair<Float, Float>>) {
+        run {
             val mx = outline.map { it.first }.average().toFloat()
             val my = outline.map { it.second }.average().toFloat()
+            val colour = cutoutColor
             val (u, v) = Mapping.fromCanvas(clip, key, w, h, mx, my)
             val wide = (outline.maxOf { it.first } - outline.minOf { it.first }).coerceAtLeast(0.1f)
-            val colour = cutoutColor
             trackAsync(clip, src, u, v, (wide * 0.3f).coerceIn(0.05f, 0.12f), both = true) { points ->
                 val origin = Mapping.toCanvas(clip, key, w, h, u, v)
                 val track = points.map { p ->
@@ -1828,8 +1877,35 @@ class MainActivity : AppCompatActivity() {
                 }
                 val shape = Cutout(outline.flatMap { listOf(it.first, it.second) }, colour, track)
                 exitPick()
+                Segmenter.remove(this, clip.cutout?.maskId)
                 change(project.copy(clips = project.clips.toMutableList().also { it[index] = clip.copy(cutout = shape) }))
                 toast("پس‌زمینه حذف شد")
+            }
+        }
+    }
+
+    /** Cuts the person out of every few frames in the background. */
+    private fun segmentAsync(
+        clip: Clip, src: Long, lasso: List<Pair<Float, Float>>, done: (Pair<Long, Long>?, String) -> Unit
+    ) {
+        val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
+        val box = FrameLayout(this).apply { setPadding(dp(24), dp(16), dp(24), dp(8)) }
+        box.addView(bar, MATCH_PARENT, WRAP_CONTENT)
+        var cancelled = false
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("در حال جدا کردن سوژه…")
+            .setView(box)
+            .setCancelable(false)
+            .setNegativeButton("انصراف") { _, _ -> cancelled = true }
+            .show()
+        val id = "m" + System.currentTimeMillis()
+        thread {
+            val range = runCatching {
+                Segmenter.build(this, clip, src, lasso, id, { p -> runOnUiThread { bar.progress = (p * 100).toInt() } }, { cancelled })
+            }.getOrNull()
+            runOnUiThread {
+                dialog.dismiss()
+                if (!cancelled) done(range, id)
             }
         }
     }
@@ -1870,13 +1946,27 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Paints over everything outside the shape, and moves the shape with the subject. */
-    private var lastMaskColor = 0
     private fun updateMask(clip: Clip, index: Int, width: Int, height: Int) {
         val cut = clip.cutout
         if (cut == null || positionMs >= project.videoMs) {
             maskFrame.setShape(null, 0)
+            maskImage.visibility = View.GONE
             return
         }
+        if (cut.maskId != null) {
+            // The person was cut out picture by picture
+            maskFrame.setShape(null, 0)
+            val source = sourceTime(index)
+            val key = clip.transformAt(source)
+            val id = "${cut.maskId}|${source / Segmenter.STEP}|${key.zoom}|${key.x}|${key.y}|${key.angle}|$width"
+            if (id != maskShown) {
+                maskShown = id
+                maskImage.setImageBitmap(MaskRender.inverse(this, clip, key, source, width, height))
+            }
+            maskImage.visibility = View.VISIBLE
+            return
+        }
+        maskImage.visibility = View.GONE
         val (dx, dy) = cut.offsetAt(sourceTime(index))
         val path = Path()
         cut.points.chunked(2).forEachIndexed { i, p ->
