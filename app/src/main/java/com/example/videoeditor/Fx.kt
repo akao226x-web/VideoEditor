@@ -28,9 +28,10 @@ const val FX_RADIAL = 6
 const val FX_DIRECTIONAL = 7
 const val FX_DISPLACE = 8
 const val FX_VELOCITY = 9
+const val FX_CINEMA = 10
 val FX_NAMES = listOf(
     "سیاه‌وسفید", "لرزش", "هاله‌ی سیاه", "درخشش", "گلیچ",
-    "RGB Split", "بلور شعاعی", "بلور جهت‌دار", "دیسپلیس", "ولاسیتی"
+    "RGB Split", "بلور شعاعی", "بلور جهت‌دار", "دیسپلیس", "ولاسیتی", "سینمایی"
 )
 
 /** The strength of every effect at one moment. 0 means off. */
@@ -51,8 +52,35 @@ data class FxState(
     val displaceSpeed: Float = 0.5f,
     /** A rhythmic zoom punch with blur. It only changes the picture, never the speed or the sound. */
     val velocity: Float = 0f,
-    val velocitySpeed: Float = 0.5f
+    val velocitySpeed: Float = 0.5f,
+    /** Film look: black bars, teal and orange grade and darker corners. */
+    val cinema: Float = 0f
 ) {
+    /** Corners get a little darker with the film look. */
+    val vignetteTotal: Float get() = (vignette + cinema * 0.35f).coerceAtMost(1f)
+
+    /** Height of each black bar as a fraction of the frame: the picture is cut to about 2.39:1, but never more than 14%. */
+    fun barFraction(aspect: Float): Float =
+        if (cinema <= 0f || aspect <= 0f) 0f else ((1f - aspect / 2.39f) / 2f).coerceIn(0f, 0.14f) * cinema
+
+    /** The colours of the picture: black and white and the film grade together. */
+    fun colorMatrix(): ColorMatrix {
+        val m = ColorMatrix()
+        m.setSaturation((1f - gray - cinema * 0.15f).coerceIn(0f, 1f))
+        if (cinema > 0f) {
+            val s = 1f + cinema * 0.12f
+            val shift = 128f * (1f - s)
+            val warm = 0.05f * cinema
+            m.postConcat(ColorMatrix(floatArrayOf(
+                s * (1f + warm), 0f, 0f, 0f, shift,
+                0f, s, 0f, 0f, shift,
+                0f, 0f, s * (1f - warm), 0f, shift,
+                0f, 0f, 0f, 1f, 0f
+            )))
+        }
+        return m
+    }
+
     private fun punch(time: Long): Float {
         if (velocity <= 0f) return 0f
         val wave = 0.5 + 0.5 * sin(time / 1000.0 * (0.6 + velocitySpeed * 2.4) * 2 * PI)
@@ -109,7 +137,8 @@ fun Project.fxAt(time: Long): FxState {
         power(FX_RADIAL),
         power(FX_DIRECTIONAL), of(FX_DIRECTIONAL)?.speed ?: 0f,
         power(FX_DISPLACE), of(FX_DISPLACE)?.speed ?: 0.5f,
-        power(FX_VELOCITY), of(FX_VELOCITY)?.speed ?: 0.5f
+        power(FX_VELOCITY), of(FX_VELOCITY)?.speed ?: 0.5f,
+        power(FX_CINEMA)
     )
 }
 
@@ -176,7 +205,7 @@ void main() {
 private const val FRAGMENT = """
 precision mediump float;
 uniform sampler2D uTex;
-uniform float uGray, uVignette, uGlow, uDx, uDy, uZoom, uSplit, uRadial, uWarp, uPhase;
+uniform float uGray, uVignette, uGlow, uDx, uDy, uZoom, uSplit, uRadial, uWarp, uPhase, uCinema, uBar;
 uniform vec2 uDir;
 uniform vec4 uBandsA, uBandsB;
 varying vec2 vTex;
@@ -227,8 +256,15 @@ void main() {
     }
     c += sum / 24.0 * 3.0 * uGlow;
   }
+  if (uCinema > 0.0) {
+    float l = dot(c, vec3(0.213, 0.715, 0.072));
+    c = mix(vec3(l), c, 1.0 - uCinema * 0.15);
+    float s = 1.0 + uCinema * 0.12;
+    c = c * vec3(s * (1.0 + 0.05 * uCinema), s, s * (1.0 - 0.05 * uCinema)) + (1.0 - s) * 0.5;
+  }
   c = mix(c, vec3(dot(c, vec3(0.213, 0.715, 0.072))), uGray);
   c *= 1.0 - uVignette * smoothstep(0.3, 0.72, distance(vTex, vec2(0.5)));
+  if (vTex.y < uBar || vTex.y > 1.0 - uBar) c = vec3(0.0);
   gl_FragColor = vec4(c, 1.0);
 }
 """
@@ -277,13 +313,15 @@ void main() {
 
 /** The effects in the exported video. timelineStart is where the clip being processed begins. */
 @OptIn(UnstableApi::class)
-class FxEffect(project: Project, timelineStart: Long) : PassEffect(VERTEX, FRAGMENT, { program, since, _ ->
+class FxEffect(project: Project, timelineStart: Long) : PassEffect(VERTEX, FRAGMENT, { program, since, aspect ->
     val time = timelineStart + since
     val state = project.fxAt(time)
     val (dx, dy, zoom) = state.shakeAt(time)
     val bands = state.bandsAt(time)
     program.setFloatUniform("uGray", state.gray)
-    program.setFloatUniform("uVignette", state.vignette)
+    program.setFloatUniform("uVignette", state.vignetteTotal)
+    program.setFloatUniform("uCinema", state.cinema)
+    program.setFloatUniform("uBar", state.barFraction(aspect))
     program.setFloatUniform("uGlow", state.glow)
     program.setFloatUniform("uDx", dx)
     program.setFloatUniform("uDy", dy)
@@ -414,9 +452,23 @@ class VignetteView(context: Context) : View(context) {
             field = value
             invalidate()
         }
+    /** Strength of the film look; it adds the black bars at the top and bottom. */
+    var cinema = 0f
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     override fun onDraw(canvas: Canvas) {
+        if (cinema > 0f && height > 0) {
+            val bar = FxState(cinema = cinema).barFraction(width.toFloat() / height) * height
+            paint.shader = null
+            paint.color = Color.BLACK
+            canvas.drawRect(0f, 0f, width.toFloat(), bar, paint)
+            canvas.drawRect(0f, height - bar, width.toFloat(), height.toFloat(), paint)
+        }
         if (strength <= 0f) return
         val dark = Color.argb((strength * 255).toInt(), 0, 0, 0)
         paint.shader = RadialGradient(

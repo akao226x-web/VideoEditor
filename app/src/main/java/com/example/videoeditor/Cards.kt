@@ -235,6 +235,12 @@ class Card(
                     )
                     canvas.drawCircle(side * 0.68f, side * 0.32f, radius, paint)
                 }
+                FX_CINEMA -> {
+                    scene(0f, 0f, Color.rgb(40, 95, 120), Color.rgb(255, 170, 90), Color.rgb(20, 60, 70))
+                    paint.color = Color.BLACK
+                    canvas.drawRect(0f, 0f, side, side * 0.16f, paint)
+                    canvas.drawRect(0f, side * 0.84f, side, side, paint)
+                }
                 FX_RGB -> {
                     scene(0f, 0f, Color.rgb(50, 60, 90), Color.WHITE, Color.rgb(30, 60, 90))
                     val o = side * 0.05f * (0.5f + 0.5f * sin(phase * 6))
