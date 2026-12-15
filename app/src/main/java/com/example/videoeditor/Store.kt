@@ -5,15 +5,82 @@ import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Keeps the project if Android closes the app. */
+data class ProjectInfo(val id: String, val name: String, val modified: Long)
+
+/** Keeps every project, so none is lost when the app closes. */
 object Store {
     private fun prefs(context: Context) = context.getSharedPreferences("project", Context.MODE_PRIVATE)
 
-    fun savePosition(context: Context, position: Long) {
-        prefs(context).edit().putLong("position", position).apply()
+    private fun migrate(context: Context) {
+        val p = prefs(context)
+        if (p.contains("index") || !p.contains("json")) return
+        val text = p.getString("json", null)
+        val index = JSONArray()
+        // The single project of older versions becomes the first entry of the list
+        if (text != null && parse(text).clips.isNotEmpty()) {
+            index.put(JSONObject().put("id", "first").put("name", "پروژه قبلی").put("modified", System.currentTimeMillis()))
+            p.edit().putString("json_first", text).putLong("position_first", p.getLong("position", 0)).apply()
+        }
+        p.edit().putString("index", index.toString()).remove("json").apply()
     }
 
-    fun loadPosition(context: Context) = prefs(context).getLong("position", 0)
+    fun list(context: Context): List<ProjectInfo> {
+        migrate(context)
+        val array = runCatching { JSONArray(prefs(context).getString("index", "[]")) }.getOrDefault(JSONArray())
+        return (0 until array.length()).map {
+            val o = array.getJSONObject(it)
+            ProjectInfo(o.getString("id"), o.getString("name"), o.getLong("modified"))
+        }.sortedByDescending { it.modified }
+    }
+
+    private fun writeIndex(context: Context, items: List<ProjectInfo>) {
+        val array = JSONArray()
+        items.forEach { array.put(JSONObject().put("id", it.id).put("name", it.name).put("modified", it.modified)) }
+        prefs(context).edit().putString("index", array.toString()).apply()
+    }
+
+    /** Starts a new empty project and makes it the one being edited. */
+    fun create(context: Context): String {
+        val items = list(context)
+        val number = prefs(context).getInt("counter", 0) + 1
+        val id = "p" + System.currentTimeMillis()
+        writeIndex(context, items + ProjectInfo(id, "پروژه $number", System.currentTimeMillis()))
+        prefs(context).edit().putInt("counter", number).putString("current", id).apply()
+        return id
+    }
+
+    fun open(context: Context, id: String) {
+        prefs(context).edit().putString("current", id).apply()
+    }
+
+    fun delete(context: Context, id: String) {
+        writeIndex(context, list(context).filter { it.id != id })
+        val edit = prefs(context).edit().remove("json_$id").remove("position_$id")
+        if (prefs(context).getString("current", null) == id) edit.remove("current")
+        edit.apply()
+    }
+
+    /** No project is being edited. */
+    fun close(context: Context) {
+        prefs(context).edit().remove("current").apply()
+    }
+
+    fun currentId(context: Context): String? = prefs(context).getString("current", null)
+
+    fun loadById(context: Context, id: String): Project =
+        prefs(context).getString("json_$id", null)?.let { parse(it) } ?: Project()
+
+    fun loadAll(context: Context): List<Project> = list(context).map { loadById(context, it.id) }
+
+    fun savePosition(context: Context, position: Long) {
+        val id = currentId(context) ?: return
+        prefs(context).edit().putLong("position_$id", position).apply()
+    }
+
+    fun loadPosition(context: Context): Long {
+        val id = currentId(context) ?: return 0
+        return prefs(context).getLong("position_$id", 0)
+    }
 
     private fun key(k: Keyframe) = JSONArray()
         .put(k.timeMs).put(k.zoom.toDouble()).put(k.x.toDouble()).put(k.y.toDouble()).put(k.angle.toDouble())
@@ -51,6 +118,10 @@ object Store {
                 .put("base", key(c.base)).put("transition", c.transition)
                 .put("swipeMs", c.transitionMs).put("swipePower", c.transitionPower.toDouble())
                 .put("volKeys", keys(c.volumeKeys))
+                .put("cutout", c.cutout?.let {
+                    JSONObject().put("color", it.color).put("points", JSONArray(it.points.map { p -> p.toDouble() }))
+                        .put("track", keys(it.track))
+                } ?: JSONObject.NULL)
         }
         val sounds = list(project.sounds) {
             JSONObject().put("id", it.id).put("uri", it.uri.toString()).put("limit", it.limitMs)
@@ -72,6 +143,8 @@ object Store {
                 .put("shadowBlur", it.shadowBlur.toDouble()).put("shadowX", it.shadowX.toDouble())
                 .put("shadowY", it.shadowY.toDouble()).put("bgPadding", it.bgPadding.toDouble())
                 .put("bgRadius", it.bgRadius.toDouble())
+                .put("follow", keys(it.follow)).put("followDx", it.followDx.toDouble())
+                .put("followDy", it.followDy.toDouble())
         }
         val overlays = list(project.overlays) {
             JSONObject().put("id", it.id).put("uri", it.uri.toString()).put("video", it.isVideo)
@@ -80,6 +153,8 @@ object Store {
                 .put("x", it.x.toDouble()).put("y", it.y.toDouble())
                 .put("scale", it.scale.toDouble()).put("volume", it.volume.toDouble()).put("keys", keys(it.keys))
                 .put("volKeys", keys(it.volumeKeys))
+                .put("follow", keys(it.follow)).put("followDx", it.followDx.toDouble())
+                .put("followDy", it.followDy.toDouble())
         }
         val effects = list(project.effects) {
             JSONObject().put("id", it.id).put("kind", it.kind).put("at", it.atMs).put("end", it.endMs)
@@ -88,11 +163,13 @@ object Store {
         }
         val json = JSONObject().put("effects", effects).put("aspect", project.aspect).put("clips", clips).put("sounds", sounds)
             .put("texts", texts).put("overlays", overlays)
-        prefs(context).edit().putString("json", json.toString()).apply()
+        val id = currentId(context) ?: return
+        prefs(context).edit().putString("json_$id", json.toString()).apply()
+        writeIndex(context, list(context).map { if (it.id == id) it.copy(modified = System.currentTimeMillis()) else it })
     }
 
-    fun load(context: Context): Project = runCatching {
-        val json = JSONObject(prefs(context).getString("json", null)!!)
+    private fun parse(text: String): Project = runCatching {
+        val json = JSONObject(text)
         val clips = read(json, "clips") { o ->
             val keys = o.getJSONArray("keys")
             Clip(
@@ -101,7 +178,11 @@ object Store {
                 o.getInt("rotation"), o.getBoolean("gray"),
                 (0 until keys.length()).map { key(keys.getJSONArray(it)) },
                 key(o.getJSONArray("base")), o.optInt("transition"),
-                o.optInt("swipeMs", 300), o.optDouble("swipePower", 0.35).toFloat(), 0, keys(o, "volKeys")
+                o.optInt("swipeMs", 300), o.optDouble("swipePower", 0.35).toFloat(), 0, keys(o, "volKeys"),
+                o.optJSONObject("cutout")?.let { c ->
+                    val pts = c.getJSONArray("points")
+                    Cutout((0 until pts.length()).map { pts.getDouble(it).toFloat() }, c.getInt("color"), keys(c, "track"))
+                }
             )
         }
         val videoMs = clips.sumOf { it.lengthMs }
@@ -133,7 +214,8 @@ object Store {
                 it.optDouble("strokeWidth", 0.14).toFloat(), it.optInt("shadow"),
                 it.optDouble("shadowBlur", 0.3).toFloat(), it.optDouble("shadowX", 0.05).toFloat(),
                 it.optDouble("shadowY", 0.08).toFloat(), it.optDouble("bgPadding", 0.3).toFloat(),
-                it.optDouble("bgRadius", 0.3).toFloat()
+                it.optDouble("bgRadius", 0.3).toFloat(), keys(it, "follow"),
+                it.optDouble("followDx", 0.0).toFloat(), it.optDouble("followDy", 0.0).toFloat()
             )
         }
         val overlays = read(json, "overlays") {
@@ -141,7 +223,8 @@ object Store {
                 it.getLong("id"), Uri.parse(it.getString("uri")), it.getBoolean("video"),
                 it.getBoolean("sound"), it.getInt("width"), it.getInt("height"), it.getLong("limit"),
                 it.getLong("at"), it.getLong("end"), it.getLong("from"),
-                it.float("x"), it.float("y"), it.float("scale"), it.float("volume"), keys(it), keys(it, "volKeys")
+                it.float("x"), it.float("y"), it.float("scale"), it.float("volume"), keys(it), keys(it, "volKeys"),
+                keys(it, "follow"), it.optDouble("followDx", 0.0).toFloat(), it.optDouble("followDy", 0.0).toFloat()
             )
         }
         var effects = read(json, "effects") {

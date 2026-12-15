@@ -27,9 +27,11 @@ object Media {
         return if (copied) Uri.fromFile(file) else null
     }
 
-    /** Removes copies that the saved project no longer uses. */
-    fun cleanUp(context: Context, project: Project) {
-        val used = (project.clips.map { it.uri } + project.sounds.map { it.uri } + project.overlays.map { it.uri }).mapNotNull { it.path }.toSet()
+    /** Removes copies that no saved project uses any more. */
+    fun cleanUp(context: Context, projects: List<Project>) {
+        val used = projects.flatMap { project ->
+            project.clips.map { it.uri } + project.sounds.map { it.uri } + project.overlays.map { it.uri }
+        }.mapNotNull { it.path }.toSet()
         folder(context).listFiles()?.filter { it.path !in used }?.forEach { it.delete() }
     }
 

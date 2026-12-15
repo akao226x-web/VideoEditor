@@ -1,6 +1,11 @@
 package com.example.videoeditor
 
 import android.app.Dialog
+import android.graphics.Path
+import android.graphics.RectF
+import android.widget.PopupMenu
+import android.widget.ProgressBar
+import java.util.concurrent.ConcurrentHashMap
 import android.content.ContentValues
 import android.content.res.ColorStateList
 import android.graphics.Canvas
@@ -68,6 +73,18 @@ class MainActivity : AppCompatActivity() {
     private var selected: Long? = null
     private var editingId: Long? = null
     private lateinit var home: FrameLayout
+    private lateinit var homeList: LinearLayout
+    private val homeThumbs = ConcurrentHashMap<String, Bitmap>()
+    private lateinit var maskFrame: MaskFrame
+    private lateinit var pick: PickView
+    private lateinit var pickBar: LinearLayout
+    private lateinit var pickAction: TextView
+    private lateinit var pickSwatches: LinearLayout
+    /** 0 nothing, 1 choosing a subject, 2 drawing the shape that stays. */
+    private var pickMode = 0
+    private var cutoutColor = 0xFF000000.toInt()
+    private class Following(val keys: List<Keyframe>, val start: Long, val end: Long)
+    private var pendingFollow: Following? = null
     private var textTab = 0
     private var started = false
     /** When previewing a cut, playback stops here. */
@@ -129,11 +146,11 @@ class MainActivity : AppCompatActivity() {
         }
     private val photoLayerPicker =
         registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-            if (uri != null) addOverlay(uri, false)
+            if (uri != null) addOverlay(uri, false) else pendingFollow = null
         }
     private val videoLayerPicker =
         registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-            if (uri != null) addOverlay(uri, true)
+            if (uri != null) addOverlay(uri, true) else pendingFollow = null
         }
     private val musicPicker =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -151,9 +168,11 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         player = ExoPlayer.Builder(this).build()
-        project = Store.load(this)
-        positionMs = Store.loadPosition(this).coerceIn(0, project.lengthMs)
-        Media.cleanUp(this, project)
+        // The app opens on the menu; no project is being edited until one is chosen
+        Store.close(this)
+        project = Project()
+        positionMs = 0
+        Media.cleanUp(this, Store.loadAll(this))
         buildUi()
         player.setVideoTextureView(texture)
         player.addListener(object : Player.Listener {
@@ -166,18 +185,16 @@ class MainActivity : AppCompatActivity() {
                 when {
                     home.visibility == View.VISIBLE -> moveTaskToBack(true)
                     transformer != null -> {}
+                    pickMode != 0 -> exitPick()
                     effectsSheet.visibility == View.VISIBLE -> closeEffects()
                     panelScroll.visibility == View.VISIBLE -> closePanel()
                     // Back to the first screen; the project stays as it is
-                    else -> {
-                        pause()
-                        Store.save(this@MainActivity, project)
-                        home.visibility = View.VISIBLE
-                    }
+                    else -> goHome()
                 }
             }
         })
         refresh()
+        refreshHome()
         Choreographer.getInstance().postFrameCallback(ticker)
     }
 
@@ -241,7 +258,7 @@ class MainActivity : AppCompatActivity() {
         }
         top.addSpaced(button("خروجی", primary = true) { export() })
         top.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        top.addSpaced(button("پروژه جدید") { newProject() })
+        top.addSpaced(button("منو") { goHome() })
         column.addView(top)
 
         buildStage()
@@ -272,6 +289,28 @@ class MainActivity : AppCompatActivity() {
         column.addView(under, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
             setMargins(dp(12), dp(2), dp(12), dp(4))
         })
+
+        // Shown while a subject is chosen or a shape is drawn
+        pickBar = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setPadding(dp(8), dp(2), dp(8), dp(6))
+        }
+        pickBar.addSpaced(button("انصراف") { exitPick() })
+        pickBar.addSpaced(button("پاک کردن") { pick.clear() })
+        pickSwatches = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        listOf(0xFF000000, 0xFFFFFFFF, 0xFF7C4DFF, 0xFFFF3B5C, 0xFF00C853).forEach { c ->
+            pickSwatches.addView(View(this).apply {
+                background = rounded(c.toInt(), 12).apply { setStroke(dp(1), Color.GRAY) }
+                setOnClickListener { cutoutColor = c.toInt() }
+            }, LinearLayout.LayoutParams(dp(24), dp(24)).apply { setMargins(dp(3), 0, dp(3), 0) })
+        }
+        pickBar.addView(pickSwatches)
+        pickBar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        pickAction = button("", primary = true) { confirmPick() }
+        pickAction.visibility = View.GONE
+        pickBar.addView(pickAction)
+        column.addView(pickBar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
         timeline = TimelineView(this, object : TimelineView.Listener {
             override fun onScrub(time: Long) {
@@ -346,7 +385,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(root)
     }
 
-    /** The first screen: three big white buttons. */
+    /** The first screen: three big white buttons on top, and the list of projects under them. */
     private fun buildHome() {
         home = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -367,34 +406,29 @@ class MainActivity : AppCompatActivity() {
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
-            gravity = Gravity.CENTER
-            setPadding(dp(26), dp(26), dp(26), dp(26))
+            fitsSystemWindows = true
+            setPadding(dp(16), dp(18), dp(16), dp(10))
         }
         column.addView(TextView(this).apply {
-            text = "ویرایشگر ویدیو"
+            text = "AkaoED"
             setTextColor(Color.WHITE)
-            textSize = 30f
+            textSize = 28f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(14))
         })
-        column.addView(TextView(this).apply {
-            text = "از کجا شروع کنیم؟"
-            setTextColor(0xFFB9B2CC.toInt())
-            textSize = 15f
-            gravity = Gravity.CENTER
-            setPadding(0, dp(4), 0, dp(26))
-        })
+        val buttons = LinearLayout(this)
         fun big(title: String, note: String?, accent: Int, action: () -> Unit) {
             val box = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                background = rounded(Color.WHITE, 30)
+                background = rounded(Color.WHITE, 24)
                 setOnClickListener { action() }
             }
             box.addView(TextView(this).apply {
                 text = title
                 setTextColor(Color.BLACK)
-                textSize = 26f
+                textSize = 19f
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
             })
@@ -402,16 +436,169 @@ class MainActivity : AppCompatActivity() {
                 box.addView(TextView(this).apply {
                     text = note
                     setTextColor(accent)
-                    textSize = 14f
+                    textSize = 12f
                     gravity = Gravity.CENTER
                 })
             }
-            column.addView(box, LinearLayout.LayoutParams(MATCH_PARENT, dp(104)).apply { setMargins(0, dp(8), 0, dp(8)) })
+            buttons.addView(box, LinearLayout.LayoutParams(0, dp(100), 1f).apply { setMargins(dp(4), 0, dp(4), 0) })
         }
-        big("ویدیو", null, VIOLET) { home.visibility = View.GONE }
+        big("ویدیو", null, VIOLET) { startProject() }
         big("عکس", "به زودی", RED) { toast("این بخش به زودی اضافه می‌شود") }
         big("آرت‌ساز", "به زودی", RED) { toast("این بخش به زودی اضافه می‌شود") }
+        column.addView(buttons)
+        column.addView(TextView(this).apply {
+            text = "پروژه‌ها"
+            setTextColor(0xFFC9B2FF.toInt())
+            textSize = 16f
+            setPadding(dp(4), dp(22), dp(4), dp(8))
+        })
+        homeList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        column.addView(ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(homeList)
+        }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         home.addView(column, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+    }
+
+    private fun firstFrame(project: Project): Bitmap? {
+        val clip = project.clips.firstOrNull() ?: return null
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(this, clip.uri)
+            Media.frame(retriever, clip.startMs, 160, 120)
+        } catch (e: Exception) {
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    /** Fills the list under the big buttons with every saved project, finished or not. */
+    private fun refreshHome() {
+        thread {
+            val rows = Store.list(this).map { info ->
+                val saved = Store.loadById(this, info.id)
+                val key = "${info.id}@${info.modified}"
+                if (!homeThumbs.containsKey(key)) firstFrame(saved)?.let { homeThumbs[key] = it }
+                Triple(info, saved, homeThumbs[key])
+            }
+            runOnUiThread { fillHome(rows) }
+        }
+    }
+
+    private fun fillHome(rows: List<Triple<ProjectInfo, Project, Bitmap?>>) {
+        homeList.removeAllViews()
+        if (rows.isEmpty()) {
+            homeList.addView(TextView(this).apply {
+                text = "هنوز پروژه‌ای نداری"
+                setTextColor(0xFF9D93B5.toInt())
+                gravity = Gravity.CENTER
+                setPadding(0, dp(30), 0, 0)
+            })
+            return
+        }
+        val format = java.text.SimpleDateFormat("MM/dd  HH:mm", java.util.Locale.getDefault())
+        for ((info, saved, thumb) in rows) {
+            val row = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                background = rounded(SURFACE, 18).apply { setStroke(dp(1), 0x33C9A6FF) }
+                setPadding(dp(10), dp(10), dp(6), dp(10))
+                setOnClickListener { openProject(info.id) }
+            }
+            row.addView(ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                background = rounded(0xFF2A1F3D.toInt(), 12)
+                clipToOutline = true
+                thumb?.let { setImageBitmap(it) }
+            }, LinearLayout.LayoutParams(dp(76), dp(56)))
+            val text = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            text.addView(TextView(this).apply {
+                this.text = info.name
+                setTextColor(Color.WHITE)
+                textSize = 16f
+            })
+            text.addView(TextView(this).apply {
+                this.text = if (saved.clips.isEmpty()) "خالی  ·  ${format.format(java.util.Date(info.modified))}"
+                else "${saved.clips.size} تکه  ·  ${clock(saved.lengthMs)}  ·  ${format.format(java.util.Date(info.modified))}"
+                setTextColor(0xFF9D93B5.toInt())
+                textSize = 12f
+            })
+            row.addView(text, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(12) })
+            val more = TextView(this).apply {
+                this.text = "⋮"
+                setTextColor(Color.WHITE)
+                textSize = 24f
+                gravity = Gravity.CENTER
+                setOnClickListener { view ->
+                    PopupMenu(this@MainActivity, view).apply {
+                        menu.add("ویرایش")
+                        menu.add("حذف")
+                        setOnMenuItemClickListener { choice ->
+                            if (choice.title == "ویرایش") openProject(info.id) else confirmDelete(info)
+                            true
+                        }
+                        show()
+                    }
+                }
+            }
+            row.addView(more, LinearLayout.LayoutParams(dp(44), dp(44)))
+            homeList.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { setMargins(0, 0, 0, dp(8)) })
+        }
+    }
+
+    private fun confirmDelete(info: ProjectInfo) {
+        AlertDialog.Builder(this)
+            .setTitle("«${info.name}» حذف شود؟")
+            .setPositiveButton("حذف") { _, _ ->
+                Store.delete(this, info.id)
+                Media.cleanUp(this, Store.loadAll(this))
+                refreshHome()
+            }
+            .setNegativeButton("انصراف", null)
+            .show()
+    }
+
+    private fun startProject() {
+        Store.create(this)
+        project = Project()
+        positionMs = 0
+        openEditor()
+    }
+
+    private fun openProject(id: String) {
+        Store.open(this, id)
+        project = Store.loadById(this, id)
+        positionMs = Store.loadPosition(this).coerceIn(0, project.lengthMs)
+        openEditor()
+    }
+
+    private fun openEditor() {
+        history.clear()
+        selected = null
+        timeline.selected = null
+        editingId = null
+        home.visibility = View.GONE
+        refresh()
+        seek(positionMs)
+    }
+
+    /** Back to the menu. A project that never got a video is dropped from the list. */
+    private fun goHome() {
+        pause()
+        if (pickMode != 0) exitPick()
+        if (effectsSheet.visibility == View.VISIBLE) closeEffects()
+        closePanel()
+        if (project.clips.isEmpty()) Store.currentId(this)?.let { Store.delete(this, it) }
+        else {
+            Store.save(this, project)
+            Store.savePosition(this, positionMs)
+        }
+        Store.close(this)
+        project = Project()
+        positionMs = 0
+        refresh()
+        home.visibility = View.VISIBLE
+        refreshHome()
     }
 
     private fun buildStage() {
@@ -436,7 +623,9 @@ class MainActivity : AppCompatActivity() {
             visibility = View.GONE
         }
         videoGroup.addView(swipeView, MATCH_PARENT, MATCH_PARENT)
-        screen.addView(videoGroup, MATCH_PARENT, MATCH_PARENT)
+        maskFrame = MaskFrame(this)
+        maskFrame.addView(videoGroup, MATCH_PARENT, MATCH_PARENT)
+        screen.addView(maskFrame, MATCH_PARENT, MATCH_PARENT)
         vignette = VignetteView(this)
         screen.addView(vignette, MATCH_PARENT, MATCH_PARENT)
         layers = FrameLayout(this)
@@ -446,10 +635,10 @@ class MainActivity : AppCompatActivity() {
         playButton = ImageView(this).apply {
             setImageResource(R.drawable.ic_play)
             background = rounded(0xAA05080C.toInt(), 32)
-            setPadding(dp(14), dp(14), dp(14), dp(14))
+            setPadding(dp(9), dp(9), dp(9), dp(9))
             setOnClickListener { togglePlay() }
         }
-        stage.addView(playButton, FrameLayout.LayoutParams(dp(64), dp(64), Gravity.CENTER))
+        stage.addView(playButton, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER))
         editChip = button("", primary = true) {
             when (val item = selected?.let { project.find(it) }) {
                 is TextLayer -> textPanel(item.id)
@@ -468,6 +657,9 @@ class MainActivity : AppCompatActivity() {
         }
         stage.addView(loading, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         stage.setOnTouchListener { _, event -> onStageTouch(event) }
+        pick = PickView(this) { onPickChanged() }
+        pick.visibility = View.GONE
+        stage.addView(pick, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         stage.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
             if (r - l != or - ol || b - t != ob - ot) stage.post { updatePreview() }
         }
@@ -497,6 +689,7 @@ class MainActivity : AppCompatActivity() {
                 background = rounded(SURFACE).apply { setStroke(dp(1), 0x33C9A6FF) }
                 setOnClickListener {
                     pause()
+                    if (pickMode != 0) exitPick()
                     closePanel()
                     action()
                 }
@@ -520,6 +713,8 @@ class MainActivity : AppCompatActivity() {
         tool(R.drawable.ic_volume, "صدا") { volumePanel() }
         tool(R.drawable.ic_effect, "افکت") { openEffects() }
         tool(R.drawable.ic_speed, "سرعت") { speedPanel() }
+        tool(R.drawable.ic_cutout, "حذف بک‌گراند") { cutoutTool() }
+        tool(R.drawable.ic_target, "تعقیب سوژه") { enterPick(1) }
         tool(R.drawable.ic_rotate, "چرخش") { editClip { it.copy(rotation = (it.rotation + 90) % 360) } }
         tool(R.drawable.ic_reset, "اندازه اول") { editClip { it.copy(keyframes = emptyList(), base = Keyframe(0)) } }
         return HorizontalScrollView(this).apply {
@@ -698,7 +893,6 @@ class MainActivity : AppCompatActivity() {
             val current = project.find(id) ?: return@button
             playRange(current.atMs, current.endMs)
         })
-        actions.addSpaced(button("◆ کی‌فریم") { toggleItemKeyframe(project.find(id) ?: return@button) })
         actions.addSpaced(button("حذف") {
             project = project.remove(id)
             closePanel()
@@ -706,7 +900,7 @@ class MainActivity : AppCompatActivity() {
             refresh()
         })
         panel.addView(actions)
-        panel.addView(label("${FX_NAMES[fx.kind]} — زمانش را از نوار تایم‌لاین تنظیم کن. با «◆ کی‌فریم» شدتش را در طول زمان عوض کن"))
+        panel.addView(label(FX_NAMES[fx.kind]))
         val shownPower = if (fx.visibleAt(positionMs)) fx.intensityAt(positionMs) else fx.intensity
         slider("شدت", 0, 100, (shownPower * 100).roundToInt()) { v ->
             edit {
@@ -753,7 +947,6 @@ class MainActivity : AppCompatActivity() {
             remember()
             openPanel()
             val shown = if (item.visibleAt(positionMs)) item.volumeAt(positionMs) else item.volume
-            panel.addView(label("با «◆ کی‌فریم صدا» در چند نقطه صدا را تعیین کن؛ بین نقطه‌ها آرام تغییر می‌کند"))
             slider("صدای این تکه از آهنگ (٪)", 0, 100, (shown * 100).roundToInt()) { v ->
                 val sound = project.find(item.id) as? Sound ?: return@slider
                 // With keyframes the slider sets the volume at the playhead
@@ -764,14 +957,12 @@ class MainActivity : AppCompatActivity() {
                 updatePreview()
             }
             val row = LinearLayout(this)
-            row.addSpaced(button("◆ کی‌فریم صدا") { toggleItemKeyframe(project.find(item.id) ?: return@button) })
             row.addSpaced(button("تأیید ✓", primary = true) { closePanel() })
             panel.addView(row)
         } else if (item is Overlay && item.hasSound) {
             remember()
             openPanel()
             val shown = if (item.visibleAt(positionMs)) item.volumeAt(positionMs) else item.volume
-            panel.addView(label("با «◆ کی‌فریم صدا» در چند نقطه صدا را تعیین کن؛ بین نقطه‌ها آرام تغییر می‌کند"))
             slider("صدای ویدیوی رویی (٪)", 0, 100, (shown * 100).roundToInt()) { v ->
                 val now = project.find(item.id) as? Overlay ?: return@slider
                 project = project.replace(
@@ -780,15 +971,6 @@ class MainActivity : AppCompatActivity() {
                 )
             }
             val row = LinearLayout(this)
-            row.addSpaced(button("◆ کی‌فریم صدا") {
-                val now = project.find(item.id) as? Overlay ?: return@button
-                if (!now.visibleAt(positionMs)) return@button toast("خط سفید باید روی این نوار باشد")
-                val has = now.volumeKeys.any { abs(it.timeMs - now.localTime(positionMs)) <= 150 }
-                project = project.replace(
-                    if (has) now.withoutVolumeKey(positionMs) else now.withVolumeKey(now.volumeAt(positionMs), positionMs)
-                )
-                toast(if (has) "کی‌فریم حذف شد" else "کی‌فریم صدا اضافه شد. نوار را تنظیم کن")
-            })
             row.addSpaced(button("تأیید ✓", primary = true) { closePanel() })
             panel.addView(row)
         } else {
@@ -797,7 +979,6 @@ class MainActivity : AppCompatActivity() {
             openPanel()
             val clip = project.clips[index]
             val shown = clip.volumeAt(sourceTime(index))
-            panel.addView(label("با «◆ کی‌فریم صدا» در چند نقطه صدا را تعیین کن؛ بین نقطه‌ها آرام تغییر می‌کند"))
             slider("صدای این تکه از ویدیو (٪)", 0, 100, (shown * 100).roundToInt()) { v ->
                 val now = project.clips[index]
                 replaceClip(
@@ -807,13 +988,6 @@ class MainActivity : AppCompatActivity() {
                 )
             }
             val row = LinearLayout(this)
-            row.addSpaced(button("◆ کی‌فریم صدا") {
-                val now = project.clips[index]
-                val time = sourceTime(index)
-                val has = now.volumeKeys.any { abs(it.timeMs - time) <= 150 }
-                replaceClip(index, if (has) now.withoutVolumeKey(time) else now.withVolumeKey(now.volumeAt(time), time))
-                toast(if (has) "کی‌فریم حذف شد" else "کی‌فریم صدا اضافه شد. نوار را تنظیم کن")
-            })
             row.addSpaced(button("تأیید ✓", primary = true) { closePanel() })
             panel.addView(row)
         }
@@ -840,6 +1014,7 @@ class MainActivity : AppCompatActivity() {
         remember()
         if (others.size < item.keys.size) {
             project = project.replace(item.withKeys(others))
+            (project.find(item.id) as? Overlay)?.let { project = project.replace(it.withoutVolumeKey(positionMs)) }
             toast("کی‌فریم حذف شد")
         } else {
             val value = when (item) {
@@ -848,11 +1023,10 @@ class MainActivity : AppCompatActivity() {
                 else -> Animations.rest(item, positionMs).let { Keyframe(0, it.zoom, it.x, it.y) }
             }
             project = project.replace(item.keyed(value, positionMs))
-            toast(
-                if (item is Sound) "کی‌فریم صدا اضافه شد. با دکمه‌ی صدا مقدارش را تنظیم کن"
-                else if (item is Fx) "کی‌فریم افکت اضافه شد. نوار «شدت» را در این نقطه تنظیم کن"
-                else "کی‌فریم اضافه شد. حالا با انگشت جابه‌جا یا بزرگ و کوچک کن"
-            )
+            (project.find(item.id) as? Overlay)?.takeIf { it.hasSound }?.let {
+                project = project.replace(it.withVolumeKey(it.volumeAt(positionMs), positionMs))
+            }
+            toast("کی‌فریم اضافه شد")
         }
         updatePreview()
         Store.save(this, project)
@@ -867,12 +1041,15 @@ class MainActivity : AppCompatActivity() {
         val others = clip.keyframes.filter { abs(it.timeMs - time) > 150 }
         remember()
         if (others.size < clip.keyframes.size) {
-            replaceClip(index, clip.copy(keyframes = others))
+            replaceClip(index, clip.copy(keyframes = others).withoutVolumeKey(time))
             toast("کی‌فریم حذف شد")
         } else {
             val new = clip.transformAt(time).copy(timeMs = time)
-            replaceClip(index, clip.copy(keyframes = (others + new).sortedBy { it.timeMs }))
-            toast("کی‌فریم اضافه شد. حالا ویدیو را با انگشت جابه‌جا کن")
+            replaceClip(
+                index,
+                clip.copy(keyframes = (others + new).sortedBy { it.timeMs }).withVolumeKey(clip.volumeAt(time), time)
+            )
+            toast("کی‌فریم اضافه شد")
         }
         timeline.project = project
         updatePreview()
@@ -1011,8 +1188,20 @@ class MainActivity : AppCompatActivity() {
         val pose = Animations.rest(item, positionMs)
         val x = (pose.x + moveX).coerceIn(0f, 1f)
         val y = (pose.y + moveY).coerceIn(0f, 1f)
+        val spot = Follow.between(item.follow, positionMs)
         project = project.replace(
             when {
+                item.follow.isNotEmpty() -> when (item) {
+                    is TextLayer -> item.copy(
+                        followDx = x - spot.first, followDy = y - spot.second,
+                        size = (item.size * zoom).coerceIn(24f, 220f)
+                    )
+                    is Overlay -> item.copy(
+                        followDx = x - spot.first, followDy = y - spot.second,
+                        scale = (item.scale * zoom).coerceIn(0.1f, 1.5f)
+                    )
+                    else -> item
+                }
                 item.keys.isNotEmpty() && item.visibleAt(positionMs) ->
                     item.keyed(Keyframe(0, (pose.zoom * zoom).coerceIn(0.2f, 5f), x, y), positionMs)
                 item is TextLayer -> item.copy(x = x, y = y, size = (item.size * zoom).coerceIn(24f, 220f))
@@ -1082,15 +1271,28 @@ class MainActivity : AppCompatActivity() {
                 val layer = if (old != null) old.copy(content = content) else {
                     val (at, end) = newSpan()
                     // New texts start a little higher each time so they do not hide each other
-                    TextLayer(content, newId(), at, end, y = 0.82f - (project.texts.size % 6) * 0.12f)
+                    withFollow(TextLayer(content, newId(), at, end, y = 0.82f - (project.texts.size % 6) * 0.12f)) as TextLayer
                 }
                 project = if (old == null) project.add(layer) else project.replace(layer)
                 timeline.project = project
                 Store.save(this, project)
                 textPanel(layer.id)
             }
-            .setNegativeButton("انصراف", null)
+            .setNegativeButton("انصراف") { _, _ -> pendingFollow = null }
+            .setOnCancelListener { pendingFollow = null }
             .show()
+    }
+
+    /** A new layer that is to follow the subject gets its place and time from the track. */
+    private fun withFollow(item: Timed): Timed {
+        val f = pendingFollow ?: return item
+        pendingFollow = null
+        val end = if (item is Overlay && item.isVideo) minOf(f.start + (item.endMs - item.atMs), f.end) else f.end
+        return when (item) {
+            is TextLayer -> item.copy(atMs = f.start, endMs = f.end, follow = f.keys)
+            is Overlay -> item.copy(atMs = f.start, endMs = end, follow = f.keys, scale = 0.3f)
+            else -> item
+        }
     }
 
     /** Three seconds from the playhead, kept inside the video where possible. */
@@ -1164,9 +1366,7 @@ class MainActivity : AppCompatActivity() {
         actions.addSpaced(button("تأیید ✓", primary = true) {
             closePanel()
             select(null)
-            toast("متن ثابت شد. برای تغییر، روی آن بزن")
         })
-        actions.addSpaced(button("◆ کی‌فریم") { toggleItemKeyframe(project.find(id) ?: return@button) })
         actions.addSpaced(button("ویرایش متن") { closePanel(); textDialog(id) })
         actions.addSpaced(button("حذف متن") {
             project = project.remove(id)
@@ -1178,7 +1378,6 @@ class MainActivity : AppCompatActivity() {
         strip(TEXT_TABS.mapIndexed { i, name -> tabChip(name, i == textTab) { textTab = i; textTabs(id) } })
         when (textTab) {
             0 -> {
-                panel.addView(label("با انگشت روی تصویر متن را جابه‌جا کن"))
                 slider("اندازه", 24, 220, layer.size.roundToInt()) { v -> editText { it.copy(size = v.toFloat()) } }
             }
             1 -> {
@@ -1193,7 +1392,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             3 -> {
-                panel.addView(label("رنگ پس‌زمینه (با «＋ دلخواه» شفافیتش را هم تنظیم کن)"))
+                panel.addView(label("رنگ پس‌زمینه"))
                 colorRow(listOf(0, 0x99000000.toInt()), { it.background }) { c -> editText { it.copy(background = c) } }
                 slider("فاصله از متن", 5, 80, (layer.bgPadding * 100).roundToInt()) { v ->
                     editText { it.copy(bgPadding = v / 100f) }
@@ -1203,7 +1402,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             4 -> {
-                panel.addView(label("رنگ سایه («بدون» یعنی سایه خاموش)"))
+                panel.addView(label("رنگ سایه"))
                 colorRow(listOf(0), { it.shadow }) { c -> editText { it.copy(shadow = c) } }
                 slider("نرمی سایه", 0, 100, (layer.shadowBlur * 100).roundToInt()) { v ->
                     editText { it.copy(shadowBlur = v / 100f) }
@@ -1229,7 +1428,6 @@ class MainActivity : AppCompatActivity() {
             }
             7, 8 -> animationTab(id, textTab == 8, layer)
             else -> {
-                panel.addView(label("حرکت مداوم متن، روی همین متن"))
                 cards(TextMotion.names, layer.motion, { if (it == 0) Card.none() else Card.textMotion(it) }) { k ->
                     editText { it.copy(motion = k) }
                     val now = project.texts.find { it.id == id } ?: return@cards
@@ -1532,25 +1730,162 @@ class MainActivity : AppCompatActivity() {
                 Overlay(newId(), local, false, false, picture.width, picture.height, Long.MAX_VALUE, at, end)
             }
         }) { overlay ->
-            change(project.add(overlay))
+            val placed = withFollow(overlay)
+            change(project.add(placed))
             select(overlay.id)
-            toast("روی تصویر جابه‌جایش کن و با دو انگشت بزرگ یا کوچک کن")
+            if (placed.follow.isNotEmpty()) seek(placed.atMs)
         }
     }
 
-    private fun newProject() {
+    // ---------- Choosing a subject, removing the background ----------
+
+    private fun cutoutTool() {
+        val index = currentIndex() ?: return
+        if (project.clips[index].cutout == null) return enterPick(2)
         AlertDialog.Builder(this)
-            .setTitle("پروژه جدید؟")
-            .setMessage("ویرایش فعلی پاک می‌شود.")
-            .setPositiveButton("بله") { _, _ ->
-                pause()
-                closePanel()
-                select(null)
-                positionMs = 0
-                change(Project())
+            .setItems(arrayOf("دوباره دور سوژه خط بکش", "برگرداندن پس‌زمینه")) { _, choice ->
+                if (choice == 0) enterPick(2)
+                else {
+                    change(project.copy(clips = project.clips.toMutableList().also {
+                        it[index] = it[index].copy(cutout = null)
+                    }))
+                }
             }
-            .setNegativeButton("انصراف", null)
             .show()
+    }
+
+    /** mode 1: tap a subject. mode 2: draw a line round the subject that stays. */
+    private fun enterPick(mode: Int) {
+        if (currentIndex() == null) return
+        if (positionMs >= project.videoMs) return toast("خط سفید باید روی ویدیو باشد")
+        pause()
+        closePanel()
+        select(null)
+        pickMode = mode
+        pick.mode = if (mode == 1) PickView.Mode.SUBJECT else PickView.Mode.SHAPE
+        pick.frame = RectF(screen.left.toFloat(), screen.top.toFloat(), screen.right.toFloat(), screen.bottom.toFloat())
+        pick.visibility = View.VISIBLE
+        pickBar.visibility = View.VISIBLE
+        pickAction.text = if (mode == 1) "تعقیب سوژه ▸" else "حذف پس‌زمینه ✓"
+        pickSwatches.visibility = if (mode == 2) View.VISIBLE else View.GONE
+        pick.clear()
+        updatePreview()
+    }
+
+    private fun exitPick() {
+        pickMode = 0
+        pick.visibility = View.GONE
+        pickBar.visibility = View.GONE
+        updatePreview()
+    }
+
+    private fun onPickChanged() {
+        val ready = if (pickMode == 1) pick.subject != null else pick.outline.size >= 8
+        pickAction.visibility = if (ready) View.VISIBLE else View.GONE
+    }
+
+    private fun confirmPick() {
+        val index = currentIndex() ?: return
+        val clip = project.clips[index]
+        val src = sourceTime(index)
+        if (clip.endMs - src < 300 && pickMode == 1) return toast("تا آخر این تکه جا نمانده")
+        val key = clip.transformAt(src)
+        val (w, h) = project.canvasSize()
+        if (pickMode == 1) {
+            val (cx, cy) = pick.subject ?: return
+            val (u, v) = Mapping.fromCanvas(clip, key, w, h, cx, cy)
+            trackAsync(clip, src, u, v, 0.07f, both = false) { points ->
+                val keys = points.map { p ->
+                    val spot = Mapping.toCanvas(clip, clip.transformAt(p.timeMs), w, h, p.u, p.v)
+                    Keyframe(project.startOf(index) + clip.localFromSrc(p.timeMs - clip.startMs), x = spot.first, y = spot.second)
+                }.sortedBy { it.timeMs }
+                pendingFollow = Following(keys, keys.first().timeMs, maxOf(keys.last().timeMs + 100, keys.first().timeMs + 400))
+                exitPick()
+                AlertDialog.Builder(this)
+                    .setTitle("چه چیزی سوژه را دنبال کند؟")
+                    .setItems(arrayOf("متن", "عکس", "ویدیو")) { _, choice ->
+                        when (choice) {
+                            0 -> textDialog(null)
+                            1 -> photoLayerPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            else -> videoLayerPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+                        }
+                    }
+                    .setOnCancelListener { pendingFollow = null }
+                    .show()
+            }
+        } else {
+            val outline = pick.outline.toList()
+            val mx = outline.map { it.first }.average().toFloat()
+            val my = outline.map { it.second }.average().toFloat()
+            val (u, v) = Mapping.fromCanvas(clip, key, w, h, mx, my)
+            val wide = (outline.maxOf { it.first } - outline.minOf { it.first }).coerceAtLeast(0.1f)
+            val colour = cutoutColor
+            trackAsync(clip, src, u, v, (wide * 0.3f).coerceIn(0.05f, 0.12f), both = true) { points ->
+                val origin = Mapping.toCanvas(clip, key, w, h, u, v)
+                val track = points.map { p ->
+                    val spot = Mapping.toCanvas(clip, clip.transformAt(p.timeMs), w, h, p.u, p.v)
+                    Keyframe(p.timeMs, x = spot.first - origin.first, y = spot.second - origin.second)
+                }
+                val shape = Cutout(outline.flatMap { listOf(it.first, it.second) }, colour, track)
+                exitPick()
+                change(project.copy(clips = project.clips.toMutableList().also { it[index] = clip.copy(cutout = shape) }))
+                toast("پس‌زمینه حذف شد")
+            }
+        }
+    }
+
+    /** Follows the spot through the video in the background and reports how far it got. */
+    private fun trackAsync(
+        clip: Clip, src: Long, u: Float, v: Float, radius: Float, both: Boolean, done: (List<TrackPoint>) -> Unit
+    ) {
+        val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
+        val box = FrameLayout(this).apply { setPadding(dp(24), dp(16), dp(24), dp(8)) }
+        box.addView(bar, MATCH_PARENT, WRAP_CONTENT)
+        var cancelled = false
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("در حال دنبال کردن سوژه…")
+            .setView(box)
+            .setCancelable(false)
+            .setNegativeButton("انصراف") { _, _ -> cancelled = true }
+            .show()
+        thread {
+            val points = runCatching {
+                val scale = if (both) 50 else 100
+                val ahead = Tracker.track(
+                    this, clip, src, minOf(clip.endMs, src + 15000), u, v, radius,
+                    { p -> runOnUiThread { bar.progress = (p * scale).toInt() } }, { cancelled }
+                )
+                val behind = if (both && !cancelled) Tracker.track(
+                    this, clip, src, maxOf(clip.startMs, src - 15000), u, v, radius,
+                    { p -> runOnUiThread { bar.progress = 50 + (p * 50).toInt() } }, { cancelled }
+                ) else emptyList()
+                (behind + ahead).distinctBy { it.timeMs }.sortedBy { it.timeMs }
+            }.getOrDefault(emptyList())
+            runOnUiThread {
+                dialog.dismiss()
+                if (cancelled) return@runOnUiThread
+                if (points.size < 2) toast("سوژه پیدا نشد") else done(points)
+            }
+        }
+    }
+
+    /** Paints over everything outside the shape, and moves the shape with the subject. */
+    private var lastMaskColor = 0
+    private fun updateMask(clip: Clip, index: Int, width: Int, height: Int) {
+        val cut = clip.cutout
+        if (cut == null || positionMs >= project.videoMs) {
+            maskFrame.setShape(null, 0)
+            return
+        }
+        val (dx, dy) = cut.offsetAt(sourceTime(index))
+        val path = Path()
+        cut.points.chunked(2).forEachIndexed { i, p ->
+            val x = (p[0] + dx) * width
+            val y = (p[1] + dy) * height
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        path.close()
+        maskFrame.setShape(path, cut.color)
     }
 
     private fun loadWaveforms() {
@@ -1711,7 +2046,7 @@ class MainActivity : AppCompatActivity() {
         if (timeline.positionMs != positionMs) timeline.positionMs = positionMs
         val time = "${clock(positionMs)}  /  ${clock(project.lengthMs)}"
         if (timeLabel.text.toString() != time) timeLabel.text = time
-        playButton.visibility = if (playing || project.clips.isEmpty()) View.GONE else View.VISIBLE
+        playButton.visibility = if (playing || project.clips.isEmpty() || pickMode != 0) View.GONE else View.VISIBLE
         screen.visibility = if (project.clips.isEmpty()) View.INVISIBLE else View.VISIBLE
         if (project.clips.isEmpty() || stage.width == 0) return
 
@@ -1744,6 +2079,7 @@ class MainActivity : AppCompatActivity() {
         updateSwipe(index, outWidth, outHeight, width, height)
         updateEffects()
         applyTransitionLook()
+        updateMask(clip, index, width, height)
 
         updateLayers(outWidth, width, height, scale)
     }
@@ -1893,6 +2229,7 @@ class MainActivity : AppCompatActivity() {
                 val drawn = item.copy(
                     content = shown, x = 0f, y = 0f, atMs = 0, endMs = 0, fromMs = 0, animIn = 0, animOut = 0,
                     keys = emptyList(), motion = 0, motionPower = 0f, motionSpeed = 0f,
+                    follow = emptyList(), followDx = 0f, followDy = 0f,
                     inMs = 0, inPower = 0f, outMs = 0, outPower = 0f
                 ) to outWidth
                 if (drawn != holder.drawn) {

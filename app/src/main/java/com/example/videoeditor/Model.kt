@@ -3,6 +3,14 @@ package com.example.videoeditor
 import android.net.Uri
 
 /**
+ * The shape that stays visible, as x,y pairs on the canvas (0..1) where it was drawn, the colour of the
+ * rest, and how far the subject has moved since then (x,y of the keys, in source time).
+ */
+data class Cutout(val points: List<Float>, val color: Int, val track: List<Keyframe>) {
+    fun offsetAt(sourceMs: Long): Pair<Float, Float> = Follow.between(track, sourceMs)
+}
+
+/**
  * Value between keyframes whose zoom holds the value: it moves in a straight line from one key to the next.
  * Before the first key the first key's value holds, after the last one the last key's.
  */
@@ -48,7 +56,9 @@ data class Clip(
     /** Speed ramp inside the piece, see Velocity. The length of the piece does not change. */
     val velocity: Int = 0,
     /** Volume keyframes: timeMs is source time, zoom holds the volume. */
-    val volumeKeys: List<Keyframe> = emptyList()
+    val volumeKeys: List<Keyframe> = emptyList(),
+    /** Everything outside this shape is painted over. */
+    val cutout: Cutout? = null
 ) {
     fun volumeAt(sourceMs: Long): Float = ramp(volumeKeys, sourceMs, volume)
 
@@ -120,6 +130,11 @@ sealed interface Timed {
     /** Keyframes. For a song, zoom holds the volume. */
     val keys: List<Keyframe>
 
+    /** A layer that follows a subject: the subject's place on the canvas over time, and the layer's offset from it. */
+    val follow: List<Keyframe> get() = emptyList()
+    val followDx: Float get() = 0f
+    val followDy: Float get() = 0f
+
     fun withKeys(keys: List<Keyframe>): Timed
 
     fun visibleAt(time: Long) = time >= atMs && time < endMs
@@ -188,7 +203,10 @@ data class TextLayer(
     val shadowY: Float = 0.08f,
     /** Space between the text and the edge of its background, and how round the corners are. */
     val bgPadding: Float = 0.3f,
-    val bgRadius: Float = 0.3f
+    val bgRadius: Float = 0.3f,
+    override val follow: List<Keyframe> = emptyList(),
+    override val followDx: Float = 0f,
+    override val followDy: Float = 0f
 ) : Timed {
     override fun withKeys(keys: List<Keyframe>) = copy(keys = keys)
     override val limitMs: Long get() = Long.MAX_VALUE
@@ -214,7 +232,10 @@ data class Overlay(
     val volume: Float = 1f,
     override val keys: List<Keyframe> = emptyList(),
     /** Volume keyframes of a video with sound: timeMs like keys, zoom holds the volume. */
-    val volumeKeys: List<Keyframe> = emptyList()
+    val volumeKeys: List<Keyframe> = emptyList(),
+    override val follow: List<Keyframe> = emptyList(),
+    override val followDx: Float = 0f,
+    override val followDy: Float = 0f
 ) : Timed {
     override fun withKeys(keys: List<Keyframe>) = copy(keys = keys)
     fun volumeAt(time: Long): Float = ramp(volumeKeys, localTime(time), volume)

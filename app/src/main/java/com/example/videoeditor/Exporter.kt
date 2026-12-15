@@ -2,6 +2,11 @@ package com.example.videoeditor
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.Color
 import android.graphics.Matrix
 import android.media.MediaMetadataRetriever
@@ -144,6 +149,7 @@ class Exporter(private val context: Context, private val project: Project) {
         if (project.effects.any { it.atMs < at + clip.lengthMs && it.endMs > at }) {
             effects += FxEffect(project, at)
         }
+        if (clip.cutout != null) effects += OverlayEffect(listOf(maskOverlay(clip)))
         addLayers(effects, at, at + clip.lengthMs, swipe)
 
         val builder = EditedMediaItem.Builder(clip.toMediaItem())
@@ -239,6 +245,42 @@ class Exporter(private val context: Context, private val project: Project) {
         }
         // One overlay effect can hold only a limited number of pictures
         for (group in layers.chunked(8)) effects += OverlayEffect(group)
+    }
+
+    /**
+     * Paints everything outside the shape. The picture is three times the frame in each direction
+     * (at half the resolution), so it can slide along with the subject without showing its edge.
+     */
+    private fun maskOverlay(clip: Clip): BitmapOverlay {
+        val cutout = clip.cutout!!
+        val bw = maxOf(2, width * 3 / 2)
+        val bh = maxOf(2, height * 3 / 2)
+        val bitmap = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        canvas.drawColor(cutout.color)
+        val path = Path()
+        cutout.points.chunked(2).forEachIndexed { i, p ->
+            val x = bw / 2f + (p[0] - 0.5f) * width / 2f
+            val y = bh / 2f + (p[1] - 0.5f) * height / 2f
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        path.close()
+        canvas.drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR) })
+        return object : BitmapOverlay() {
+            private var firstUs = C.TIME_UNSET
+
+            override fun getBitmap(presentationTimeUs: Long): Bitmap = bitmap
+
+            override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
+                if (firstUs == C.TIME_UNSET) firstUs = presentationTimeUs
+                val local = (presentationTimeUs - firstUs) / 1000
+                val (dx, dy) = cutout.offsetAt(clip.startMs + clip.srcFromLocal(local))
+                return StaticOverlaySettings.Builder()
+                    .setScale(2f, 2f)
+                    .setBackgroundFrameAnchor((dx * 2).coerceIn(-1f, 1f), (-dy * 2).coerceIn(-1f, 1f))
+                    .build()
+            }
+        }
     }
 
     private fun layer(item: Timed, clipStart: Long, picture: (Long) -> Bitmap): BitmapOverlay {

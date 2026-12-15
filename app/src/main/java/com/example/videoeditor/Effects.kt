@@ -20,6 +20,10 @@ object Animations {
     )
     /** The position set by the user, without any animation. */
     fun rest(item: Timed, time: Long): Pose {
+        if (item.follow.isNotEmpty()) {
+            val spot = Follow.between(item.follow, time)
+            return Pose(spot.first + item.followDx, spot.second + item.followDy, 1f)
+        }
         val key = item.keyAt(time)
         return when {
             key != null -> Pose(key.x, key.y, key.zoom)
@@ -59,6 +63,20 @@ object Animations {
             }
             else -> faded.copy(zoom = pose.zoom * (1 - (0.2f + 0.8f * power) * (1 - eased)).coerceAtLeast(0.05f))
         }
+    }
+}
+
+/** Positions that move in a straight line from one keyframe to the next (x and y of the keys). */
+object Follow {
+    fun between(keys: List<Keyframe>, time: Long): Pair<Float, Float> {
+        if (keys.isEmpty()) return 0f to 0f
+        if (time <= keys.first().timeMs) return keys.first().x to keys.first().y
+        val next = keys.indexOfFirst { it.timeMs >= time }
+        if (next < 0) return keys.last().x to keys.last().y
+        val a = keys[next - 1]
+        val b = keys[next]
+        val t = (time - a.timeMs).toFloat() / (b.timeMs - a.timeMs).coerceAtLeast(1)
+        return (a.x + (b.x - a.x) * t) to (a.y + (b.y - a.y) * t)
     }
 }
 
