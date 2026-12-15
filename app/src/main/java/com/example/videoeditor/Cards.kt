@@ -110,6 +110,17 @@ class Card(
             }
         }
 
+        /** A text drawn in its style, on a grey backdrop that suits both light and dark texts. */
+        fun style(sample: Bitmap): (Canvas, Float, Float, Paint) -> Unit = { canvas, side, _, paint ->
+            paint.color = Color.rgb(104, 112, 138)
+            canvas.drawRect(0f, 0f, side, side, paint)
+            val scale = minOf(side * 0.92f / sample.width, side * 0.7f / sample.height)
+            val w = sample.width * scale
+            val h = sample.height * scale
+            paint.isFilterBitmap = true
+            canvas.drawBitmap(sample, null, RectF((side - w) / 2, (side - h) / 2, (side + w) / 2, (side + h) / 2), paint)
+        }
+
         fun none(): (Canvas, Float, Float, Paint) -> Unit = { canvas, side, _, paint -> nothing(canvas, side, paint) }
 
         /** Bars show the speed of the video from the start to the end of the piece. */
@@ -231,6 +242,14 @@ class Card(
                     canvas.drawCircle(side * 0.68f - o, side * 0.32f, side * 0.13f, paint)
                     paint.color = Color.argb(170, 0, 255, 255)
                     canvas.drawCircle(side * 0.68f + o, side * 0.32f, side * 0.13f, paint)
+                }
+                FX_VELOCITY -> {
+                    val w = 0.5 + 0.5 * sin(phase * 6.28)
+                    val z = 1f + (w * w * w * w).toFloat() * 0.3f
+                    canvas.save()
+                    canvas.scale(z, z, side / 2, side / 2)
+                    scene(0f, 0f, sky, sun, hill)
+                    canvas.restore()
                 }
                 FX_RADIAL -> {
                     scene(0f, 0f, sky, sun, hill)

@@ -5,7 +5,9 @@ import android.graphics.*
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
+import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.max
 
 /** Draws the text once, so the preview and the exported video use the same picture. */
 object TextRender {
@@ -29,7 +31,16 @@ object TextRender {
             color = layer.color
             fontVariationSettings = "'wght' 600"
         }
-        val padding = layer.size * (if (layer.glow) 0.5f else 0.3f)
+        val size = layer.size
+        val hasShadow = layer.shadow != 0
+        val shadowRadius = size * layer.shadowBlur * 0.5f
+        // Room outside the background for the border, glow and shadow
+        val reach = max(
+            max(if (layer.glow) size * 0.4f else 0f, if (layer.stroke != 0) size * layer.strokeWidth else 0f),
+            if (hasShadow) size * max(abs(layer.shadowX), abs(layer.shadowY)) + shadowRadius else 0f
+        ) + 2f
+        val inner = if (layer.background != 0) size * layer.bgPadding else size * 0.1f
+        val padding = reach + inner
         val limit = (frameWidth * 0.95f - 2 * padding).toInt().coerceAtLeast(1)
         val wanted = ceil(Layout.getDesiredWidth(layer.content, paint)).toInt()
         val width = wanted.coerceIn(1, limit)
@@ -37,30 +48,44 @@ object TextRender {
             .setAlignment(Layout.Alignment.ALIGN_CENTER)
             .build()
         val bitmap = Bitmap.createBitmap(
-            (width + 2 * padding).toInt(), (layout.height + 2 * padding).toInt(), Bitmap.Config.ARGB_8888
+            (width + 2 * padding).toInt().coerceAtLeast(1),
+            (layout.height + 2 * padding).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888
         )
         val canvas = Canvas(bitmap)
         if (layer.background != 0) {
+            val round = minOf(size * layer.bgRadius * 1.5f, (bitmap.height - 2 * reach) / 2)
             canvas.drawRoundRect(
-                0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat(), padding, padding,
+                reach, reach, bitmap.width - reach, bitmap.height - reach, round, round,
                 Paint(Paint.ANTI_ALIAS_FLAG).apply { color = layer.background }
             )
         }
         canvas.translate(padding, padding)
+        fun shadowOn() {
+            if (hasShadow) {
+                paint.setShadowLayer(
+                    shadowRadius.coerceAtLeast(0.01f), layer.shadowX * size, layer.shadowY * size, layer.shadow
+                )
+            }
+        }
         if (layer.stroke != 0) {
             paint.style = Paint.Style.STROKE
-            paint.strokeWidth = layer.size * 0.14f
+            paint.strokeWidth = size * layer.strokeWidth
             paint.strokeJoin = Paint.Join.ROUND
             paint.color = layer.stroke
+            shadowOn()
             layout.draw(canvas)
+            paint.clearShadowLayer()
             paint.style = Paint.Style.FILL
             paint.color = layer.color
+        } else if (hasShadow) {
+            shadowOn()
+            layout.draw(canvas)
+            paint.clearShadowLayer()
         }
         if (layer.glow) {
-            paint.setShadowLayer(layer.size * 0.35f, 0f, 0f, layer.color)
+            paint.setShadowLayer(size * 0.35f, 0f, 0f, layer.color)
             layout.draw(canvas)
-        } else if (layer.background == 0 && layer.stroke == 0) {
-            paint.setShadowLayer(layer.size / 12, 0f, 2f, 0xAA000000.toInt())
+            paint.clearShadowLayer()
         }
         layout.draw(canvas)
         return bitmap

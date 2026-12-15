@@ -12,8 +12,12 @@ data class Pose(val x: Float, val y: Float, val zoom: Float, val alpha: Float = 
 
 /** Entrance and exit animations of texts. Preview and export both use this. */
 object Animations {
-    val inNames = listOf("بدون", "محو", "از پایین", "از بالا", "از چپ", "از راست", "بزرگ‌شدن")
-    val outNames = listOf("بدون", "محو", "به پایین", "به بالا", "به چپ", "به راست", "کوچک‌شدن")
+    val inNames = listOf("بدون", "محو", "از پایین", "از بالا", "از چپ", "از راست", "بزرگ‌شدن", "پرش")
+    val outNames = listOf("بدون", "محو", "به پایین", "به بالا", "به چپ", "به راست", "کوچک‌شدن", "پرش")
+    /** The animations as shown on the animation page, grouped by kind. */
+    val categories = listOf(
+        "بدون" to listOf(0), "محو" to listOf(1), "حرکت" to listOf(2, 3, 4, 5), "مقیاس" to listOf(6, 7)
+    )
     /** The position set by the user, without any animation. */
     fun rest(item: Timed, time: Long): Pose {
         val key = item.keyAt(time)
@@ -47,6 +51,12 @@ object Animations {
             3 -> faded.copy(y = pose.y - away)
             4 -> faded.copy(x = pose.x - away)
             5 -> faded.copy(x = pose.x + away)
+            7 -> {
+                // Grows past its size and settles back
+                val back = p - 1
+                val bounce = 1 + (1 + 4 * power) * 1.7f * back * back * back + (1 + 4 * power) * back * back
+                pose.copy(zoom = pose.zoom * bounce.coerceAtLeast(0.05f), alpha = pose.alpha * minOf(1f, p * 4))
+            }
             else -> faded.copy(zoom = pose.zoom * (1 - (0.2f + 0.8f * power) * (1 - eased)).coerceAtLeast(0.05f))
         }
     }

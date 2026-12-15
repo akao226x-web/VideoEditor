@@ -150,7 +150,17 @@ data class TextLayer(
     /** Looping text motion, see TextMotion. */
     val motion: Int = 0,
     val motionPower: Float = 0.5f,
-    val motionSpeed: Float = 0.5f
+    val motionSpeed: Float = 0.5f,
+    /** Border thickness as a fraction of the text size. */
+    val strokeWidth: Float = 0.14f,
+    /** Shadow colour (0 is off), blur and offset as fractions of the text size. */
+    val shadow: Int = 0,
+    val shadowBlur: Float = 0.3f,
+    val shadowX: Float = 0.05f,
+    val shadowY: Float = 0.08f,
+    /** Space between the text and the edge of its background, and how round the corners are. */
+    val bgPadding: Float = 0.3f,
+    val bgRadius: Float = 0.3f
 ) : Timed {
     override fun withKeys(keys: List<Keyframe>) = copy(keys = keys)
     override val limitMs: Long get() = Long.MAX_VALUE

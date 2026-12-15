@@ -49,7 +49,7 @@ object Store {
                 .put("rotation", c.rotation).put("gray", c.gray)
                 .put("keys", JSONArray().apply { c.keyframes.forEach { put(key(it)) } })
                 .put("base", key(c.base)).put("transition", c.transition)
-                .put("swipeMs", c.transitionMs).put("swipePower", c.transitionPower.toDouble()).put("velocity", c.velocity)
+                .put("swipeMs", c.transitionMs).put("swipePower", c.transitionPower.toDouble())
         }
         val sounds = list(project.sounds) {
             JSONObject().put("id", it.id).put("uri", it.uri.toString()).put("limit", it.limitMs)
@@ -67,6 +67,10 @@ object Store {
                 .put("outMs", it.outMs).put("outPower", it.outPower.toDouble())
                 .put("motion", it.motion).put("motionPower", it.motionPower.toDouble())
                 .put("motionSpeed", it.motionSpeed.toDouble())
+                .put("strokeWidth", it.strokeWidth.toDouble()).put("shadow", it.shadow)
+                .put("shadowBlur", it.shadowBlur.toDouble()).put("shadowX", it.shadowX.toDouble())
+                .put("shadowY", it.shadowY.toDouble()).put("bgPadding", it.bgPadding.toDouble())
+                .put("bgRadius", it.bgRadius.toDouble())
         }
         val overlays = list(project.overlays) {
             JSONObject().put("id", it.id).put("uri", it.uri.toString()).put("video", it.isVideo)
@@ -94,7 +98,7 @@ object Store {
                 o.getInt("rotation"), o.getBoolean("gray"),
                 (0 until keys.length()).map { key(keys.getJSONArray(it)) },
                 key(o.getJSONArray("base")), o.optInt("transition"),
-                o.optInt("swipeMs", 300), o.optDouble("swipePower", 0.35).toFloat(), o.optInt("velocity")
+                o.optInt("swipeMs", 300), o.optDouble("swipePower", 0.35).toFloat()
             )
         }
         val videoMs = clips.sumOf { it.lengthMs }
@@ -122,7 +126,11 @@ object Store {
                 it.optInt("inMs", 500), it.optDouble("inPower", 0.4).toFloat(),
                 it.optInt("outMs", 500), it.optDouble("outPower", 0.4).toFloat(),
                 it.optInt("motion"), it.optDouble("motionPower", 0.5).toFloat(),
-                it.optDouble("motionSpeed", 0.5).toFloat()
+                it.optDouble("motionSpeed", 0.5).toFloat(),
+                it.optDouble("strokeWidth", 0.14).toFloat(), it.optInt("shadow"),
+                it.optDouble("shadowBlur", 0.3).toFloat(), it.optDouble("shadowX", 0.05).toFloat(),
+                it.optDouble("shadowY", 0.08).toFloat(), it.optDouble("bgPadding", 0.3).toFloat(),
+                it.optDouble("bgRadius", 0.3).toFloat()
             )
         }
         val overlays = read(json, "overlays") {

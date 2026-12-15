@@ -1,5 +1,6 @@
 package com.example.videoeditor
 
+import android.app.Dialog
 import android.content.ContentValues
 import android.content.res.ColorStateList
 import android.graphics.Canvas
@@ -9,6 +10,7 @@ import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
+import android.graphics.Typeface
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.GradientDrawable
 import android.media.MediaMetadataRetriever
@@ -65,6 +67,8 @@ class MainActivity : AppCompatActivity() {
     private var lastTick = 0L
     private var selected: Long? = null
     private var editingId: Long? = null
+    private lateinit var home: FrameLayout
+    private var textTab = 0
     private var started = false
     /** When previewing a cut, playback stops here. */
     private var stopAt: Long? = null
@@ -160,11 +164,16 @@ class MainActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 when {
+                    home.visibility == View.VISIBLE -> moveTaskToBack(true)
                     transformer != null -> {}
                     effectsSheet.visibility == View.VISIBLE -> closeEffects()
                     panelScroll.visibility == View.VISIBLE -> closePanel()
-                    // Leave the app running, so nothing is lost
-                    else -> moveTaskToBack(true)
+                    // Back to the first screen; the project stays as it is
+                    else -> {
+                        pause()
+                        Store.save(this@MainActivity, project)
+                        home.visibility = View.VISIBLE
+                    }
                 }
             }
         })
@@ -310,7 +319,77 @@ class MainActivity : AppCompatActivity() {
         root.addView(effectsSheet, FrameLayout.LayoutParams(MATCH_PARENT, 0, Gravity.BOTTOM))
         buildBusy()
         root.addView(busy, MATCH_PARENT, MATCH_PARENT)
+        buildHome()
+        root.addView(home, MATCH_PARENT, MATCH_PARENT)
         setContentView(root)
+    }
+
+    /** The first screen: three big white buttons. */
+    private fun buildHome() {
+        home = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            isClickable = true
+        }
+        fun glow(color: Int, gravity: Int, size: Int) {
+            home.addView(View(this).apply {
+                background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(color, 0)).apply {
+                    gradientType = GradientDrawable.RADIAL_GRADIENT
+                    gradientRadius = dp(size) / 2f
+                    shape = GradientDrawable.OVAL
+                }
+            }, FrameLayout.LayoutParams(dp(size), dp(size), gravity))
+        }
+        glow(0x668E5CFF, Gravity.TOP or Gravity.LEFT, 420)
+        glow(0x55FF3B5C, Gravity.BOTTOM or Gravity.RIGHT, 420)
+
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            gravity = Gravity.CENTER
+            setPadding(dp(26), dp(26), dp(26), dp(26))
+        }
+        column.addView(TextView(this).apply {
+            text = "ویرایشگر ویدیو"
+            setTextColor(Color.WHITE)
+            textSize = 30f
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+        })
+        column.addView(TextView(this).apply {
+            text = "از کجا شروع کنیم؟"
+            setTextColor(0xFFB9B2CC.toInt())
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, dp(26))
+        })
+        fun big(title: String, note: String?, accent: Int, action: () -> Unit) {
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                background = rounded(Color.WHITE, 30)
+                setOnClickListener { action() }
+            }
+            box.addView(TextView(this).apply {
+                text = title
+                setTextColor(Color.BLACK)
+                textSize = 26f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+            })
+            if (note != null) {
+                box.addView(TextView(this).apply {
+                    text = note
+                    setTextColor(accent)
+                    textSize = 14f
+                    gravity = Gravity.CENTER
+                })
+            }
+            column.addView(box, LinearLayout.LayoutParams(MATCH_PARENT, dp(104)).apply { setMargins(0, dp(8), 0, dp(8)) })
+        }
+        big("ویدیو", null, VIOLET) { home.visibility = View.GONE }
+        big("عکس", "به زودی", RED) { toast("این بخش به زودی اضافه می‌شود") }
+        big("آرت‌ساز", "به زودی", RED) { toast("این بخش به زودی اضافه می‌شود") }
+        home.addView(column, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
     }
 
     private fun buildStage() {
@@ -456,17 +535,9 @@ class MainActivity : AppCompatActivity() {
         }
         fun fx(kind: Int) = Card(this, FX_NAMES[kind], Card.effect(kind)).apply { setOnClickListener { addFx(kind) } }
         category("رنگ و نور", listOf(fx(FX_GRAY), fx(FX_VIGNETTE), fx(FX_GLOW)))
-        category("حرکت", listOf(
-            fx(FX_SHAKE),
-            Card(this, "ولاسیتی", Card.velocity(2)).apply { setOnClickListener { closeEffects(); velocityPanel() } }
-        ))
+        category("حرکت", listOf(fx(FX_SHAKE), fx(FX_VELOCITY)))
         category("تاری", listOf(fx(FX_RADIAL), fx(FX_DIRECTIONAL)))
         category("اعوجاج", listOf(fx(FX_GLITCH), fx(FX_RGB), fx(FX_DISPLACE)))
-        category("انیمیشن متن", (1..5).map { k ->
-            Card(this, TextMotion.names[k], Card.textMotion(k)).apply {
-                setOnClickListener { closeEffects(); applyTextMotion(k) }
-            }
-        })
         effectsSheet.addView(ScrollView(this).apply { addView(rows) }, MATCH_PARENT, MATCH_PARENT)
     }
 
@@ -614,24 +685,9 @@ class MainActivity : AppCompatActivity() {
         panel.addView(actions)
         panel.addView(label("${FX_NAMES[fx.kind]} — زمانش را از نوار تایم‌لاین تنظیم کن"))
         slider("شدت", 10, 100, (fx.intensity * 100).roundToInt()) { v -> edit { it.copy(intensity = v / 100f) } }
-        if (fx.kind == FX_SHAKE || fx.kind == FX_GLITCH || fx.kind == FX_DISPLACE || fx.kind == FX_DIRECTIONAL) {
+        if (fx.kind == FX_SHAKE || fx.kind == FX_GLITCH || fx.kind == FX_DISPLACE || fx.kind == FX_DIRECTIONAL || fx.kind == FX_VELOCITY) {
             val name = if (fx.kind == FX_DIRECTIONAL) "زاویه" else "سرعت"
             slider(name, 0, 100, (fx.speed * 100).roundToInt()) { v -> edit { it.copy(speed = v / 100f) } }
-        }
-    }
-
-    private fun velocityPanel() {
-        val index = currentIndex() ?: return
-        if (positionMs >= project.videoMs) return toast("خط سفید باید روی ویدیو باشد")
-        remember()
-        openPanel(dp(150))
-        done()
-        panel.addView(label("ولاسیتی روی تکه‌ای که خط سفید روی آن است. مدت تکه عوض نمی‌شود"))
-        cards(Velocity.names, project.clips[index].velocity, { Card.velocity(it) }) { kind ->
-            replaceClip(index, project.clips[index].copy(velocity = kind))
-            refresh()
-            val start = project.startOf(index)
-            playRange(start, start + project.clips[index].lengthMs)
         }
     }
 
@@ -645,42 +701,6 @@ class MainActivity : AppCompatActivity() {
             updatePreview()
             Store.save(this, project)
         }
-    }
-
-    private fun applyTextMotion(kind: Int) {
-        val target = selected?.let { project.find(it) } as? TextLayer
-            ?: project.texts.lastOrNull { it.visibleAt(positionMs) }
-        if (target == null) return toast("اول یک متن بساز و روی نوارش بزن")
-        remember()
-        project = project.replace(target.copy(motion = kind))
-        textMotionPanel(target.id)
-    }
-
-    private fun textMotionPanel(id: Long) {
-        val layer = project.texts.find { it.id == id } ?: return
-        pause()
-        closePanel()
-        selected = id
-        timeline.selected = id
-        if (!layer.visibleAt(positionMs)) seek(layer.atMs)
-        openPanel(dp(230))
-        fun edit(change: (TextLayer) -> TextLayer) {
-            val current = project.find(id) as? TextLayer ?: return
-            project = project.replace(change(current))
-            updatePreview()
-        }
-        val actions = LinearLayout(this)
-        actions.addSpaced(button("تأیید ✓", primary = true) { closePanel() })
-        actions.addSpaced(button("▶ پیش‌نمایش") {
-            val current = project.find(id) ?: return@button
-            playRange(current.atMs, current.endMs)
-        })
-        panel.addView(actions)
-        cards(TextMotion.names, layer.motion, { if (it == 0) Card.none() else Card.textMotion(it) }) { k ->
-            edit { it.copy(motion = k) }
-        }
-        slider("شدت", 0, 100, (layer.motionPower * 100).roundToInt()) { v -> edit { it.copy(motionPower = v / 100f) } }
-        slider("سرعت", 0, 100, (layer.motionSpeed * 100).roundToInt()) { v -> edit { it.copy(motionSpeed = v / 100f) } }
     }
 
     private fun playRange(from: Long, to: Long) {
@@ -1041,7 +1061,23 @@ class MainActivity : AppCompatActivity() {
         editChip.visibility = View.GONE
         editingId = id
         remember()
-        openPanel(dp(230))
+        textTabs(id)
+    }
+
+    private fun tabChip(name: String, on: Boolean, action: () -> Unit) = TextView(this).apply {
+        text = name
+        textSize = 14f
+        gravity = Gravity.CENTER
+        setTextColor(Color.WHITE)
+        background = rounded(if (on) VIOLET else SURFACE, 20)
+        setPadding(dp(14), dp(8), dp(14), dp(8))
+        setOnClickListener { action() }
+    }
+
+    private fun textTabs(id: Long) {
+        val layer = project.texts.find { it.id == id } ?: return
+        openPanel(dp(280))
+        editingId = id
         val actions = LinearLayout(this)
         actions.addSpaced(button("تأیید ✓", primary = true) {
             closePanel()
@@ -1056,44 +1092,146 @@ class MainActivity : AppCompatActivity() {
             refresh()
         })
         panel.addView(actions)
-        panel.addView(label("با انگشت روی تصویر متن را جابه‌جا کن"))
-        slider("اندازه", 24, 220, layer.size.roundToInt()) { v -> editText { it.copy(size = v.toFloat()) } }
-
-        panel.addView(label("استایل آماده"))
-        strip(STYLES.map { (name, style) -> button(name) { editText(style) } })
-        panel.addView(label("رنگ متن"))
-        colorRow(listOf(), { it.color }) { c -> editText { it.copy(color = c) } }
-        panel.addView(label("رنگ پس‌زمینه"))
-        colorRow(listOf(0, 0x99000000.toInt()), { it.background }) { c -> editText { it.copy(background = c) } }
-        panel.addView(label("رنگ خط دور"))
-        colorRow(listOf(0), { it.stroke }) { c -> editText { it.copy(stroke = c) } }
-        panel.addView(label("فونت"))
-        strip(TextRender.fontNames.mapIndexed { i, name ->
-            button(name) { editText { it.copy(font = i) } }.apply { typeface = TextRender.typeface(this@MainActivity, i) }
-        })
-        panel.addView(label("انیمیشن ورود"))
-        cards(Animations.inNames, layer.animIn, { Card.textAnimation(it, false) }) { i ->
-            editText { it.copy(animIn = i) }
-            showAnimation(id, false)
-        }
-        slider("مدت ورود", 2, 15, layer.inMs / 100, ::seconds, { showAnimation(id, false) }) { v ->
-            editText { it.copy(inMs = v * 100) }
-        }
-        slider("شدت ورود", 0, 100, (layer.inPower * 100).roundToInt(), onRelease = { showAnimation(id, false) }) { v ->
-            editText { it.copy(inPower = v / 100f) }
-        }
-        panel.addView(label("انیمیشن خروج"))
-        cards(Animations.outNames, layer.animOut, { Card.textAnimation(it, true) }) { i ->
-            editText { it.copy(animOut = i) }
-            showAnimation(id, true)
-        }
-        slider("مدت خروج", 2, 15, layer.outMs / 100, ::seconds, { showAnimation(id, true) }) { v ->
-            editText { it.copy(outMs = v * 100) }
-        }
-        slider("شدت خروج", 0, 100, (layer.outPower * 100).roundToInt(), onRelease = { showAnimation(id, true) }) { v ->
-            editText { it.copy(outPower = v / 100f) }
+        strip(TEXT_TABS.mapIndexed { i, name -> tabChip(name, i == textTab) { textTab = i; textTabs(id) } })
+        when (textTab) {
+            0 -> {
+                panel.addView(label("با انگشت روی تصویر متن را جابه‌جا کن"))
+                slider("اندازه", 24, 220, layer.size.roundToInt()) { v -> editText { it.copy(size = v.toFloat()) } }
+            }
+            1 -> {
+                panel.addView(label("رنگ متن"))
+                colorRow(listOf(), { it.color }) { c -> editText { it.copy(color = c) } }
+            }
+            2 -> {
+                panel.addView(label("رنگ حاشیه"))
+                colorRow(listOf(0), { it.stroke }) { c -> editText { it.copy(stroke = c) } }
+                slider("ضخامت حاشیه", 2, 40, (layer.strokeWidth * 100).roundToInt()) { v ->
+                    editText { it.copy(strokeWidth = v / 100f) }
+                }
+            }
+            3 -> {
+                panel.addView(label("رنگ پس‌زمینه (با «＋ دلخواه» شفافیتش را هم تنظیم کن)"))
+                colorRow(listOf(0, 0x99000000.toInt()), { it.background }) { c -> editText { it.copy(background = c) } }
+                slider("فاصله از متن", 5, 80, (layer.bgPadding * 100).roundToInt()) { v ->
+                    editText { it.copy(bgPadding = v / 100f) }
+                }
+                slider("گردی گوشه‌ها", 0, 100, (layer.bgRadius * 100).roundToInt()) { v ->
+                    editText { it.copy(bgRadius = v / 100f) }
+                }
+            }
+            4 -> {
+                panel.addView(label("رنگ سایه («بدون» یعنی سایه خاموش)"))
+                colorRow(listOf(0), { it.shadow }) { c -> editText { it.copy(shadow = c) } }
+                slider("نرمی سایه", 0, 100, (layer.shadowBlur * 100).roundToInt()) { v ->
+                    editText { it.copy(shadowBlur = v / 100f) }
+                }
+                slider("جابه‌جایی افقی", 0, 100, (layer.shadowX / 0.3f * 100 + 50).roundToInt()) { v ->
+                    editText { it.copy(shadowX = (v - 50) / 100f * 0.3f) }
+                }
+                slider("جابه‌جایی عمودی", 0, 100, (layer.shadowY / 0.3f * 100 + 50).roundToInt()) { v ->
+                    editText { it.copy(shadowY = (v - 50) / 100f * 0.3f) }
+                }
+            }
+            5 -> {
+                val sample = layer.copy(content = "متن", size = 44f, motion = 0)
+                strip(STYLES.map { (name, style) ->
+                    val picture = TextRender.bitmap(this, style(sample), 400)
+                    Card(this, name, Card.style(picture)).apply { setOnClickListener { editText(style) } }
+                })
+            }
+            6 -> {
+                strip(TextRender.fontNames.mapIndexed { i, name ->
+                    button(name) { editText { it.copy(font = i) } }.apply { typeface = TextRender.typeface(this@MainActivity, i) }
+                })
+            }
+            7, 8 -> animationTab(id, textTab == 8, layer)
+            else -> {
+                panel.addView(label("حرکت مداوم متن، روی همین متن"))
+                cards(TextMotion.names, layer.motion, { if (it == 0) Card.none() else Card.textMotion(it) }) { k ->
+                    editText { it.copy(motion = k) }
+                    val now = project.texts.find { it.id == id } ?: return@cards
+                    playRange(now.atMs, minOf(now.endMs, now.atMs + 2500))
+                }
+                slider("شدت", 0, 100, (layer.motionPower * 100).roundToInt()) { v -> editText { it.copy(motionPower = v / 100f) } }
+                slider("سرعت", 0, 100, (layer.motionSpeed * 100).roundToInt()) { v -> editText { it.copy(motionSpeed = v / 100f) } }
+            }
         }
         updatePreview()
+    }
+
+    private fun animationTab(id: Long, leaving: Boolean, layer: TextLayer) {
+        val names = if (leaving) Animations.outNames else Animations.inNames
+        val kind = if (leaving) layer.animOut else layer.animIn
+        panel.addView(label("${if (leaving) "انیمیشن خروج" else "انیمیشن ورود"}: ${names[kind]}"))
+        panel.addView(
+            button("باز کردن صفحه انیمیشن‌ها ▸", primary = true) { animationDialog(id, leaving) },
+            LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) }
+        )
+        if (leaving) {
+            slider("مدت خروج", 2, 15, layer.outMs / 100, ::seconds, { showAnimation(id, true) }) { v ->
+                editText { it.copy(outMs = v * 100) }
+            }
+            slider("شدت خروج", 0, 100, (layer.outPower * 100).roundToInt(), onRelease = { showAnimation(id, true) }) { v ->
+                editText { it.copy(outPower = v / 100f) }
+            }
+        } else {
+            slider("مدت ورود", 2, 15, layer.inMs / 100, ::seconds, { showAnimation(id, false) }) { v ->
+                editText { it.copy(inMs = v * 100) }
+            }
+            slider("شدت ورود", 0, 100, (layer.inPower * 100).roundToInt(), onRelease = { showAnimation(id, false) }) { v ->
+                editText { it.copy(inPower = v / 100f) }
+            }
+        }
+    }
+
+    /** A whole page of animations, sorted by kind. */
+    private fun animationDialog(id: Long, leaving: Boolean) {
+        val layer = project.texts.find { it.id == id } ?: return
+        val names = if (leaving) Animations.outNames else Animations.inNames
+        val chosen = if (leaving) layer.animOut else layer.animIn
+        val dialog = Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar)
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setBackgroundColor(INK)
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+        }
+        val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        head.addView(TextView(this).apply {
+            text = if (leaving) "انیمیشن‌های خروج" else "انیمیشن‌های ورود"
+            setTextColor(Color.WHITE)
+            textSize = 20f
+        }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        head.addView(button("بستن") { dialog.dismiss() })
+        page.addView(head)
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        Animations.categories.forEach { (title, kinds) ->
+            list.addView(TextView(this).apply {
+                text = title
+                setTextColor(0xFFC9B2FF.toInt())
+                textSize = 15f
+                setPadding(0, dp(14), 0, dp(4))
+            })
+            val row = LinearLayout(this)
+            kinds.forEach { k ->
+                val card = Card(this, names[k], Card.textAnimation(k, leaving)).apply { this.chosen = k == chosen }
+                card.setOnClickListener {
+                    editText { if (leaving) it.copy(animOut = k) else it.copy(animIn = k) }
+                    dialog.dismiss()
+                    textTabs(id)
+                    if (k != 0) showAnimation(id, leaving)
+                }
+                row.addView(card)
+            }
+            list.addView(HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(row)
+            })
+        }
+        page.addView(ScrollView(this).apply { addView(list) }, MATCH_PARENT, 0)
+        (page.getChildAt(page.childCount - 1).layoutParams as LinearLayout.LayoutParams).weight = 1f
+        dialog.setContentView(page)
+        dialog.show()
     }
 
     private fun colorRow(extra: List<Int>, current: (TextLayer) -> Int, apply: (Int) -> Unit) {
@@ -1591,8 +1729,8 @@ class MainActivity : AppCompatActivity() {
         fxLayer.rotation = texture.rotation
         var picture: Bitmap? = null
         if (state.needsPicture && texture.isAvailable && size.width > 8) {
-            val w = size.width / 3
-            val h = maxOf(2, size.height / 3)
+            val w = size.width / 4
+            val h = maxOf(2, size.height / 4)
             val reuse = fxPicture?.takeIf { it.width == w && it.height == h }
                 ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { fxPicture = it }
             picture = texture.getBitmap(reuse)
@@ -1861,29 +1999,47 @@ class MainActivity : AppCompatActivity() {
     }
 
     private companion object {
-        fun style(color: Int, background: Int = 0, stroke: Int = 0, glow: Boolean = false, font: Int? = null) =
-            { t: TextLayer ->
-                t.copy(color = color, background = background, stroke = stroke, glow = glow, font = font ?: t.font)
-            }
+        fun style(
+            color: Int, background: Int = 0, stroke: Int = 0, glow: Boolean = false, font: Int? = null,
+            strokeWidth: Float = 0.14f, shadow: Int = 0, blur: Float = 0.3f, sx: Float = 0.05f, sy: Float = 0.08f,
+            padding: Float = 0.3f, radius: Float = 0.3f
+        ) = { t: TextLayer ->
+            t.copy(
+                color = color, background = background, stroke = stroke, glow = glow, font = font ?: t.font,
+                strokeWidth = strokeWidth, shadow = shadow, shadowBlur = blur, shadowX = sx, shadowY = sy,
+                bgPadding = padding, bgRadius = radius
+            )
+        }
 
         val STYLES: List<Pair<String, (TextLayer) -> TextLayer>> = listOf(
             "ساده" to style(-1),
+            "سایه نرم" to style(-1, shadow = 0xCC000000.toInt(), blur = 0.5f, sx = 0.02f, sy = 0.06f),
             "دورخط" to style(-1, stroke = 0xFF000000.toInt()),
-            "زیرنویس" to style(0xFFFFEB3B.toInt(), stroke = 0xFF000000.toInt()),
-            "کادر مشکی" to style(-1, background = 0xCC000000.toInt()),
-            "کادر آبی" to style(0xFF07090D.toInt(), background = 0xFF9FD8FF.toInt()),
-            "کادر سفید" to style(0xFF07090D.toInt(), background = -1),
-            "نئون آبی" to style(0xFF9FD8FF.toInt(), glow = true),
-            "نئون صورتی" to style(0xFFFF4FA3.toInt(), glow = true),
-            "پاپ" to style(-1, stroke = 0xFFEC407A.toInt(), font = 1),
-            "طلایی" to style(0xFFFFD54F.toInt(), stroke = 0xFF5D3A00.toInt(), font = 6)
+            "زیرنویس" to style(0xFFFFEB3B.toInt(), stroke = 0xFF000000.toInt(), strokeWidth = 0.18f),
+            "کمیک" to style(-1, stroke = 0xFF000000.toInt(), strokeWidth = 0.3f, shadow = 0xFFE53935.toInt(), blur = 0f, sx = 0.06f, sy = 0.08f, font = 6),
+            "سه‌بعدی قرمز" to style(-1, shadow = 0xFFE53935.toInt(), blur = 0f, sx = 0.07f, sy = 0.07f, font = 1),
+            "سه‌بعدی بنفش" to style(-1, shadow = 0xFF7C4DFF.toInt(), blur = 0f, sx = -0.07f, sy = 0.07f, font = 1),
+            "نئون بنفش" to style(0xFFB388FF.toInt(), glow = true),
+            "نئون قرمز" to style(0xFFFF4D5E.toInt(), glow = true),
+            "نئون سفید" to style(-1, glow = true, shadow = 0xFF7C4DFF.toInt(), blur = 0.8f, sx = 0f, sy = 0f),
+            "کادر مشکی" to style(-1, background = 0xCC000000.toInt(), radius = 0.2f),
+            "کادر سفید" to style(0xFF07090D.toInt(), background = -1, radius = 0.2f),
+            "کادر قرمز" to style(-1, background = 0xFFE53935.toInt(), radius = 0.15f),
+            "کادر بنفش" to style(-1, background = 0xFF7C4DFF.toInt(), radius = 0.6f, padding = 0.35f),
+            "برچسب" to style(0xFF07090D.toInt(), background = 0xFFFFFFFF.toInt(), radius = 1f, padding = 0.4f, shadow = 0x88000000.toInt(), blur = 0.3f, sx = 0f, sy = 0.1f),
+            "کپسول مشکی" to style(-1, background = 0xFF000000.toInt(), stroke = 0, radius = 1f, padding = 0.4f, shadow = 0xFFB388FF.toInt(), blur = 0.4f, sx = 0f, sy = 0f),
+            "طلایی" to style(0xFFFFD54F.toInt(), stroke = 0xFF5D3A00.toInt(), font = 6),
+            "ریترو" to style(0xFFFFFFFF.toInt(), stroke = 0xFF7C4DFF.toInt(), strokeWidth = 0.2f, shadow = 0xFFE53935.toInt(), blur = 0f, sx = 0.08f, sy = 0.08f, font = 1)
         )
+        val VIOLET = 0xFF8E5CFF.toInt()
+        val RED = 0xFFFF3B5C.toInt()
+        val TEXT_TABS = listOf("اندازه", "رنگ", "حاشیه", "بک‌گراند", "سایه", "استایل", "فونت", "ورود", "خروج", "افکت")
         val ACCENT = 0xFF9FD8FF.toInt()
         val INK = 0xFF07090D.toInt()
         val SURFACE = 0xFF141A23.toInt()
         val COLORS = listOf(
-            0xFFFFFFFF, 0xFF000000, 0xFF9FD8FF, 0xFF1E88E5, 0xFFFFEB3B,
-            0xFFFF9800, 0xFFE53935, 0xFFEC407A, 0xFF8E24AA, 0xFF43A047
+            0xFFFFFFFF, 0xFF000000, 0xFFB388FF, 0xFF7C4DFF, 0xFFFF3B5C, 0xFFE53935, 0xFFFFEB3B,
+            0xFFFF9800, 0xFF9FD8FF, 0xFF1E88E5, 0xFFEC407A, 0xFF8E24AA, 0xFF43A047
         ).map { it.toInt() }
     }
 }

@@ -27,9 +27,10 @@ const val FX_RGB = 5
 const val FX_RADIAL = 6
 const val FX_DIRECTIONAL = 7
 const val FX_DISPLACE = 8
+const val FX_VELOCITY = 9
 val FX_NAMES = listOf(
     "سیاه‌وسفید", "لرزش", "هاله‌ی سیاه", "درخشش", "گلیچ",
-    "RGB Split", "بلور شعاعی", "بلور جهت‌دار", "دیسپلیس"
+    "RGB Split", "بلور شعاعی", "بلور جهت‌دار", "دیسپلیس", "ولاسیتی"
 )
 
 /** The strength of every effect at one moment. 0 means off. */
@@ -47,15 +48,27 @@ data class FxState(
     /** 0..1 is a turn of half a circle. */
     val dirAngle: Float = 0f,
     val displace: Float = 0f,
-    val displaceSpeed: Float = 0.5f
+    val displaceSpeed: Float = 0.5f,
+    /** A rhythmic zoom punch with blur. It only changes the picture, never the speed or the sound. */
+    val velocity: Float = 0f,
+    val velocitySpeed: Float = 0.5f
 ) {
+    private fun punch(time: Long): Float {
+        if (velocity <= 0f) return 0f
+        val wave = 0.5 + 0.5 * sin(time / 1000.0 * (0.6 + velocitySpeed * 2.4) * 2 * PI)
+        return (wave * wave * wave * wave).toFloat() * velocity
+    }
+
+    fun radialAt(time: Long): Float = radial + punch(time) * 0.9f
+
     /** Offset as fractions of the frame, and the small zoom that hides the edges. */
     fun shakeAt(time: Long): Triple<Float, Float, Float> {
-        if (shake <= 0f) return Triple(0f, 0f, 1f)
+        val punchZoom = 1 + punch(time) * 0.2f
+        if (shake <= 0f) return Triple(0f, 0f, punchZoom)
         val amount = shake * 0.04f
         val turns = time / 1000.0 * (3 + shakeSpeed * 12) * 2 * PI
         return Triple(
-            (sin(turns) * amount).toFloat(), (sin(turns * 1.37 + 1.7) * amount).toFloat(), 1 + 2 * amount
+            (sin(turns) * amount).toFloat(), (sin(turns * 1.37 + 1.7) * amount).toFloat(), (1 + 2 * amount) * punchZoom
         )
     }
 
@@ -78,7 +91,7 @@ data class FxState(
     fun warpPhase(time: Long): Float = (time % 100000) / 1000f * (1 + displaceSpeed * 8)
 
     val needsPicture: Boolean
-        get() = glow > 0f || glitch > 0f || rgb > 0f || radial > 0f || directional > 0f || displace > 0f
+        get() = glow > 0f || glitch > 0f || rgb > 0f || radial > 0f || directional > 0f || displace > 0f || velocity > 0f
 }
 
 fun Project.fxAt(time: Long): FxState {
@@ -94,7 +107,8 @@ fun Project.fxAt(time: Long): FxState {
         of(FX_RGB)?.intensity ?: 0f,
         of(FX_RADIAL)?.intensity ?: 0f,
         of(FX_DIRECTIONAL)?.intensity ?: 0f, of(FX_DIRECTIONAL)?.speed ?: 0f,
-        of(FX_DISPLACE)?.intensity ?: 0f, of(FX_DISPLACE)?.speed ?: 0.5f
+        of(FX_DISPLACE)?.intensity ?: 0f, of(FX_DISPLACE)?.speed ?: 0.5f,
+        of(FX_VELOCITY)?.intensity ?: 0f, of(FX_VELOCITY)?.speed ?: 0.5f
     )
 }
 
@@ -274,7 +288,7 @@ class FxEffect(project: Project, timelineStart: Long) : PassEffect(VERTEX, FRAGM
     program.setFloatUniform("uDy", dy)
     program.setFloatUniform("uZoom", zoom)
     program.setFloatUniform("uSplit", state.split)
-    program.setFloatUniform("uRadial", state.radial)
+    program.setFloatUniform("uRadial", state.radialAt(time))
     program.setFloatUniform("uWarp", state.displace)
     program.setFloatUniform("uPhase", state.warpPhase(time))
     program.setFloatsUniform("uDir", floatArrayOf(state.blurX, state.blurY))
@@ -335,14 +349,15 @@ class FxLayer(context: Context) : View(context) {
         val all = RectF(0f, 0f, w, h)
         paint.colorFilter = gray
         when {
-            state.radial > 0f || state.directional > 0f -> {
+            state.radialAt(time) > 0f || state.directional > 0f -> {
                 canvas.drawColor(Color.BLACK)
                 // Copies with weight 1/(n+1) add up to an average, which is a blur
                 for (j in 0 until 7) {
                     val k = j / 6f
                     paint.alpha = 255 / (j + 1)
                     canvas.save()
-                    canvas.scale(1 + k * state.radial * 0.18f, 1 + k * state.radial * 0.18f, w / 2, h / 2)
+                    val grow = 1 + k * state.radialAt(time) * 0.18f
+                    canvas.scale(grow, grow, w / 2, h / 2)
                     canvas.translate(state.blurX * w * (k - 0.5f), state.blurY * h * (k - 0.5f))
                     canvas.drawBitmap(source, null, all, paint)
                     canvas.restore()
