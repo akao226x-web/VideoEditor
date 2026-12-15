@@ -29,7 +29,7 @@ class Card(
         val box = RectF(3 * dp, 2 * dp, 3 * dp + side, 2 * dp + side)
         paint.reset()
         paint.isAntiAlias = true
-        paint.color = Color.rgb(24, 32, 44)
+        paint.color = Color.rgb(30, 22, 46)
         canvas.drawRoundRect(box, 10 * dp, 10 * dp, paint)
 
         canvas.save()
@@ -45,11 +45,11 @@ class Card(
         if (chosen) {
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 2 * dp
-            paint.color = Color.rgb(159, 216, 255)
+            paint.color = Color.rgb(255, 90, 120)
             canvas.drawRoundRect(box, 10 * dp, 10 * dp, paint)
             paint.style = Paint.Style.FILL
         }
-        paint.color = if (chosen) Color.rgb(159, 216, 255) else Color.rgb(200, 215, 230)
+        paint.color = if (chosen) Color.rgb(255, 120, 145) else Color.rgb(222, 210, 240)
         paint.textSize = 9.5f * dp
         paint.textAlign = Paint.Align.CENTER
         canvas.drawText(name, box.centerX(), box.bottom + 13 * dp, paint)
@@ -57,8 +57,8 @@ class Card(
     }
 
     companion object {
-        private val BLUE = Color.rgb(159, 216, 255)
-        private val DEEP = Color.rgb(52, 92, 140)
+        private val BLUE = Color.rgb(205, 170, 255)
+        private val DEEP = Color.rgb(112, 62, 196)
 
         private fun nothing(canvas: Canvas, side: Float, paint: Paint) {
             paint.style = Paint.Style.STROKE
@@ -77,7 +77,7 @@ class Card(
                 canvas.save()
                 if (kind == 6) canvas.translate(sin(phase * 30) * side * 0.08f * bump, kotlin.math.cos(phase * 37) * side * 0.08f * bump)
                 if (kind == 7) canvas.rotate(phase * phase * 360f, side / 2, side / 2)
-                paint.color = if (newer) Color.rgb(30, 160, 170) else DEEP
+                paint.color = if (newer) Color.rgb(214, 48, 92) else DEEP
                 canvas.drawRect(0f, 0f, side, side, paint)
                 paint.color = Color.WHITE
                 paint.textSize = side / 3

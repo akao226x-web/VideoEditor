@@ -2,6 +2,21 @@ package com.example.videoeditor
 
 import android.net.Uri
 
+/**
+ * Value between keyframes whose zoom holds the value: it moves in a straight line from one key to the next.
+ * Before the first key the first key's value holds, after the last one the last key's.
+ */
+fun ramp(keys: List<Keyframe>, time: Long, base: Float): Float {
+    if (keys.isEmpty()) return base
+    if (time <= keys.first().timeMs) return keys.first().zoom
+    val next = keys.indexOfFirst { it.timeMs >= time }
+    if (next < 0) return keys.last().zoom
+    val a = keys[next - 1]
+    val b = keys[next]
+    val t = (time - a.timeMs).toFloat() / (b.timeMs - a.timeMs).coerceAtLeast(1)
+    return a.zoom + (b.zoom - a.zoom) * t
+}
+
 /** timeMs is measured in the source video, so keyframes survive splitting a clip. */
 data class Keyframe(
     val timeMs: Long,
@@ -31,8 +46,21 @@ data class Clip(
     /** 0..1: how sharply the swipe accelerates. */
     val transitionPower: Float = 0.35f,
     /** Speed ramp inside the piece, see Velocity. The length of the piece does not change. */
-    val velocity: Int = 0
+    val velocity: Int = 0,
+    /** Volume keyframes: timeMs is source time, zoom holds the volume. */
+    val volumeKeys: List<Keyframe> = emptyList()
 ) {
+    fun volumeAt(sourceMs: Long): Float = ramp(volumeKeys, sourceMs, volume)
+
+    fun withVolumeKey(value: Float, sourceMs: Long) = copy(
+        volumeKeys = (volumeKeys.filter { kotlin.math.abs(it.timeMs - sourceMs) > 100 } +
+            Keyframe(sourceMs, zoom = value)).sortedBy { it.timeMs }
+    )
+
+    fun withoutVolumeKey(sourceMs: Long) =
+        copy(volumeKeys = volumeKeys.filter { kotlin.math.abs(it.timeMs - sourceMs) > 150 })
+
+
     /** Length on the timeline, after the speed change. */
     val lengthMs: Long get() = ((endMs - startMs) / speed).toLong()
 
@@ -120,7 +148,7 @@ data class Sound(
     override val keys: List<Keyframe> = emptyList()
 ) : Timed {
     override fun withKeys(keys: List<Keyframe>) = copy(keys = keys)
-    fun volumeAt(time: Long): Float = keyAt(time)?.zoom ?: volume
+    fun volumeAt(time: Long): Float = ramp(keys, localTime(time), volume)
     override fun retimed(at: Long, end: Long, from: Long, newId: Long) =
         copy(id = newId, atMs = at, endMs = end, fromMs = from)
 }
@@ -184,9 +212,25 @@ data class Overlay(
     val y: Float = 0.4f,
     val scale: Float = 0.5f,
     val volume: Float = 1f,
-    override val keys: List<Keyframe> = emptyList()
+    override val keys: List<Keyframe> = emptyList(),
+    /** Volume keyframes of a video with sound: timeMs like keys, zoom holds the volume. */
+    val volumeKeys: List<Keyframe> = emptyList()
 ) : Timed {
     override fun withKeys(keys: List<Keyframe>) = copy(keys = keys)
+    fun volumeAt(time: Long): Float = ramp(volumeKeys, localTime(time), volume)
+
+    fun withVolumeKey(value: Float, time: Long): Overlay {
+        val local = localTime(time)
+        return copy(
+            volumeKeys = (volumeKeys.filter { kotlin.math.abs(it.timeMs - local) > 100 } +
+                Keyframe(local, zoom = value)).sortedBy { it.timeMs }
+        )
+    }
+
+    fun withoutVolumeKey(time: Long): Overlay {
+        val local = localTime(time)
+        return copy(volumeKeys = volumeKeys.filter { kotlin.math.abs(it.timeMs - local) > 150 })
+    }
     override fun retimed(at: Long, end: Long, from: Long, newId: Long) =
         copy(id = newId, atMs = at, endMs = end, fromMs = from)
 }
@@ -199,11 +243,13 @@ data class Fx(
     override val endMs: Long,
     val intensity: Float = 0.6f,
     val speed: Float = 0.5f,
-    override val fromMs: Long = 0
+    override val fromMs: Long = 0,
+    /** Keyframes: zoom holds the intensity. */
+    override val keys: List<Keyframe> = emptyList()
 ) : Timed {
     override val limitMs: Long get() = Long.MAX_VALUE
-    override val keys: List<Keyframe> get() = emptyList()
-    override fun withKeys(keys: List<Keyframe>) = this
+    override fun withKeys(keys: List<Keyframe>) = copy(keys = keys)
+    fun intensityAt(time: Long): Float = ramp(keys, localTime(time), intensity)
     override fun retimed(at: Long, end: Long, from: Long, newId: Long) =
         copy(id = newId, atMs = at, endMs = end, fromMs = from)
 }

@@ -195,21 +195,25 @@ class MainActivity : AppCompatActivity() {
         text = label
         textSize = 14f
         gravity = Gravity.CENTER
-        setTextColor(if (primary) INK else ACCENT)
-        background = rounded(if (primary) ACCENT else SURFACE, 20)
+        setTextColor(if (primary) Color.WHITE else ACCENT)
+        background = if (primary) {
+            GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(VIOLET, RED)).apply {
+                cornerRadius = dp(20).toFloat()
+            }
+        } else rounded(SURFACE, 20).apply { setStroke(dp(1), 0x44C9A6FF) }
         setPadding(dp(16), dp(9), dp(16), dp(9))
         setOnClickListener { action() }
     }
 
     /** A small round button with a white icon. */
-    private fun roundButton(icon: Int, action: () -> Unit) = ImageView(this).apply {
+    private fun roundButton(icon: Int, closes: Boolean = true, action: () -> Unit) = ImageView(this).apply {
         setImageResource(icon)
         setColorFilter(Color.WHITE)
-        background = rounded(SURFACE, 18)
+        background = rounded(SURFACE, 18).apply { setStroke(dp(1), 0x44C9A6FF) }
         setPadding(dp(8), dp(8), dp(8), dp(8))
         setOnClickListener {
             pause()
-            closePanel()
+            if (closes) closePanel()
             action()
         }
     }
@@ -223,7 +227,7 @@ class MainActivity : AppCompatActivity() {
     private fun buildUi() {
         val root = FrameLayout(this).apply {
             fitsSystemWindows = true
-            setBackgroundColor(INK)
+            background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xFF0B0712.toInt(), 0xFF170B20.toInt()))
         }
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -248,7 +252,7 @@ class MainActivity : AppCompatActivity() {
         val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         left.addView(roundButton(R.drawable.ic_undo) { undo() }, dp(36), dp(36))
         left.addView(
-            roundButton(R.drawable.ic_key) { toggleKeyframe() },
+            roundButton(R.drawable.ic_key, closes = false) { toggleKeyframe() },
             LinearLayout.LayoutParams(dp(36), dp(36)).apply { topMargin = dp(4) }
         )
         under.addView(left, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.LEFT))
@@ -296,6 +300,24 @@ class MainActivity : AppCompatActivity() {
 
             override fun onTransition(index: Int) = transitionPanel(index)
 
+            override fun onHold(id: Long) {
+                pause()
+                closePanel()
+                select(id, jump = false)
+            }
+
+            override fun onReorder(from: Int, to: Int) {
+                val list = project.clips.toMutableList()
+                if (from == to || from !in list.indices) return
+                val piece = list.removeAt(from)
+                val place = to.coerceIn(0, list.size)
+                list.add(place, piece)
+                project = project.copy(clips = list)
+                refresh()
+                seek(project.startOf(place))
+                toast("جای تکه عوض شد")
+            }
+
             override fun onEditEnd() = refresh()
         })
         timeline.layoutDirection = View.LAYOUT_DIRECTION_LTR
@@ -306,7 +328,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(16), dp(8), dp(16), dp(8))
         }
         panelScroll = ScrollView(this).apply {
-            background = rounded(0xFF0E131A.toInt(), 18)
+            background = rounded(0xFF140D1F.toInt(), 18).apply { setStroke(dp(1), 0x33C9A6FF) }
             visibility = View.GONE
             addView(panel)
         }
@@ -472,7 +494,7 @@ class MainActivity : AppCompatActivity() {
             val square = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                background = rounded(SURFACE)
+                background = rounded(SURFACE).apply { setStroke(dp(1), 0x33C9A6FF) }
                 setOnClickListener {
                     pause()
                     closePanel()
@@ -484,7 +506,7 @@ class MainActivity : AppCompatActivity() {
                 text = label
                 textSize = 12f
                 gravity = Gravity.CENTER
-                setTextColor(0xFFD6ECFF.toInt())
+                setTextColor(0xFFEADFFF.toInt())
             })
             row.addView(square, LinearLayout.LayoutParams(dp(72), dp(72)).apply { setMargins(dp(3), 0, dp(3), 0) })
         }
@@ -511,7 +533,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
             setPadding(dp(16), dp(12), dp(16), dp(16))
-            background = rounded(0xFF101720.toInt(), 24)
+            background = rounded(0xFF140D1F.toInt(), 24).apply { setStroke(dp(1), 0x33C9A6FF) }
             isClickable = true
             visibility = View.GONE
         }
@@ -664,7 +686,7 @@ class MainActivity : AppCompatActivity() {
         selected = id
         timeline.selected = id
         remember()
-        openPanel(dp(170))
+        openPanel(dp(210))
         fun edit(change: (Fx) -> Fx) {
             val current = project.find(id) as? Fx ?: return
             project = project.replace(change(current))
@@ -676,6 +698,7 @@ class MainActivity : AppCompatActivity() {
             val current = project.find(id) ?: return@button
             playRange(current.atMs, current.endMs)
         })
+        actions.addSpaced(button("◆ کی‌فریم") { toggleItemKeyframe(project.find(id) ?: return@button) })
         actions.addSpaced(button("حذف") {
             project = project.remove(id)
             closePanel()
@@ -683,8 +706,14 @@ class MainActivity : AppCompatActivity() {
             refresh()
         })
         panel.addView(actions)
-        panel.addView(label("${FX_NAMES[fx.kind]} — زمانش را از نوار تایم‌لاین تنظیم کن"))
-        slider("شدت", 10, 100, (fx.intensity * 100).roundToInt()) { v -> edit { it.copy(intensity = v / 100f) } }
+        panel.addView(label("${FX_NAMES[fx.kind]} — زمانش را از نوار تایم‌لاین تنظیم کن. با «◆ کی‌فریم» شدتش را در طول زمان عوض کن"))
+        val shownPower = if (fx.visibleAt(positionMs)) fx.intensityAt(positionMs) else fx.intensity
+        slider("شدت", 0, 100, (shownPower * 100).roundToInt()) { v ->
+            edit {
+                if (it.keys.isEmpty() || !it.visibleAt(positionMs)) it.copy(intensity = v / 100f)
+                else it.keyed(Keyframe(0, zoom = v / 100f), positionMs) as Fx
+            }
+        }
         if (fx.kind == FX_SHAKE || fx.kind == FX_GLITCH || fx.kind == FX_DISPLACE || fx.kind == FX_DIRECTIONAL || fx.kind == FX_VELOCITY) {
             val name = if (fx.kind == FX_DIRECTIONAL) "زاویه" else "سرعت"
             slider(name, 0, 100, (fx.speed * 100).roundToInt()) { v -> edit { it.copy(speed = v / 100f) } }
@@ -724,31 +753,69 @@ class MainActivity : AppCompatActivity() {
             remember()
             openPanel()
             val shown = if (item.visibleAt(positionMs)) item.volumeAt(positionMs) else item.volume
+            panel.addView(label("با «◆ کی‌فریم صدا» در چند نقطه صدا را تعیین کن؛ بین نقطه‌ها آرام تغییر می‌کند"))
             slider("صدای این تکه از آهنگ (٪)", 0, 100, (shown * 100).roundToInt()) { v ->
                 val sound = project.find(item.id) as? Sound ?: return@slider
-                // With keyframes the slider sets the volume from the playhead on
+                // With keyframes the slider sets the volume at the playhead
                 project = project.replace(
                     if (sound.keys.isEmpty() || !sound.visibleAt(positionMs)) sound.copy(volume = v / 100f)
                     else sound.keyed(Keyframe(0, zoom = v / 100f), positionMs)
                 )
                 updatePreview()
             }
-            done()
+            val row = LinearLayout(this)
+            row.addSpaced(button("◆ کی‌فریم صدا") { toggleItemKeyframe(project.find(item.id) ?: return@button) })
+            row.addSpaced(button("تأیید ✓", primary = true) { closePanel() })
+            panel.addView(row)
         } else if (item is Overlay && item.hasSound) {
             remember()
             openPanel()
-            slider("صدای ویدیوی رویی (٪)", 0, 100, (item.volume * 100).roundToInt()) { v ->
-                project = project.replace(item.copy(volume = v / 100f))
+            val shown = if (item.visibleAt(positionMs)) item.volumeAt(positionMs) else item.volume
+            panel.addView(label("با «◆ کی‌فریم صدا» در چند نقطه صدا را تعیین کن؛ بین نقطه‌ها آرام تغییر می‌کند"))
+            slider("صدای ویدیوی رویی (٪)", 0, 100, (shown * 100).roundToInt()) { v ->
+                val now = project.find(item.id) as? Overlay ?: return@slider
+                project = project.replace(
+                    if (now.volumeKeys.isEmpty() || !now.visibleAt(positionMs)) now.copy(volume = v / 100f)
+                    else now.withVolumeKey(v / 100f, positionMs)
+                )
             }
-            done()
+            val row = LinearLayout(this)
+            row.addSpaced(button("◆ کی‌فریم صدا") {
+                val now = project.find(item.id) as? Overlay ?: return@button
+                if (!now.visibleAt(positionMs)) return@button toast("خط سفید باید روی این نوار باشد")
+                val has = now.volumeKeys.any { abs(it.timeMs - now.localTime(positionMs)) <= 150 }
+                project = project.replace(
+                    if (has) now.withoutVolumeKey(positionMs) else now.withVolumeKey(now.volumeAt(positionMs), positionMs)
+                )
+                toast(if (has) "کی‌فریم حذف شد" else "کی‌فریم صدا اضافه شد. نوار را تنظیم کن")
+            })
+            row.addSpaced(button("تأیید ✓", primary = true) { closePanel() })
+            panel.addView(row)
         } else {
             val index = currentIndex() ?: return
             remember()
             openPanel()
-            slider("صدای این تکه از ویدیو (٪)", 0, 100, (project.clips[index].volume * 100).roundToInt()) { v ->
-                replaceClip(index, project.clips[index].copy(volume = v / 100f))
+            val clip = project.clips[index]
+            val shown = clip.volumeAt(sourceTime(index))
+            panel.addView(label("با «◆ کی‌فریم صدا» در چند نقطه صدا را تعیین کن؛ بین نقطه‌ها آرام تغییر می‌کند"))
+            slider("صدای این تکه از ویدیو (٪)", 0, 100, (shown * 100).roundToInt()) { v ->
+                val now = project.clips[index]
+                replaceClip(
+                    index,
+                    if (now.volumeKeys.isEmpty()) now.copy(volume = v / 100f)
+                    else now.withVolumeKey(v / 100f, sourceTime(index))
+                )
             }
-            done()
+            val row = LinearLayout(this)
+            row.addSpaced(button("◆ کی‌فریم صدا") {
+                val now = project.clips[index]
+                val time = sourceTime(index)
+                val has = now.volumeKeys.any { abs(it.timeMs - time) <= 150 }
+                replaceClip(index, if (has) now.withoutVolumeKey(time) else now.withVolumeKey(now.volumeAt(time), time))
+                toast(if (has) "کی‌فریم حذف شد" else "کی‌فریم صدا اضافه شد. نوار را تنظیم کن")
+            })
+            row.addSpaced(button("تأیید ✓", primary = true) { closePanel() })
+            panel.addView(row)
         }
     }
 
@@ -767,7 +834,6 @@ class MainActivity : AppCompatActivity() {
     // ---------- Keyframes ----------
 
     private fun toggleItemKeyframe(item: Timed) {
-        if (item is Fx) return toast("کی‌فریم برای افکت‌ها نیست")
         if (!item.visibleAt(positionMs)) return toast("خط سفید باید روی نوار انتخاب‌شده باشد")
         val local = item.localTime(positionMs)
         val others = item.keys.filter { abs(it.timeMs - local) > 150 }
@@ -776,11 +842,15 @@ class MainActivity : AppCompatActivity() {
             project = project.replace(item.withKeys(others))
             toast("کی‌فریم حذف شد")
         } else {
-            val value = if (item is Sound) Keyframe(0, zoom = item.volumeAt(positionMs))
-            else Animations.rest(item, positionMs).let { Keyframe(0, it.zoom, it.x, it.y) }
+            val value = when (item) {
+                is Sound -> Keyframe(0, zoom = item.volumeAt(positionMs))
+                is Fx -> Keyframe(0, zoom = item.intensityAt(positionMs))
+                else -> Animations.rest(item, positionMs).let { Keyframe(0, it.zoom, it.x, it.y) }
+            }
             project = project.replace(item.keyed(value, positionMs))
             toast(
                 if (item is Sound) "کی‌فریم صدا اضافه شد. با دکمه‌ی صدا مقدارش را تنظیم کن"
+                else if (item is Fx) "کی‌فریم افکت اضافه شد. نوار «شدت» را در این نقطه تنظیم کن"
                 else "کی‌فریم اضافه شد. حالا با انگشت جابه‌جا یا بزرگ و کوچک کن"
             )
         }
@@ -989,10 +1059,22 @@ class MainActivity : AppCompatActivity() {
     /** With no id a new text is added. */
     private fun textDialog(id: Long?) {
         val old = project.texts.find { it.id == id }
-        val input = EditText(this).apply { setText(old?.content.orEmpty()) }
+        val input = EditText(this).apply {
+            setText(old?.content.orEmpty())
+            hint = "متن را اینجا بنویس"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 4
+            maxLines = 4
+            gravity = Gravity.TOP or Gravity.START
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = rounded(0x22C9A6FF, 14).apply { setStroke(dp(1), 0x66C9A6FF) }
+        }
+        // A box of fixed size, so it does not shrink or grow while typing
+        val box = FrameLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0) }
+        box.addView(input, FrameLayout.LayoutParams(MATCH_PARENT, dp(150)))
         AlertDialog.Builder(this)
             .setTitle(if (old == null) "متن جدید" else "ویرایش متن")
-            .setView(input)
+            .setView(box)
             .setPositiveButton("تأیید") { _, _ ->
                 val content = input.text.toString().trim()
                 if (content.isEmpty()) return@setPositiveButton
@@ -1084,6 +1166,7 @@ class MainActivity : AppCompatActivity() {
             select(null)
             toast("متن ثابت شد. برای تغییر، روی آن بزن")
         })
+        actions.addSpaced(button("◆ کی‌فریم") { toggleItemKeyframe(project.find(id) ?: return@button) })
         actions.addSpaced(button("ویرایش متن") { closePanel(); textDialog(id) })
         actions.addSpaced(button("حذف متن") {
             project = project.remove(id)
@@ -1244,7 +1327,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Hue, saturation, brightness and opacity sliders with a sample of the result. */
     private fun colorDialog(start: Int, apply: (Int) -> Unit) {
-        val begin = if (start == 0) 0xFF1E88E5.toInt() else start
+        val begin = if (start == 0) 0xFF8E5CFF.toInt() else start
         val hsv = FloatArray(3).also { Color.colorToHSV(begin, it) }
         var alpha = Color.alpha(begin)
         val sample = View(this)
@@ -1297,14 +1380,14 @@ class MainActivity : AppCompatActivity() {
 
     // ---------- Editing ----------
 
-    private fun select(id: Long?) {
+    private fun select(id: Long?, jump: Boolean = true) {
         selected = id
         timeline.selected = id
         val item = id?.let { project.find(it) }
         editChip.text = if (item is Fx) "⚙ تنظیم افکت" else "✎ ویرایش متن"
         editChip.visibility = if (item is TextLayer || item is Fx) View.VISIBLE else View.GONE
         // Jump to the item so it can be seen
-        if ((item is TextLayer || item is Overlay) && !item.visibleAt(positionMs)) seek(item.atMs)
+        if (jump && (item is TextLayer || item is Overlay) && !item.visibleAt(positionMs)) seek(item.atMs)
         updatePreview()
     }
 
@@ -1575,7 +1658,8 @@ class MainActivity : AppCompatActivity() {
                 player.playbackParameters = PlaybackParameters(wanted, wanted)
             }
             project.clips.getOrNull(project.indexAt(positionMs))?.let {
-                if (player.volume != it.volume) player.volume = it.volume
+                val wantedVolume = it.volumeAt(sourceTime(project.indexAt(positionMs)))
+                if (abs(player.volume - wantedVolume) > 0.005f) player.volume = wantedVolume
             }
         }
         if (!playing) {
@@ -1605,7 +1689,7 @@ class MainActivity : AppCompatActivity() {
     private fun syncAudio() {
         if (!playing) return
         val items: List<Pair<Timed, Float>> = project.sounds.map { it to it.volumeAt(positionMs) } +
-            project.overlays.map { it to it.volume }
+            project.overlays.map { it to it.volumeAt(positionMs) }
         for ((item, volume) in items) {
             val audio = audioPlayers[item.id] ?: continue
             audio.volume = volume
@@ -2034,9 +2118,9 @@ class MainActivity : AppCompatActivity() {
         val VIOLET = 0xFF8E5CFF.toInt()
         val RED = 0xFFFF3B5C.toInt()
         val TEXT_TABS = listOf("اندازه", "رنگ", "حاشیه", "بک‌گراند", "سایه", "استایل", "فونت", "ورود", "خروج", "افکت")
-        val ACCENT = 0xFF9FD8FF.toInt()
-        val INK = 0xFF07090D.toInt()
-        val SURFACE = 0xFF141A23.toInt()
+        val ACCENT = 0xFFC9A6FF.toInt()
+        val INK = 0xFF07050B.toInt()
+        val SURFACE = 0xFF1C1428.toInt()
         val COLORS = listOf(
             0xFFFFFFFF, 0xFF000000, 0xFFB388FF, 0xFF7C4DFF, 0xFFFF3B5C, 0xFFE53935, 0xFFFFEB3B,
             0xFFFF9800, 0xFF9FD8FF, 0xFF1E88E5, 0xFFEC407A, 0xFF8E24AA, 0xFF43A047

@@ -97,18 +97,19 @@ data class FxState(
 fun Project.fxAt(time: Long): FxState {
     val active = effects.filter { it.visibleAt(time) }
     if (active.isEmpty()) return FxState()
-    fun of(kind: Int) = active.filter { it.kind == kind }.maxByOrNull { it.intensity }
+    fun of(kind: Int) = active.filter { it.kind == kind }.maxByOrNull { it.intensityAt(time) }
+    fun power(kind: Int) = of(kind)?.intensityAt(time) ?: 0f
     return FxState(
-        of(FX_GRAY)?.intensity ?: 0f,
-        of(FX_SHAKE)?.intensity ?: 0f, of(FX_SHAKE)?.speed ?: 0.5f,
-        of(FX_VIGNETTE)?.intensity ?: 0f,
-        of(FX_GLOW)?.intensity ?: 0f,
-        of(FX_GLITCH)?.intensity ?: 0f, of(FX_GLITCH)?.speed ?: 0.5f,
-        of(FX_RGB)?.intensity ?: 0f,
-        of(FX_RADIAL)?.intensity ?: 0f,
-        of(FX_DIRECTIONAL)?.intensity ?: 0f, of(FX_DIRECTIONAL)?.speed ?: 0f,
-        of(FX_DISPLACE)?.intensity ?: 0f, of(FX_DISPLACE)?.speed ?: 0.5f,
-        of(FX_VELOCITY)?.intensity ?: 0f, of(FX_VELOCITY)?.speed ?: 0.5f
+        power(FX_GRAY),
+        power(FX_SHAKE), of(FX_SHAKE)?.speed ?: 0.5f,
+        power(FX_VIGNETTE),
+        power(FX_GLOW),
+        power(FX_GLITCH), of(FX_GLITCH)?.speed ?: 0.5f,
+        power(FX_RGB),
+        power(FX_RADIAL),
+        power(FX_DIRECTIONAL), of(FX_DIRECTIONAL)?.speed ?: 0f,
+        power(FX_DISPLACE), of(FX_DISPLACE)?.speed ?: 0.5f,
+        power(FX_VELOCITY), of(FX_VELOCITY)?.speed ?: 0.5f
     )
 }
 

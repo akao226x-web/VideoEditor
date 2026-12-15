@@ -69,7 +69,7 @@ class Exporter(private val context: Context, private val project: Project) {
             sequences += audio(sound.uri, sound) { sound.volumeAt(it) }
         }
         project.overlays.filter { it.isVideo && it.hasSound }
-            .forEach { overlay -> sequences += audio(overlay.uri, overlay) { overlay.volume } }
+            .forEach { overlay -> sequences += audio(overlay.uri, overlay) { overlay.volumeAt(it) } }
         return Composition.Builder(sequences).build()
     }
 
@@ -84,9 +84,19 @@ class Exporter(private val context: Context, private val project: Project) {
     }
 
     /** Volume that follows the keyframes; the time starts where this piece starts. */
-    private fun changingGain(item: Timed, volume: (Long) -> Float) = object : GainProcessor.GainProvider {
+    private fun changingGain(item: Timed, volume: (Long) -> Float) = gainFollowing { volume(item.atMs + it) }
+
+    /** The volume of a piece of the main video; with keyframes it follows them. */
+    private fun clipGain(clip: Clip): List<AudioProcessor> {
+        if (clip.volumeKeys.isEmpty()) return gain(clip.volume)
+        // Time here counts from the start of the piece, after any speed change
+        return listOf(GainProcessor(gainFollowing { clip.volumeAt(clip.startMs + (it * clip.speed).toLong()) }))
+    }
+
+    /** volume gets the milliseconds since the start of the audio. */
+    private fun gainFollowing(volume: (Long) -> Float) = object : GainProcessor.GainProvider {
         override fun getGainFactorAtSamplePosition(samplePosition: Long, sampleRate: Int): Float =
-            volume(item.atMs + samplePosition * 1000 / sampleRate).coerceIn(0f, 1f)
+            volume(samplePosition * 1000 / sampleRate).coerceIn(0f, 1f)
 
         override fun isUnityUntil(samplePosition: Long, sampleRate: Int): Long =
             if (getGainFactorAtSamplePosition(samplePosition, sampleRate) == 1f) samplePosition + 1
@@ -137,7 +147,7 @@ class Exporter(private val context: Context, private val project: Project) {
         addLayers(effects, at, at + clip.lengthMs, swipe)
 
         val builder = EditedMediaItem.Builder(clip.toMediaItem())
-            .setEffects(Effects(gain(clip.volume), effects))
+            .setEffects(Effects(clipGain(clip), effects))
         if (clip.speed != 1f || clip.velocity != 0) builder.setSpeed(speedProvider(clip))
         return builder.build()
     }

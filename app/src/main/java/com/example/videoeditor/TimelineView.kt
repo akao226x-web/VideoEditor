@@ -9,6 +9,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import java.util.concurrent.Executors
+import android.view.HapticFeedbackConstants
 import kotlin.math.abs
 
 /** Id used when the selection is a piece of the main video. */
@@ -30,6 +31,10 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
         fun onEditEnd()
         /** The arrow above the cut before clip number index. */
         fun onTransition(index: Int)
+        /** A bar was held down: select it without moving the playhead. */
+        fun onHold(id: Long)
+        /** A piece of the main video was dragged to a new place. */
+        fun onReorder(from: Int, to: Int)
     }
 
     var project = Project()
@@ -54,7 +59,7 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
     private var scroll = 0f
     private var rows = emptyList<Pair<Timed, RectF>>()
 
-    private enum class Mode { SCROLL, MOVE, LEFT, RIGHT }
+    private enum class Mode { SCROLL, MOVE, LEFT, RIGHT, REORDER }
     private var mode = Mode.SCROLL
     private var downX = 0f
     private var downY = 0f
@@ -62,6 +67,43 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
     private var downScroll = 0f
     private var dragged = false
     private var target: Timed? = null
+    private var holdTimer: Runnable? = null
+    private var reorderFrom = -1
+    private var reorderDrop = -1
+    private var reorderX = 0f
+
+    private fun cancelHold() {
+        holdTimer?.let { removeCallbacks(it) }
+        holdTimer = null
+    }
+
+    /** Holding a bar picks it up so it can be dragged; holding the video picks up that piece. */
+    private fun holdFired() {
+        holdTimer = null
+        if (dragged) return
+        val bar = rows.find { it.second.contains(downX, downY) }
+        if (bar != null) {
+            val item = project.find(bar.first.id) ?: return
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            listener.onHold(item.id)
+            mode = Mode.MOVE
+            target = item
+            dragged = true
+            listener.onEditStart()
+            return
+        }
+        val time = timeAt(downX)
+        if (downY in videoTop..videoBottom && time in 0 until project.videoMs && project.clips.size > 1) {
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            mode = Mode.REORDER
+            reorderFrom = project.indexAt(time)
+            reorderDrop = reorderFrom
+            reorderX = downX
+            dragged = true
+            listener.onEditStart()
+            invalidate()
+        }
+    }
 
     private fun xOf(time: Long) = width / 2f + (time - positionMs) * pxPerMs
     private fun timeAt(x: Float) = positionMs + ((x - width / 2f) / pxPerMs).toLong()
@@ -108,11 +150,20 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
                         if (mode != Mode.SCROLL) target = item
                     }
                 }
+                cancelHold()
+                holdTimer = Runnable { holdFired() }.also { postDelayed(it, 380) }
             }
             MotionEvent.ACTION_MOVE -> {
                 val dx = event.x - downX
                 val dy = event.y - downY
+                if (mode == Mode.REORDER) {
+                    reorderX = event.x
+                    reorderDrop = project.indexAt(timeAt(event.x).coerceIn(0, maxOf(0, project.videoMs - 1)))
+                    invalidate()
+                    return true
+                }
                 if (!dragged && abs(dx) < slop && abs(dy) < slop) return true
+                cancelHold()
                 if (!dragged) {
                     dragged = true
                     if (target != null) listener.onEditStart()
@@ -128,6 +179,16 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                cancelHold()
+                if (mode == Mode.REORDER) {
+                    val from = reorderFrom
+                    val to = reorderDrop
+                    reorderFrom = -1
+                    mode = Mode.SCROLL
+                    invalidate()
+                    if (event.actionMasked == MotionEvent.ACTION_UP && from >= 0 && to >= 0) listener.onReorder(from, to)
+                    return true
+                }
                 if (dragged) {
                     if (target != null) listener.onEditEnd()
                 } else if (event.actionMasked == MotionEvent.ACTION_UP) tap(event.x, event.y)
@@ -190,11 +251,14 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
 
         drawVideo(canvas)
         drawCuts(canvas)
+        drawHeldClip(canvas)
         drawRuler(canvas)
 
         paint.style = Paint.Style.FILL
         paint.color = Color.WHITE
         canvas.drawRect(width / 2f - dp, 0f, width / 2f + dp, height.toFloat(), paint)
+        paint.color = Color.rgb(255, 59, 92)
+        canvas.drawCircle(width / 2f, 3 * dp, 4 * dp, paint)
     }
 
     private fun drawVideo(canvas: Canvas) {
@@ -208,7 +272,7 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
 
             val rect = RectF(left + dp, videoTop, right - dp, videoBottom)
             paint.style = Paint.Style.FILL
-            paint.color = Color.rgb(30, 40, 54)
+            paint.color = Color.rgb(34, 26, 50)
             canvas.drawRect(rect, paint)
 
             val tile = videoBottom - videoTop
@@ -236,6 +300,12 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
                 canvas.restore()
             }
 
+            if (index == reorderFrom) {
+                paint.style = Paint.Style.FILL
+                paint.color = Color.argb(170, 7, 5, 11)
+                canvas.drawRect(rect, paint)
+            }
+
             if (index == current && (selected == null || selected == VIDEO)) {
                 paint.style = Paint.Style.STROKE
                 paint.strokeWidth = (if (selected == VIDEO) 3 else 1) * dp
@@ -245,6 +315,25 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
         }
     }
 
+    /** The piece being moved follows the finger, and a red line shows where it will land. */
+    private fun drawHeldClip(canvas: Canvas) {
+        if (reorderFrom < 0 || reorderFrom > project.clips.lastIndex) return
+        val clip = project.clips[reorderFrom]
+        val half = clip.lengthMs * pxPerMs / 2
+        paint.style = Paint.Style.FILL
+        paint.color = Color.argb(150, 142, 92, 255)
+        canvas.drawRoundRect(reorderX - half, videoTop - 6 * dp, reorderX + half, videoBottom + 6 * dp, 8 * dp, 8 * dp, paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 2 * dp
+        paint.color = Color.WHITE
+        canvas.drawRoundRect(reorderX - half, videoTop - 6 * dp, reorderX + half, videoBottom + 6 * dp, 8 * dp, 8 * dp, paint)
+        val drop = reorderDrop.coerceIn(0, project.clips.lastIndex)
+        val edge = if (drop > reorderFrom) project.startOf(drop) + project.clips[drop].lengthMs else project.startOf(drop)
+        paint.style = Paint.Style.FILL
+        paint.color = Color.rgb(255, 59, 92)
+        canvas.drawRect(xOf(edge) - 2 * dp, videoTop - 10 * dp, xOf(edge) + 2 * dp, videoBottom + 10 * dp, paint)
+    }
+
     /** A round arrow button above every cut; filled once a swipe is chosen. */
     private fun drawCuts(canvas: Canvas) {
         for (index in 1 until project.clips.size) {
@@ -252,11 +341,11 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
             if (x < -20 * dp || x > width + 20 * dp) continue
             val active = project.clips[index].transition != 0
             paint.style = Paint.Style.FILL
-            paint.color = if (active) Color.rgb(159, 216, 255) else Color.rgb(45, 55, 70)
+            paint.color = if (active) Color.rgb(255, 59, 92) else Color.rgb(58, 44, 82)
             canvas.drawCircle(x, cutY, 11 * dp, paint)
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 2 * dp
-            paint.color = if (active) Color.rgb(7, 9, 13) else Color.WHITE
+            paint.color = Color.WHITE
             canvas.drawLine(x - 6 * dp, cutY, x + 6 * dp, cutY, paint)
             canvas.drawLine(x + 6 * dp, cutY, x + 2 * dp, cutY - 4 * dp, paint)
             canvas.drawLine(x + 6 * dp, cutY, x + 2 * dp, cutY + 4 * dp, paint)
@@ -267,10 +356,10 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
         if (rect.right < 0 || rect.left > width) return
         paint.style = Paint.Style.FILL
         paint.color = when (item) {
-            is Sound -> Color.rgb(18, 44, 66)
-            is Overlay -> Color.rgb(64, 52, 104)
-            is TextLayer -> Color.rgb(24, 92, 108)
-            is Fx -> Color.rgb(128, 72, 40)
+            is Sound -> Color.rgb(62, 36, 120)
+            is Overlay -> Color.rgb(128, 30, 66)
+            is TextLayer -> Color.rgb(104, 46, 160)
+            is Fx -> Color.rgb(158, 40, 56)
         }
         canvas.drawRoundRect(rect, 5 * dp, 5 * dp, paint)
 
@@ -313,7 +402,7 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
     }
 
     private fun drawWave(canvas: Canvas, sound: Sound, rect: RectF) {
-        paint.color = Color.rgb(159, 216, 255)
+        paint.color = Color.rgb(205, 170, 255)
         val peaks = waveforms[sound.uri]
         if (peaks == null) {
             paint.textSize = 11 * dp
@@ -345,7 +434,7 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
         val last = (timeAt(width.toFloat()) / 1000).coerceAtMost(total / 1000)
         for (second in first..last) {
             val x = xOf(second * 1000)
-            paint.color = Color.rgb(150, 170, 190)
+            paint.color = Color.rgb(170, 155, 200)
             canvas.drawText("%d:%02d".format(second / 60, second % 60), x, 12 * dp, paint)
             canvas.drawRect(x - dp / 2, 15 * dp, x + dp / 2, 21 * dp, paint)
             if (second * 1000 + 500 <= total) canvas.drawCircle(x + 500 * pxPerMs, 18 * dp, 1.5f * dp, paint)
