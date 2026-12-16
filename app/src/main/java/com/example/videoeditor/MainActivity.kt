@@ -493,7 +493,8 @@ class MainActivity : AppCompatActivity() {
         // A panel never takes more than a third of the screen, so the video frame stays big
         panelScroll = object : ScrollView(this) {
             override fun onMeasure(widthSpec: Int, heightSpec: Int) {
-                val cap = (resources.displayMetrics.heightPixels * panelCap * (if (landscape) 1.8f else 1f)).toInt()
+                val cap = if (landscape) resources.displayMetrics.heightPixels - dp(WIDE_TIMELINE + 14)
+                else (resources.displayMetrics.heightPixels * panelCap).toInt()
                 val limited = if (View.MeasureSpec.getMode(heightSpec) == View.MeasureSpec.EXACTLY) heightSpec
                 else View.MeasureSpec.makeMeasureSpec(
                     minOf(cap, View.MeasureSpec.getSize(heightSpec).takeIf { it > 0 } ?: cap), View.MeasureSpec.AT_MOST
@@ -552,6 +553,7 @@ class MainActivity : AppCompatActivity() {
 
     /** The wide layout lies the phone on its side: tools on the left, settings on the right, timeline below. */
     private fun applyMode(wide: Boolean) {
+        setImmersive(wide)
         requestedOrientation = if (wide) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         if (wide == landscape) return
@@ -579,18 +581,26 @@ class MainActivity : AppCompatActivity() {
             stage.post { updatePreview() }
             return
         }
-        fun rail(first: View, right: Boolean): View {
+        // Every tool is on the left, two to a row; the panels open over the same side
+        fun leftRail(): View {
             val list = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_HORIZONTAL
                 setPadding(dp(4), dp(6), dp(4), dp(6))
             }
-            detach(first)
-            list.addView(first, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
-            for ((item, side) in toolItems) {
-                if (side != right) continue
-                detach(item)
-                list.addView(item, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(6) })
+            fun single(view: View) {
+                detach(view)
+                list.addView(view, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(6) })
+            }
+            single(menuButton)
+            single(exportButton)
+            toolItems.map { it.first }.chunked(2).forEach { pair ->
+                val row = LinearLayout(this)
+                pair.forEachIndexed { index, item ->
+                    detach(item)
+                    row.addView(item, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { if (index > 0) marginStart = dp(4) })
+                }
+                if (pair.size == 1) row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f).apply { marginStart = dp(4) })
+                list.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(6) })
             }
             return ScrollView(this).apply {
                 isVerticalScrollBarEnabled = false
@@ -609,19 +619,20 @@ class MainActivity : AppCompatActivity() {
         centre.addView(underRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { setMargins(dp(6), dp(2), dp(6), dp(2)) })
         centre.addView(pickBarView, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         val middle = LinearLayout(this).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR }
-        middle.addView(rail(menuButton, false), LinearLayout.LayoutParams(dp(70), MATCH_PARENT).apply { setMargins(dp(4), dp(4), dp(2), dp(2)) })
-        middle.addView(centre, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
-        middle.addView(rail(exportButton, true), LinearLayout.LayoutParams(dp(70), MATCH_PARENT).apply { setMargins(dp(2), dp(4), dp(4), dp(2)) })
+        middle.addView(leftRail(), LinearLayout.LayoutParams(dp(132), MATCH_PARENT).apply { setMargins(dp(4), dp(4), dp(2), dp(2)) })
+        middle.addView(centre, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { setMargins(0, 0, dp(4), 0) })
         val whole = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_LTR
         }
         whole.addView(middle, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-        whole.addView(timeline, MATCH_PARENT, dp(112))
+        whole.addView(timeline, MATCH_PARENT, dp(WIDE_TIMELINE))
         wideRoot = whole
         uiRoot.addView(whole, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        // Panels float over the bottom, so the video does not jump when one opens
-        uiRoot.addView(panelScroll, 1, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+        // Panels float over the left side, above the timeline, so the video does not jump when one opens
+        uiRoot.addView(panelScroll, 1, FrameLayout.LayoutParams(dp(260), WRAP_CONTENT, Gravity.TOP or Gravity.LEFT).apply {
+            setMargins(dp(4), dp(4), 0, dp(WIDE_TIMELINE + 6))
+        })
         // The keyframe, curve, layer and frame size buttons sit in the control row
         listOf(keyButton, curveButton).forEach {
             detach(it)
@@ -1500,14 +1511,17 @@ class MainActivity : AppCompatActivity() {
 
     private var panelCap = 0.30f
 
+    /** Height of the timeline in the wide layout, in dp. */
+    private val WIDE_TIMELINE = 112
+
     private fun openPanel(height: Int = WRAP_CONTENT, capFraction: Float = 0.30f) {
         panel.removeAllViews()
         panelCap = capFraction
         val cap = (resources.displayMetrics.heightPixels * capFraction).toInt()
         panelScroll.layoutParams = panelScroll.layoutParams.also {
-            it.height = if (height == WRAP_CONTENT) height else minOf(height, cap)
+            it.height = if (height == WRAP_CONTENT || landscape) WRAP_CONTENT else minOf(height, cap)
         }
-        setTimelineHeight(dp(128))
+        setTimelineHeight(dp(if (landscape) WIDE_TIMELINE else 128))
         panelScroll.scrollTo(0, 0)
         panelScroll.visibility = View.VISIBLE
         toolbar.visibility = View.GONE
@@ -1531,7 +1545,7 @@ class MainActivity : AppCompatActivity() {
         val wasOpen = panelScroll.visibility == View.VISIBLE
         timeline.selectedKey = null
         panelCap = 0.30f
-        setTimelineHeight(dp(176))
+        setTimelineHeight(dp(if (landscape) WIDE_TIMELINE else 176))
         panelScroll.visibility = View.GONE
         toolbar.visibility = View.VISIBLE
         editingId = null
@@ -1543,16 +1557,57 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openEffects() {
-        val height = (effectsSheet.parent as View).height * 3 / 5
-        effectsSheet.layoutParams = effectsSheet.layoutParams.also { it.height = height }
+        val parent = effectsSheet.parent as View
+        if (landscape) {
+            val width = dp(280)
+            effectsSheet.layoutParams = (effectsSheet.layoutParams as FrameLayout.LayoutParams).also {
+                it.width = width
+                it.height = parent.height - parent.paddingTop - parent.paddingBottom - dp(WIDE_TIMELINE + 6)
+                it.gravity = Gravity.TOP or Gravity.LEFT
+            }
+            effectsSheet.visibility = View.VISIBLE
+            effectsSheet.translationY = 0f
+            effectsSheet.translationX = -width.toFloat()
+            effectsSheet.animate().translationX(0f).setDuration(250).withEndAction(null).start()
+            return
+        }
+        val height = parent.height * 3 / 5
+        effectsSheet.layoutParams = (effectsSheet.layoutParams as FrameLayout.LayoutParams).also {
+            it.width = MATCH_PARENT
+            it.height = height
+            it.gravity = Gravity.BOTTOM
+        }
         effectsSheet.visibility = View.VISIBLE
+        effectsSheet.translationX = 0f
         effectsSheet.translationY = height.toFloat()
         effectsSheet.animate().translationY(0f).setDuration(250).withEndAction(null).start()
     }
 
     private fun closeEffects() {
+        if (landscape) {
+            effectsSheet.animate().translationX(-effectsSheet.width.toFloat()).setDuration(200)
+                .withEndAction { effectsSheet.visibility = View.GONE }.start()
+            return
+        }
         effectsSheet.animate().translationY(effectsSheet.height.toFloat()).setDuration(200)
             .withEndAction { effectsSheet.visibility = View.GONE }.start()
+    }
+
+    /** The wide layout hides the status and navigation bars (a swipe from the edge shows them), so the video gets all the height. */
+    private fun setImmersive(on: Boolean) {
+        androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)?.apply {
+            if (on) {
+                systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            } else {
+                show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus && landscape) setImmersive(true)
     }
 
     private fun slider(
