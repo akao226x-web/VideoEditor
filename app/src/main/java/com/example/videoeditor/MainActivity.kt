@@ -304,7 +304,7 @@ class MainActivity : AppCompatActivity() {
         buildStage()
         column.addView(stage, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
 
-        // Under the frame, one row: undo, forward and curve | play
+        // Under the frame, one row: undo and forward | play | zoom
         val under = FrameLayout(this).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR }
         val left = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         fun small(button: View, first: Boolean = false) = left.addView(
@@ -315,7 +315,6 @@ class MainActivity : AppCompatActivity() {
         small(roundButton(R.drawable.ic_redo) { redo() })
         // The keyframe button lives in the box that the arrow opens (see buildQuickTools)
         keyButton = roundButton(R.drawable.ic_key, closes = false) { toggleKeyframe() }
-        small(roundButton(R.drawable.ic_curve, closes = false) { curvePanel() })
         under.addView(left, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.LEFT or Gravity.CENTER_VERTICAL))
 
         playButton = ImageView(this).apply {
@@ -331,6 +330,14 @@ class MainActivity : AppCompatActivity() {
         }
         under.addView(playButton, FrameLayout.LayoutParams(dp(46), dp(46), Gravity.CENTER))
 
+        // Zoom of the timeline, on the right of the same row
+        val right = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        right.addView(roundButton(R.drawable.ic_zoom_out, closes = false) { timeline.zoomStep(false) }, dp(36), dp(36))
+        right.addView(
+            roundButton(R.drawable.ic_zoom_in, closes = false) { timeline.zoomStep(true) },
+            LinearLayout.LayoutParams(dp(36), dp(36)).apply { leftMargin = dp(5) }
+        )
+        under.addView(right, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.RIGHT or Gravity.CENTER_VERTICAL))
         column.addView(under, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
             setMargins(dp(10), dp(2), dp(10), dp(4))
         })
@@ -463,6 +470,7 @@ class MainActivity : AppCompatActivity() {
             button, LinearLayout.LayoutParams(dp(36), dp(36)).apply { if (!first) leftMargin = dp(6) }
         )
         add(keyButton, true)
+        add(roundButton(R.drawable.ic_curve, closes = false) { curvePanel() })
         add(roundButton(R.drawable.ic_layer) { setQuick(false); chooseLayer() })
         add(roundButton(R.drawable.ic_resize) { setQuick(false); aspectPanel() })
 

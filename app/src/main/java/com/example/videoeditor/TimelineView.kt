@@ -67,6 +67,9 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
         zoom = value.coerceIn(0.2f, 30f)
         invalidate()
     }
+
+    /** Used by the zoom buttons in the control row. */
+    fun zoomStep(plus: Boolean) = setZoom(zoom * if (plus) 1.6f else 1 / 1.6f)
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val thumbs = HashMap<String, Bitmap?>()
     private val loader = Executors.newSingleThreadExecutor()
@@ -295,33 +298,7 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
         }
     }
 
-    private val zoomSize = 30 * dp
-
-    private fun zoomButton(plus: Boolean) = RectF(
-        width - (if (plus) 38 else 74) * dp, 6 * dp,
-        width - (if (plus) 38 else 74) * dp + zoomSize, 6 * dp + zoomSize
-    )
-
-    private fun drawZoomButtons(canvas: Canvas) {
-        for (plus in listOf(false, true)) {
-            val r = zoomButton(plus)
-            paint.style = Paint.Style.FILL
-            paint.color = 0xCC2A1F3D.toInt()
-            canvas.drawCircle(r.centerX(), r.centerY(), zoomSize / 2, paint)
-            paint.color = Color.WHITE
-            paint.strokeWidth = 2 * dp
-            canvas.drawLine(r.centerX() - 6 * dp, r.centerY(), r.centerX() + 6 * dp, r.centerY(), paint)
-            if (plus) canvas.drawLine(r.centerX(), r.centerY() - 6 * dp, r.centerX(), r.centerY() + 6 * dp, paint)
-        }
-    }
-
     private fun tap(x: Float, y: Float) {
-        for (plus in listOf(false, true)) {
-            if (zoomButton(plus).contains(x, y)) {
-                setZoom(zoom * if (plus) 1.6f else 1 / 1.6f)
-                return
-            }
-        }
         // A keyframe marker opens the keyframe for editing
         for (index in project.clips.indices) {
             val clip = project.clips[index]
@@ -383,7 +360,6 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
         canvas.drawRect(width / 2f - dp, 0f, width / 2f + dp, height.toFloat(), paint)
         paint.color = Color.rgb(255, 59, 92)
         canvas.drawCircle(width / 2f, 3 * dp, 4 * dp, paint)
-        drawZoomButtons(canvas)
     }
 
     private fun drawVideo(canvas: Canvas) {
