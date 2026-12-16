@@ -77,7 +77,7 @@ class CurveView(context: Context, private val onChange: (Ease, Boolean) -> Unit)
         if (!e.hold) {
             for ((i, spot) in listOf(e.x1 to e.y1, e.x2 to e.y2).withIndex()) {
                 paint.style = Paint.Style.FILL
-                paint.color = if (i == 0) MainActivity.RED else MainActivity.VIOLET
+                paint.color = if (i == 0) CURVE_RED else CURVE_VIOLET
                 canvas.drawCircle(px(spot.first), py(spot.second), 10 * dp, paint)
                 paint.style = Paint.Style.STROKE
                 paint.strokeWidth = 2 * dp
@@ -98,7 +98,7 @@ class CurveView(context: Context, private val onChange: (Ease, Boolean) -> Unit)
         paint.color = 0x44FFFFFF
         canvas.drawLine(px(0f), trackY, px(1f), trackY, paint)
         paint.style = Paint.Style.FILL
-        paint.color = MainActivity.RED
+        paint.color = CURVE_RED
         canvas.drawCircle((px(0f) + progress * plot.width()).coerceIn(4 * dp, w - 4 * dp), trackY, 7 * dp, paint)
         postInvalidateOnAnimation()
     }
@@ -168,7 +168,7 @@ class CurveChip(context: Context, private val name: String, val ease: Ease, on: 
         if (on) {
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = 2 * dp
-            paint.color = MainActivity.VIOLET
+            paint.color = CURVE_VIOLET
             canvas.drawRoundRect(dp, dp, w - dp, h - dp, 14 * dp, 14 * dp, paint)
         }
         val box = RectF(14 * dp, 8 * dp, w - 14 * dp, h - 26 * dp)
@@ -197,3 +197,6 @@ class CurveChip(context: Context, private val name: String, val ease: Ease, on: 
         canvas.drawText(name, w / 2, h - 8 * dp, paint)
     }
 }
+
+private val CURVE_RED = 0xFFFF3B5C.toInt()
+private val CURVE_VIOLET = 0xFF8E5CFF.toInt()
