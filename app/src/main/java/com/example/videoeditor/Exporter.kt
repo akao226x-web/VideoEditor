@@ -74,17 +74,19 @@ class Exporter(private val context: Context, private val project: Project, short
             .build()
         val sequences = mutableListOf(video)
         project.sounds.forEach { sound ->
-            sequences += audio(sound.uri, sound) { sound.volumeAt(it) }
+            sequences += audio(sound.uri, sound, listOf(AudioFx(sound.left, sound.right, sound.denoise))) { project.soundGain(sound, it) }
         }
         project.overlays.filter { it.isVideo && it.hasSound }
-            .forEach { overlay -> sequences += audio(overlay.uri, overlay) { overlay.volumeAt(it) } }
+            .forEach { overlay -> sequences += audio(overlay.uri, overlay) { overlay.volumeAt(it) * project.ambient } }
         return Composition.Builder(sequences).build()
     }
 
-    private fun audio(uri: Uri, item: Timed, volume: (Long) -> Float): EditedMediaItemSequence {
+    private fun audio(
+        uri: Uri, item: Timed, before: List<AudioProcessor> = emptyList(), volume: (Long) -> Float
+    ): EditedMediaItemSequence {
         val edited = EditedMediaItem.Builder(clipped(uri, item.fromMs, item.fromMs + item.endMs - item.atMs))
             .setRemoveVideo(true)
-            .setEffects(Effects(listOf(GainProcessor(changingGain(item, volume))), emptyList()))
+            .setEffects(Effects(before + GainProcessor(changingGain(item, volume)), emptyList()))
             .build()
         val builder = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
         if (item.atMs > 0) builder.addGap(item.atMs * 1000)
@@ -96,9 +98,10 @@ class Exporter(private val context: Context, private val project: Project, short
 
     /** The volume of a piece of the main video; with keyframes it follows them. */
     private fun clipGain(clip: Clip): List<AudioProcessor> {
-        if (clip.volumeKeys.isEmpty()) return gain(clip.volume)
+        val cleaner: List<AudioProcessor> = if (clip.denoise > 0f) listOf(AudioFx(denoise = clip.denoise)) else emptyList()
+        if (clip.volumeKeys.isEmpty()) return cleaner + gain(clip.volume * project.ambient)
         // Time here counts from the start of the piece, after any speed change
-        return listOf(GainProcessor(gainFollowing { clip.volumeAt(clip.startMs + (it * clip.speed).toLong()) }))
+        return cleaner + GainProcessor(gainFollowing { clip.volumeAt(clip.startMs + (it * clip.speed).toLong()) * project.ambient })
     }
 
     /** volume gets the milliseconds since the start of the audio. */

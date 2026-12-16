@@ -470,6 +470,17 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
         canvas.clipRect(rect)
         if (item is Sound) {
             drawWave(canvas, item, rect)
+            if (item.beats.isNotEmpty()) {
+                paint.style = Paint.Style.FILL
+                paint.color = 0xCCFFFFFF.toInt()
+                val length = item.endMs - item.atMs
+                for (beat in item.beats) {
+                    if (beat < item.fromMs || beat > item.fromMs + length) continue
+                    val x = rect.left + (beat - item.fromMs) * pxPerMs
+                    if (x < 0 || x > width) continue
+                    canvas.drawRect(x - dp / 2, rect.top, x + dp / 2, rect.bottom, paint)
+                }
+            }
             if (item.meta.name.isNotEmpty()) {
                 paint.color = Color.WHITE
                 paint.textSize = 10 * dp

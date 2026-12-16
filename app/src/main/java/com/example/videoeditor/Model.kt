@@ -132,7 +132,9 @@ data class Clip(
     /** Volume keyframes: timeMs is source time, zoom holds the volume. */
     val volumeKeys: List<Keyframe> = emptyList(),
     /** Everything outside this shape is painted over. */
-    val cutout: Cutout? = null
+    val cutout: Cutout? = null,
+    /** 0..1: how strongly noise is reduced in the sound of this piece. */
+    val denoise: Float = 0f
 ) {
     fun volumeAt(sourceMs: Long): Float = ramp(volumeKeys, sourceMs, volume)
 
@@ -250,11 +252,27 @@ data class Sound(
     override val fromMs: Long = 0,
     val volume: Float = 0.8f,
     override val keys: List<Keyframe> = emptyList(),
-    override val meta: Meta = Meta()
+    override val meta: Meta = Meta(),
+    val fadeInMs: Long = 0,
+    val fadeOutMs: Long = 0,
+    /** Volume of the left and the right speaker, 0..1. */
+    val left: Float = 1f,
+    val right: Float = 1f,
+    val denoise: Float = 0f,
+    /** Beats found in the song, as times in the song (ms). */
+    val beats: List<Long> = emptyList()
 ) : Timed {
     override fun withKeys(keys: List<Keyframe>) = copy(keys = keys)
     override fun withMeta(meta: Meta) = copy(meta = meta)
     fun volumeAt(time: Long): Float = ramp(keys, localTime(time), volume)
+
+    /** 0 to 1: the fade in at the start and the fade out at the end of the bar. */
+    fun fadeAt(time: Long): Float {
+        var f = 1f
+        if (fadeInMs > 0) f = minOf(f, ((time - atMs) / fadeInMs.toFloat()).coerceIn(0f, 1f))
+        if (fadeOutMs > 0) f = minOf(f, ((endMs - time) / fadeOutMs.toFloat()).coerceIn(0f, 1f))
+        return f
+    }
     override fun retimed(at: Long, end: Long, from: Long, newId: Long) =
         copy(id = newId, atMs = at, endMs = end, fromMs = from)
 }
@@ -380,8 +398,17 @@ data class Project(
     /** 0 keeps the size of the first video; otherwise an entry of ASPECTS. */
     val aspect: Int = 0,
     /** True: the video fills the frame (the edges are cut); false: all of it is shown, with black bars. */
-    val fill: Boolean = true
+    val fill: Boolean = true,
+    /** Volume of the sound of the videos (the surroundings) and of all the songs, 0..1. */
+    val ambient: Float = 1f,
+    val music: Float = 1f,
+    /** 0 is off; the music goes down by this much while the video is loud (audio ducking). */
+    val duck: Float = 0f
 ) {
+    /** What a song really plays at a moment: its volume, fades, the music master and the ducking. */
+    fun soundGain(sound: Sound, time: Long): Float =
+        sound.volumeAt(time) * sound.fadeAt(time) * music * (if (duck > 0f) Speech.duckAt(duck, time) else 1f)
+
     val videoMs: Long get() = clips.sumOf { it.lengthMs }
 
     val items: List<Timed> get() = sounds + texts + overlays + effects

@@ -128,6 +128,32 @@ class MainActivity : AppCompatActivity() {
     private lateinit var player: ExoPlayer
     /** One small player for the sound of every song and overlay video. */
     private val audioPlayers = HashMap<Long, ExoPlayer>()
+    private val audioFx = HashMap<Long, AudioFx>()
+    private val mainFx = AudioFx()
+
+    /** Players that run their sound through an AudioFx (left and right volume, noise reduction). */
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun fxFactory(fx: AudioFx): DefaultRenderersFactory = object : DefaultRenderersFactory(this) {
+        override fun buildAudioSink(
+            context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean
+        ): androidx.media3.exoplayer.audio.AudioSink =
+            androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(false)
+                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                .setAudioProcessors(arrayOf<androidx.media3.common.audio.AudioProcessor>(fx))
+                .build()
+    }.setEnableDecoderFallback(true)
+
+    /** Hands the current settings of the songs to their players. */
+    private fun applyAudioFx() {
+        for ((id, fx) in audioFx) {
+            val sound = project.sounds.find { it.id == id } ?: continue
+            fx.left = sound.left
+            fx.right = sound.right
+            fx.denoise = sound.denoise
+        }
+        project.clips.getOrNull(project.indexAt(positionMs))?.let { mainFx.denoise = it.denoise }
+    }
 
     private lateinit var stage: FrameLayout
     private lateinit var screen: FrameLayout
@@ -211,9 +237,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        player = ExoPlayer.Builder(this)
-            .setRenderersFactory(DefaultRenderersFactory(this).setEnableDecoderFallback(true))
-            .build()
+        player = ExoPlayer.Builder(this).setRenderersFactory(fxFactory(mainFx)).build()
         // The app opens on the menu; no project is being edited until one is chosen
         Store.close(this)
         project = Project()
@@ -1054,6 +1078,7 @@ class MainActivity : AppCompatActivity() {
         tool(R.drawable.ic_text, "متن") { if (currentIndex() != null) textDialog(null) }
         tool(R.drawable.ic_music, "آهنگ") { if (currentIndex() != null) musicPicker.launch(arrayOf("audio/*")) }
         tool(R.drawable.ic_volume, "صدا") { volumePanel() }
+        tool(R.drawable.ic_wave, "ابزار صدا") { audioTools() }
         tool(R.drawable.ic_effect, "افکت") { openEffects() }
         tool(R.drawable.ic_speed, "سرعت") { speedPanel() }
         tool(R.drawable.ic_cutout, "حذف بک‌گراند") { cutoutTool() }
@@ -1279,10 +1304,14 @@ class MainActivity : AppCompatActivity() {
         val candidates: List<Pair<Timed, Uri>> = project.sounds.filter { near(it) }.map { (it as Timed) to it.uri } +
             project.overlays.filter { it.isVideo && it.hasSound && near(it) }.map { (it as Timed) to it.uri }
         val wanted = candidates.sortedBy { distance(it.first) }.take(10).associate { it.first.id to it.second }
-        audioPlayers.keys.filter { it !in wanted }.forEach { audioPlayers.remove(it)!!.release() }
+        audioPlayers.keys.filter { it !in wanted }.forEach {
+            audioPlayers.remove(it)!!.release()
+            audioFx.remove(it)
+        }
         for ((id, uri) in wanted) {
             val audio = audioPlayers.getOrPut(id) {
-                ExoPlayer.Builder(this).build().apply {
+                val fx = AudioFx().also { audioFx[id] = it }
+                ExoPlayer.Builder(this).setRenderersFactory(fxFactory(fx)).build().apply {
                     trackSelectionParameters = trackSelectionParameters.buildUpon()
                         .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).build()
                     setMediaItem(MediaItem.fromUri(uri))
@@ -1290,6 +1319,7 @@ class MainActivity : AppCompatActivity() {
             }
             if (audio.playbackState == Player.STATE_IDLE) audio.prepare()
         }
+        applyAudioFx()
     }
 
     private fun favoriteFx(): Set<Int> =
@@ -1649,6 +1679,103 @@ class MainActivity : AppCompatActivity() {
             row.addSpaced(button("تأیید ✓", primary = true) { closePanel() })
             panel.addView(row)
         }
+    }
+
+    // ---------- Audio tools ----------
+
+    private fun audioTools() {
+        pause()
+        val sound = selected?.let { project.find(it) } as? Sound
+        remember()
+        openPanel(WRAP_CONTENT, 0.62f)
+        done()
+        fun seconds(v: Int) = String.format(java.util.Locale.US, "%.1f s", v / 10f)
+        fun percent(v: Int) = "$v%"
+        if (sound != null) {
+            fun edit(change: (Sound) -> Sound) {
+                val now = project.find(sound.id) as? Sound ?: return
+                project = project.replace(change(now))
+                timeline.project = project
+                updatePreview()
+            }
+            panel.addView(label("آهنگ انتخاب‌شده"))
+            slider("Fade In", 0, 100, (sound.fadeInMs / 100).toInt(), ::seconds) { v -> edit { it.copy(fadeInMs = v * 100L) } }
+            slider("Fade Out", 0, 100, (sound.fadeOutMs / 100).toInt(), ::seconds) { v -> edit { it.copy(fadeOutMs = v * 100L) } }
+            slider("صدای چپ", 0, 100, (sound.left * 100).roundToInt(), ::percent) { v -> edit { it.copy(left = v / 100f) } }
+            slider("صدای راست", 0, 100, (sound.right * 100).roundToInt(), ::percent) { v -> edit { it.copy(right = v / 100f) } }
+            slider("کاهش نویز", 0, 100, (sound.denoise * 100).roundToInt(), ::percent) { v -> edit { it.copy(denoise = v / 100f) } }
+            panel.addView(label(if (sound.beats.isEmpty()) "ضرب‌آهنگ" else "ضرب‌آهنگ: ${sound.beats.size} ضرب روی نوار علامت خورده"))
+            val beats = LinearLayout(this)
+            beats.addSpaced(button("تشخیص ضرب") { detectBeats(sound.id) })
+            if (sound.beats.isNotEmpty()) {
+                beats.addSpaced(button("◀ قبلی") { jumpBeat(sound.id, false) })
+                beats.addSpaced(button("بعدی ▶") { jumpBeat(sound.id, true) })
+                beats.addSpaced(button("پاک") { edit { it.copy(beats = emptyList()) } ; audioTools() })
+            }
+            panel.addView(beats)
+        } else if (currentIndex() != null) {
+            val index = currentIndex()!!
+            panel.addView(label("صدای این تکه از ویدیو"))
+            slider("کاهش نویز", 0, 100, (project.clips[index].denoise * 100).roundToInt(), ::percent) { v ->
+                replaceClip(index, project.clips[index].copy(denoise = v / 100f))
+            }
+        }
+        panel.addView(label("میکسر: محیط و موسیقی"))
+        slider("صدای ویدیو و محیط", 0, 100, (project.ambient * 100).roundToInt(), ::percent) { v ->
+            project = project.copy(ambient = v / 100f)
+            updatePreview()
+        }
+        slider("صدای موسیقی", 0, 100, (project.music * 100).roundToInt(), ::percent) { v ->
+            project = project.copy(music = v / 100f)
+            updatePreview()
+        }
+        panel.addView(label("Audio Ducking: کم شدن موسیقی هنگام صحبت"))
+        slider("میزان کم شدن", 0, 100, (project.duck * 100).roundToInt(), ::percent, onRelease = {
+            if (project.duck > 0f) analyzeSpeech()
+        }) { v ->
+            project = project.copy(duck = v / 100f)
+            updatePreview()
+        }
+    }
+
+    private fun detectBeats(id: Long) {
+        val sound = project.find(id) as? Sound ?: return
+        toast("در حال تحلیل ضرب‌آهنگ…")
+        Thread {
+            val found = runCatching { Beats.detect(Media.envelope(this, sound.uri, 20, true), 20) }.getOrNull()
+            runOnUiThread {
+                val now = project.find(id) as? Sound
+                if (found == null || now == null) {
+                    toast("آهنگ تحلیل نشد")
+                } else {
+                    remember()
+                    project = project.replace(now.copy(beats = found))
+                    timeline.project = project
+                    Store.save(this, project)
+                    toast(if (found.isEmpty()) "ضربی پیدا نشد" else "${found.size} ضرب پیدا شد")
+                    audioTools()
+                }
+            }
+        }.start()
+    }
+
+    /** Moves the white line to the next or the previous beat of the song. */
+    private fun jumpBeat(id: Long, forward: Boolean) {
+        val sound = project.find(id) as? Sound ?: return
+        val times = sound.beats.map { sound.atMs + it - sound.fromMs }.filter { it in sound.atMs..sound.endMs }
+        val target = if (forward) times.firstOrNull { it > positionMs + 20 } else times.lastOrNull { it < positionMs - 20 }
+        if (target == null) toast("ضرب دیگری نیست") else seek(target)
+    }
+
+    /** Reads when the video is loud, so the music can be turned down there. */
+    private fun analyzeSpeech() {
+        if (Speech.ready(project)) return
+        toast("در حال تشخیص صحبت در ویدیو…")
+        val snapshot = project
+        Thread {
+            runCatching { Speech.analyze(this, snapshot) }
+            runOnUiThread { updatePreview() }
+        }.start()
     }
 
     private fun speedPanel() {
@@ -3055,7 +3182,7 @@ class MainActivity : AppCompatActivity() {
                 player.playbackParameters = PlaybackParameters(wanted, wanted)
             }
             project.clips.getOrNull(project.indexAt(positionMs))?.let {
-                val wantedVolume = it.volumeAt(sourceTime(project.indexAt(positionMs)))
+                val wantedVolume = it.volumeAt(sourceTime(project.indexAt(positionMs))) * project.ambient
                 if (abs(player.volume - wantedVolume) > 0.005f) player.volume = wantedVolume
             }
         }
@@ -3090,8 +3217,8 @@ class MainActivity : AppCompatActivity() {
             lastManage = clock
             manageAudio()
         }
-        val items: List<Pair<Timed, Float>> = project.sounds.map { it to it.volumeAt(positionMs) } +
-            project.overlays.map { it to it.volumeAt(positionMs) }
+        val items: List<Pair<Timed, Float>> = project.sounds.map { it to project.soundGain(it, positionMs) } +
+            project.overlays.map { it to it.volumeAt(positionMs) * project.ambient }
         for ((item, volume) in items) {
             val audio = audioPlayers[item.id] ?: continue
             audio.volume = volume
@@ -3132,6 +3259,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         if (!playing) settleUntil = SystemClock.elapsedRealtime() + 900
+        applyAudioFx()
         if (timeline.project !== project) timeline.project = project
         if (timeline.positionMs != positionMs) timeline.positionMs = positionMs
         val time = "${clock(positionMs)}  /  ${clock(project.lengthMs)}"
@@ -3499,6 +3627,19 @@ class MainActivity : AppCompatActivity() {
             .coerceIn(500_000, 30_000_000)
 
     private fun runExport(shortSide: Int, quality: Int, fps: Int) {
+        if (project.duck > 0f && !Speech.ready(project)) {
+            setBusy(true)
+            val snapshot = project
+            Thread {
+                runCatching { Speech.analyze(this, snapshot) }
+                runOnUiThread { runExportNow(shortSide, quality, fps) }
+            }.start()
+            return
+        }
+        runExportNow(shortSide, quality, fps)
+    }
+
+    private fun runExportNow(shortSide: Int, quality: Int, fps: Int) {
         val output = File(cacheDir, "export_${System.currentTimeMillis()}.mp4")
         // Free the phone's decoders for the export
         player.stop()
