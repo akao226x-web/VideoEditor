@@ -6,8 +6,10 @@ import android.graphics.*
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewConfiguration
+import java.util.Locale
 import java.util.concurrent.Executors
 import android.view.HapticFeedbackConstants
 import kotlin.math.abs
@@ -49,7 +51,22 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
         set(value) { field = value; invalidate() }
 
     private val dp = resources.displayMetrics.density
-    private val pxPerMs = 60 * dp / 1000f
+    /** 1 is 60 dp for a second; pinching or the + and - buttons change it. */
+    private var zoom = 1f
+    private val pxPerMs: Float get() = 60 * dp / 1000f * zoom
+
+    private val scaler = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScale(detector: ScaleGestureDetector): Boolean {
+            setZoom(zoom * detector.scaleFactor)
+            return true
+        }
+    })
+    private var pinching = false
+
+    private fun setZoom(value: Float) {
+        zoom = value.coerceIn(0.2f, 30f)
+        invalidate()
+    }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val thumbs = HashMap<String, Bitmap?>()
     private val loader = Executors.newSingleThreadExecutor()
@@ -167,6 +184,26 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        scaler.onTouchEvent(event)
+        if (scaler.isInProgress || event.pointerCount > 1) {
+            if (!pinching) {
+                // Two fingers change the zoom; whatever one finger was doing stops
+                cancelHold()
+                if (mode == Mode.REORDER) {
+                    reorderFrom = -1
+                    mode = Mode.SCROLL
+                } else if (dragged && target != null) listener.onEditEnd()
+                target = null
+                dragged = true
+                pinching = true
+                invalidate()
+            }
+            return true
+        }
+        if (pinching) {
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) pinching = false
+            return true
+        }
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = event.x
@@ -258,7 +295,33 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
         }
     }
 
+    private val zoomSize = 30 * dp
+
+    private fun zoomButton(plus: Boolean) = RectF(
+        width - (if (plus) 38 else 74) * dp, height - 38 * dp,
+        width - (if (plus) 38 else 74) * dp + zoomSize, height - 38 * dp + zoomSize
+    )
+
+    private fun drawZoomButtons(canvas: Canvas) {
+        for (plus in listOf(false, true)) {
+            val r = zoomButton(plus)
+            paint.style = Paint.Style.FILL
+            paint.color = 0xCC2A1F3D.toInt()
+            canvas.drawCircle(r.centerX(), r.centerY(), zoomSize / 2, paint)
+            paint.color = Color.WHITE
+            paint.strokeWidth = 2 * dp
+            canvas.drawLine(r.centerX() - 6 * dp, r.centerY(), r.centerX() + 6 * dp, r.centerY(), paint)
+            if (plus) canvas.drawLine(r.centerX(), r.centerY() - 6 * dp, r.centerX(), r.centerY() + 6 * dp, paint)
+        }
+    }
+
     private fun tap(x: Float, y: Float) {
+        for (plus in listOf(false, true)) {
+            if (zoomButton(plus).contains(x, y)) {
+                setZoom(zoom * if (plus) 1.6f else 1 / 1.6f)
+                return
+            }
+        }
         // A keyframe marker opens the keyframe for editing
         for (index in project.clips.indices) {
             val clip = project.clips[index]
@@ -320,6 +383,7 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
         canvas.drawRect(width / 2f - dp, 0f, width / 2f + dp, height.toFloat(), paint)
         paint.color = Color.rgb(255, 59, 92)
         canvas.drawCircle(width / 2f, 3 * dp, 4 * dp, paint)
+        drawZoomButtons(canvas)
     }
 
     private fun drawVideo(canvas: Canvas) {
@@ -485,14 +549,35 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
         paint.textSize = 10 * dp
         paint.textAlign = Paint.Align.CENTER
         val total = project.lengthMs
-        val first = (timeAt(0f) / 1000).coerceAtLeast(0)
-        val last = (timeAt(width.toFloat()) / 1000).coerceAtMost(total / 1000)
-        for (second in first..last) {
-            val x = xOf(second * 1000)
+        // The numbers are about 64 dp apart, whatever the zoom
+        val step = listOf(10L, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 30000, 60000, 120000, 300000, 600000)
+            .firstOrNull { it * pxPerMs >= 64 * dp } ?: 600000L
+        val first = (timeAt(0f) / step).coerceAtLeast(0)
+        val last = (timeAt(width.toFloat()) / step).coerceAtMost(total / step)
+        // Close up, every frame (at 30 per second) gets a small mark
+        val frame = 1000f / 30
+        if (frame * pxPerMs >= 6 * dp) {
+            paint.color = Color.rgb(110, 96, 140)
+            var f = (timeAt(0f).coerceAtLeast(0) / frame).toLong()
+            while (f * frame <= minOf(timeAt(width.toFloat()), total)) {
+                val x = xOf((f * frame).toLong())
+                canvas.drawRect(x - dp / 4, 18 * dp, x + dp / 4, 21 * dp, paint)
+                f++
+            }
+        }
+        for (n in first..last) {
+            val ms = n * step
+            val x = xOf(ms)
             paint.color = Color.rgb(170, 155, 200)
-            canvas.drawText("%d:%02d".format(second / 60, second % 60), x, 12 * dp, paint)
+            val seconds = ms / 1000
+            val label = when {
+                step >= 1000 -> String.format(Locale.US, "%d:%02d", seconds / 60, seconds % 60)
+                step >= 100 -> String.format(Locale.US, "%d:%02d.%d", seconds / 60, seconds % 60, ms % 1000 / 100)
+                else -> String.format(Locale.US, "%d:%02d.%02d", seconds / 60, seconds % 60, ms % 1000 / 10)
+            }
+            canvas.drawText(label, x, 12 * dp, paint)
             canvas.drawRect(x - dp / 2, 15 * dp, x + dp / 2, 21 * dp, paint)
-            if (second * 1000 + 500 <= total) canvas.drawCircle(x + 500 * pxPerMs, 18 * dp, 1.5f * dp, paint)
+            if (ms + step / 2 <= total) canvas.drawCircle(x + step / 2 * pxPerMs, 18 * dp, 1.5f * dp, paint)
         }
     }
 

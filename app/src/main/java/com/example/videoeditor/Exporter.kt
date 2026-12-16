@@ -22,6 +22,7 @@ import androidx.media3.common.audio.GainProcessor
 import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
+import androidx.media3.effect.FrameDropEffect
 import androidx.media3.effect.MatrixTransformation
 import androidx.media3.effect.OverlayEffect
 import androidx.media3.effect.Presentation
@@ -44,7 +45,8 @@ fun clipped(uri: Uri, from: Long, to: Long) = MediaItem.Builder()
 
 /** One export. Call release() when it is over. */
 @OptIn(UnstableApi::class)
-class Exporter(private val context: Context, private val project: Project, shortSide: Int = 720) {
+/** frameRate 0 keeps the rate of the videos; a lower one drops frames (a video cannot get more than it has). */
+class Exporter(private val context: Context, private val project: Project, shortSide: Int = 720, private val frameRate: Int = 0) {
 
     private val size = project.canvasSize(shortSide)
     private val width = size.first
@@ -156,6 +158,7 @@ class Exporter(private val context: Context, private val project: Project, short
         }
         if (clip.cutout != null) effects += OverlayEffect(listOf(maskOverlay(clip)))
         addLayers(effects, at, at + clip.lengthMs, swipe)
+        if (frameRate > 0) effects += FrameDropEffect.createDefaultFrameDropEffect(frameRate.toFloat())
 
         val builder = EditedMediaItem.Builder(clip.toMediaItem())
             .setEffects(Effects(clipGain(clip), effects))

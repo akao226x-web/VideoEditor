@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.videoeditor"
         minSdk = 29
         targetSdk = 36
-        versionCode = 16
-        versionName = "16.0"
+        versionCode = 17
+        versionName = "17.0"
         // The phone is 32-bit; leaving out the other chips keeps the file small
         ndk { abiFilters += listOf("armeabi-v7a") }
     }

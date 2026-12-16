@@ -489,7 +489,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(4), 0, dp(2))
         })
         column.addView(TextView(this).apply {
-            text = "ویرایشگر ویدیو  ·  نسخه ۱۶"
+            text = "ویرایشگر ویدیو  ·  نسخه 17"
             setTextColor(0xFF9C93B3.toInt())
             textSize = 11f
             gravity = Gravity.CENTER
@@ -585,7 +585,7 @@ class MainActivity : AppCompatActivity() {
             })
             return
         }
-        val format = java.text.SimpleDateFormat("MM/dd  HH:mm", java.util.Locale.getDefault())
+        val format = java.text.SimpleDateFormat("MM/dd  HH:mm", java.util.Locale.US)
         for ((info, saved, thumb) in rows) {
             val row = LinearLayout(this).apply {
                 gravity = Gravity.CENTER_VERTICAL
@@ -2849,7 +2849,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun clock(ms: Long) = "%02d:%02d.%d".format(ms / 60000, ms / 1000 % 60, ms / 100 % 10)
+    private fun clock(ms: Long) = String.format(java.util.Locale.US, "%02d:%02d.%d", ms / 60000, ms / 1000 % 60, ms / 100 % 10)
 
     // ---------- Export ----------
 
@@ -2858,15 +2858,17 @@ class MainActivity : AppCompatActivity() {
         closePanel()
         select(null)
         if (project.clips.isEmpty()) return toast("اول یک ویدیو اضافه کن")
-        qualityDialog { shortSide, quality -> runExport(shortSide, quality) }
+        qualityDialog { shortSide, quality, fps -> runExport(shortSide, quality, fps) }
     }
 
     /** Asks for the size and the quality of the finished video. */
-    private fun qualityDialog(then: (Int, Int) -> Unit) {
+    private fun qualityDialog(then: (Int, Int, Int) -> Unit) {
         val prefs = getSharedPreferences("settings", MODE_PRIVATE)
         val sizes = listOf(360, 480, 720, 1080)
         var sizeIndex = prefs.getInt("export_size", 2).coerceIn(0, 3)
         var quality = prefs.getInt("export_quality", 1).coerceIn(0, 2)
+        val rates = listOf(0, 24, 30, 60)
+        var rateIndex = prefs.getInt("export_rate", 0).coerceIn(0, 3)
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(8), dp(20), dp(4))
@@ -2879,7 +2881,7 @@ class MainActivity : AppCompatActivity() {
         }
         fun refreshInfo() {
             val (w, h) = project.canvasSize(sizes[sizeIndex])
-            val megabytes = exportBitrate(w, h, quality) / 8.0 * project.lengthMs / 1000 / 1_000_000
+            val megabytes = exportBitrate(w, h, quality, rates[rateIndex]) / 8.0 * project.lengthMs / 1000 / 1_000_000
             info.text = "${w}×${h}  ·  حدود ${megabytes.roundToInt().coerceAtLeast(1)} مگابایت"
         }
         fun choices(title: String, names: List<String>, current: () -> Int, choose: (Int) -> Unit) {
@@ -2912,30 +2914,33 @@ class MainActivity : AppCompatActivity() {
         }
         choices("وضوح", listOf("360p", "480p", "720p", "1080p"), { sizeIndex }) { sizeIndex = it }
         choices("کیفیت", listOf("کم", "متوسط", "بالا"), { quality }) { quality = it }
+        choices("فریم‌ریت", listOf("اصلی", "24", "30", "60"), { rateIndex }) { rateIndex = it }
         box.addView(info)
         refreshInfo()
         AlertDialog.Builder(this)
             .setTitle("کیفیت خروجی")
             .setView(box)
             .setPositiveButton("ساخت خروجی") { _, _ ->
-                prefs.edit().putInt("export_size", sizeIndex).putInt("export_quality", quality).apply()
-                then(sizes[sizeIndex], quality)
+                prefs.edit().putInt("export_size", sizeIndex).putInt("export_quality", quality)
+                    .putInt("export_rate", rateIndex).apply()
+                then(sizes[sizeIndex], quality, rates[rateIndex])
             }
             .setNegativeButton("انصراف", null)
             .show()
     }
 
-    private fun exportBitrate(width: Int, height: Int, quality: Int): Int =
-        (width.toLong() * height * 30 * listOf(0.05, 0.09, 0.15)[quality]).toInt().coerceIn(500_000, 30_000_000)
+    private fun exportBitrate(width: Int, height: Int, quality: Int, fps: Int = 0): Int =
+        (width.toLong() * height * (if (fps > 0) fps else 30) * listOf(0.05, 0.09, 0.15)[quality]).toInt()
+            .coerceIn(500_000, 30_000_000)
 
-    private fun runExport(shortSide: Int, quality: Int) {
+    private fun runExport(shortSide: Int, quality: Int, fps: Int) {
         val output = File(cacheDir, "export_${System.currentTimeMillis()}.mp4")
         // Free the phone's decoders for the export
         player.stop()
         audioPlayers.values.forEach { it.stop() }
         setBusy(true)
 
-        val job = Exporter(this, project, shortSide)
+        val job = Exporter(this, project, shortSide, fps)
         val (outWidth, outHeight) = job.frameSize
         exporter = job
         val running = Transformer.Builder(this)
@@ -2944,7 +2949,7 @@ class MainActivity : AppCompatActivity() {
             .setEncoderFactory(
                 DefaultEncoderFactory.Builder(this)
                     .setRequestedVideoEncoderSettings(
-                        VideoEncoderSettings.Builder().setBitrate(exportBitrate(outWidth, outHeight, quality)).build()
+                        VideoEncoderSettings.Builder().setBitrate(exportBitrate(outWidth, outHeight, quality, fps)).build()
                     )
                     .build()
             )
