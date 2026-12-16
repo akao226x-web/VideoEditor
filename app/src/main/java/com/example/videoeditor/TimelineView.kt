@@ -298,8 +298,8 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
     private val zoomSize = 30 * dp
 
     private fun zoomButton(plus: Boolean) = RectF(
-        width - (if (plus) 38 else 74) * dp, height - 38 * dp,
-        width - (if (plus) 38 else 74) * dp + zoomSize, height - 38 * dp + zoomSize
+        width - (if (plus) 38 else 74) * dp, 6 * dp,
+        width - (if (plus) 38 else 74) * dp + zoomSize, 6 * dp + zoomSize
     )
 
     private fun drawZoomButtons(canvas: Canvas) {
