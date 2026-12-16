@@ -55,10 +55,10 @@ object Media {
     const val BUCKET_MS = 50L
 
     /** Loudness of the song every 50 ms, scaled so the loudest moment is 1. */
-    fun waveform(context: Context, uri: Uri): FloatArray = envelope(context, uri, BUCKET_MS, true)
+    fun waveform(context: Context, uri: Uri): FloatArray = envelope(context, uri, BUCKET_MS)
 
-    /** Loudness every bucketMs. With normalize the loudest moment is 1; without it the values are real loudness. */
-    fun envelope(context: Context, uri: Uri, bucketMs: Long, normalize: Boolean): FloatArray {
+    /** Loudness every bucketMs, scaled so the loudest moment is 1. */
+    fun envelope(context: Context, uri: Uri, bucketMs: Long): FloatArray {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
@@ -121,7 +121,7 @@ object Media {
                 }
             }
             val loudest = peaks.maxOrNull() ?: 0f
-            if (normalize && loudest > 0) for (i in peaks.indices) peaks[i] /= loudest
+            if (loudest > 0) for (i in peaks.indices) peaks[i] /= loudest
             return peaks
         } finally {
             runCatching { codec?.release() }

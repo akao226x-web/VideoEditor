@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.videoeditor"
         minSdk = 29
         targetSdk = 36
-        versionCode = 28
-        versionName = "28.0"
+        versionCode = 29
+        versionName = "29.0"
         // One universal APK: 32-bit ARM (older and Go phones) and 64-bit ARM (modern phones).
         // x86 chips are left out to keep the file small.
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }

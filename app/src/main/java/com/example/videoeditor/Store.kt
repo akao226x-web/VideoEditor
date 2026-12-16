@@ -135,7 +135,7 @@ object Store {
                 .put("keys", JSONArray().apply { c.keyframes.forEach { put(key(it)) } })
                 .put("base", key(c.base)).put("transition", c.transition)
                 .put("swipeMs", c.transitionMs).put("swipePower", c.transitionPower.toDouble())
-                .put("volKeys", keys(c.volumeKeys)).put("denoise", c.denoise.toDouble())
+                .put("volKeys", keys(c.volumeKeys))
                 .put("cutout", c.cutout?.let {
                     JSONObject().put("color", it.color).put("points", JSONArray(it.points.map { p -> p.toDouble() }))
                         .put("track", keys(it.track)).put("maskId", it.maskId ?: JSONObject.NULL)
@@ -146,9 +146,7 @@ object Store {
             JSONObject().put("id", it.id).put("uri", it.uri.toString()).put("limit", it.limitMs)
                 .put("at", it.atMs).put("end", it.endMs).put("from", it.fromMs)
                 .put("volume", it.volume.toDouble()).put("keys", keys(it.keys)).put("meta", metaJson(it.meta))
-                .put("fadeIn", it.fadeInMs).put("fadeOut", it.fadeOutMs).put("left", it.left.toDouble())
-                .put("right", it.right.toDouble()).put("denoise", it.denoise.toDouble())
-                .put("beats", JSONArray(it.beats))
+                .put("fadeIn", it.fadeInMs).put("fadeOut", it.fadeOutMs).put("beats", JSONArray(it.beats))
         }
         val texts = list(project.texts) {
             JSONObject().put("id", it.id).put("content", it.content).put("at", it.atMs).put("end", it.endMs)
@@ -183,8 +181,7 @@ object Store {
                 .put("intensity", it.intensity.toDouble()).put("speed", it.speed.toDouble()).put("from", it.fromMs)
                 .put("keys", keys(it.keys)).put("meta", metaJson(it.meta)).put("option", it.option)
         }
-        val json = JSONObject().put("effects", effects).put("aspect", project.aspect).put("fill", project.fill)
-            .put("ambient", project.ambient.toDouble()).put("music", project.music.toDouble()).put("duck", project.duck.toDouble()).put("clips", clips).put("sounds", sounds)
+        val json = JSONObject().put("effects", effects).put("aspect", project.aspect).put("fill", project.fill).put("clips", clips).put("sounds", sounds)
             .put("texts", texts).put("overlays", overlays)
         val id = currentId(context) ?: return
         prefs(context).edit().putString("json_$id", json.toString()).apply()
@@ -207,8 +204,7 @@ object Store {
                     Cutout((0 until pts.length()).map { pts.getDouble(it).toFloat() }, c.getInt("color"), keys(c, "track"),
                         c.optString("maskId").takeIf { id -> id.isNotEmpty() && id != "null" }, c.optLong("maskFrom"), c.optLong("maskTo")
                     )
-                },
-                o.optDouble("denoise", 0.0).toFloat()
+                }
             )
         }
         val videoMs = clips.sumOf { it.lengthMs }
@@ -216,8 +212,7 @@ object Store {
             Sound(
                 it.getLong("id"), Uri.parse(it.getString("uri")), it.getLong("limit"),
                 it.getLong("at"), it.getLong("end"), it.getLong("from"), it.float("volume"), keys(it), meta(it),
-                it.optLong("fadeIn"), it.optLong("fadeOut"), it.optDouble("left", 1.0).toFloat(),
-                it.optDouble("right", 1.0).toFloat(), it.optDouble("denoise", 0.0).toFloat(),
+                it.optLong("fadeIn"), it.optLong("fadeOut"),
                 it.optJSONArray("beats")?.let { b -> (0 until b.length()).map { i -> b.getLong(i) } } ?: emptyList()
             )
         }
@@ -268,7 +263,6 @@ object Store {
             if (clip.gray) effects = effects + Fx(newId(), FX_GRAY, start, start + clip.lengthMs, 1f)
             start += clip.lengthMs
         }
-        Project(clips.map { it.copy(gray = false) }, sounds, texts, overlays, effects, json.optInt("aspect"), json.optBoolean("fill", true),
-            json.optDouble("ambient", 1.0).toFloat(), json.optDouble("music", 1.0).toFloat(), json.optDouble("duck", 0.0).toFloat())
+        Project(clips.map { it.copy(gray = false) }, sounds, texts, overlays, effects, json.optInt("aspect"), json.optBoolean("fill", true))
     }.getOrDefault(Project())
 }
