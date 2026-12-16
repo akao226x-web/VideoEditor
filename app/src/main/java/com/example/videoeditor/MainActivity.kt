@@ -548,7 +548,9 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(4), 0, dp(2))
         })
         column.addView(TextView(this).apply {
-            text = "ویرایشگر ویدیو  ·  نسخه 17"
+            // Read from the APK itself, so the number can never drift from versionName
+            val version = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty().removeSuffix(".0")
+            text = "ویرایشگر ویدیو  ·  نسخه $version"
             setTextColor(0xFF9C93B3.toInt())
             textSize = 11f
             gravity = Gravity.CENTER
