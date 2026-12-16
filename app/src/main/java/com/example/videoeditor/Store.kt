@@ -178,7 +178,7 @@ object Store {
         val effects = list(project.effects) {
             JSONObject().put("id", it.id).put("kind", it.kind).put("at", it.atMs).put("end", it.endMs)
                 .put("intensity", it.intensity.toDouble()).put("speed", it.speed.toDouble()).put("from", it.fromMs)
-                .put("keys", keys(it.keys)).put("meta", metaJson(it.meta))
+                .put("keys", keys(it.keys)).put("meta", metaJson(it.meta)).put("option", it.option)
         }
         val json = JSONObject().put("effects", effects).put("aspect", project.aspect).put("clips", clips).put("sounds", sounds)
             .put("texts", texts).put("overlays", overlays)
@@ -251,7 +251,7 @@ object Store {
         var effects = read(json, "effects") {
             Fx(
                 it.getLong("id"), it.getInt("kind"), it.getLong("at"), it.getLong("end"),
-                it.float("intensity"), it.float("speed"), it.getLong("from"), keys(it), meta(it)
+                it.float("intensity"), it.float("speed"), it.getLong("from"), keys(it), meta(it), it.optInt("option")
             )
         }
         // Black and white used to belong to a clip; it is now an effect on the timeline

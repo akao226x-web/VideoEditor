@@ -217,7 +217,8 @@ object Transitions {
     val names = listOf(
         "بدون", "کشیدن به بالا", "کشیدن به پایین", "کشیدن به چپ", "کشیدن به راست",
         "بلور سوایپ", "لرزش", "چرخش", "گلیچ",
-        "محو", "زوم‌این", "زوم‌اوت", "فلش سفید", "چرخش‌محو", "پاپ", "ورق‌زدن", "مارپیچ", "مورب", "سیاه‌شدن"
+        "محو", "زوم‌این", "زوم‌اوت", "فلش سفید", "چرخش‌محو", "پاپ", "ورق‌زدن", "مارپیچ", "مورب", "سیاه‌شدن",
+        "وایپ چپ", "وایپ راست", "وایپ بالا", "وایپ پایین"
     )
 
     /** How both pictures of a cut look at one moment, for the cuts from kind 9 on. Rotation is clockwise degrees. */
@@ -266,6 +267,11 @@ object Transitions {
                 newDx = 0.25f * (1 - p), newDy = 0.25f * (1 - p),
                 oldDx = -p, oldDy = -p, oldAlpha = 1 - 0.4f * p
             )
+            // Wipe: the new picture comes in from one side and pushes the old one out
+            19 -> Look(newDx = -(1 - p), oldDx = p)
+            20 -> Look(newDx = 1 - p, oldDx = -p)
+            21 -> Look(newDy = 1 - p, oldDy = -p)
+            22 -> Look(newDy = -(1 - p), oldDy = p)
             else -> Look()
         }
     }

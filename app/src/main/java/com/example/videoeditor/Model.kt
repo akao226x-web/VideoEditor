@@ -359,7 +359,9 @@ data class Fx(
     override val fromMs: Long = 0,
     /** Keyframes: zoom holds the intensity. */
     override val keys: List<Keyframe> = emptyList(),
-    override val meta: Meta = Meta()
+    override val meta: Meta = Meta(),
+    /** A colour (aura, edge glow, rays) or, for tiles, 1 for the mirrored look. */
+    val option: Int = 0
 ) : Timed {
     override val limitMs: Long get() = Long.MAX_VALUE
     override fun withKeys(keys: List<Keyframe>) = copy(keys = keys)

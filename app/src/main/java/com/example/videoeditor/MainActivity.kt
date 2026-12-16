@@ -595,6 +595,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 0, 0, dp(12))
         })
         val buttons = LinearLayout(this)
+        var target = buttons
         fun big(title: String, note: String?, accent: Int, icon: Int, action: () -> Unit) {
             val box = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -626,12 +627,17 @@ class MainActivity : AppCompatActivity() {
                     gravity = Gravity.CENTER
                 })
             }
-            buttons.addView(box, LinearLayout.LayoutParams(0, dp(100), 1f).apply { setMargins(dp(4), 0, dp(4), 0) })
+            target.addView(box, LinearLayout.LayoutParams(0, dp(100), 1f).apply { setMargins(dp(4), 0, dp(4), 0) })
         }
         big("ویدیو", null, VIOLET, R.drawable.ic_play) { startProject() }
         big("عکس", "به زودی", RED, R.drawable.ic_layer) { toast("این بخش به زودی اضافه می‌شود") }
         big("آرت‌ساز", "به زودی", RED, R.drawable.ic_effect) { toast("این بخش به زودی اضافه می‌شود") }
         column.addView(buttons)
+        target = LinearLayout(this)
+        big("ادیت صدا", "به زودی", RED, R.drawable.ic_music) { toast("این بخش به زودی اضافه می‌شود") }
+        big("انیمیت", "به زودی", RED, R.drawable.ic_key) { toast("این بخش به زودی اضافه می‌شود") }
+        big("ویدیو عمودی", "به زودی", RED, R.drawable.ic_resize) { toast("این بخش به زودی اضافه می‌شود") }
+        column.addView(target, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
         column.addView(TextView(this).apply {
             text = "پروژه‌های من"
             setTextColor(0xFFC9B2FF.toInt())
@@ -1066,7 +1072,11 @@ class MainActivity : AppCompatActivity() {
         val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val groups = listOf(
             "رنگ و نور" to listOf(FX_CINEMA, FX_GRAY, FX_VIGNETTE, FX_GLOW, FX_DRAMA),
-            "فیلتر رنگ" to listOf(FX_SEPIA, FX_COLD, FX_WARM),
+            "فیلتر رنگ" to listOf(FX_SEPIA, FX_COLD, FX_WARM, FX_HOT),
+            "اختلال دیجیتال" to listOf(FX_DIGITAL, FX_TAPE, FX_SORT),
+            "انرژی و نور" to listOf(FX_RAYS, FX_AURA, FX_EDGE, FX_IMPACT, FX_LINES),
+            "لنز و حرکت" to listOf(FX_DOF, FX_MBLUR, FX_GHOST),
+            "چیدمان" to listOf(FX_COPIES, FX_TILES),
             "نور و فلاش" to listOf(FX_LEAK, FX_STROBE),
             "قدیمی" to listOf(FX_VHS, FX_GRAIN),
             "حرکت" to listOf(FX_SHAKE, FX_VELOCITY),
@@ -1099,7 +1109,7 @@ class MainActivity : AppCompatActivity() {
                 all.filter { it in favorites }.takeIf { it.isNotEmpty() }?.let { category("⭐ علاقه‌مندی‌ها", it) }
                 groups.forEach { (title, kinds) -> category(title, kinds) }
             } else {
-                val found = all.filter { FX_NAMES[it].contains(text) }
+                val found = all.filter { FX_NAMES[it].contains(text) || FX_ALIASES[it]?.contains(text.lowercase()) == true }
                 if (found.isEmpty()) rows.addView(label("افکتی با این اسم پیدا نشد")) else category("نتیجه", found)
             }
         }
@@ -1443,7 +1453,8 @@ class MainActivity : AppCompatActivity() {
         selected = id
         timeline.selected = id
         remember()
-        openPanel(dp(210))
+        val hasColor = fx.kind == FX_AURA || fx.kind == FX_EDGE || fx.kind == FX_RAYS
+        openPanel(dp(if (hasColor || fx.kind == FX_TILES) 270 else 210))
         fun edit(change: (Fx) -> Fx) {
             val current = project.find(id) as? Fx ?: return
             project = project.replace(change(current))
@@ -1475,6 +1486,45 @@ class MainActivity : AppCompatActivity() {
         ) {
             val name = if (fx.kind == FX_DIRECTIONAL) "زاویه" else "سرعت"
             slider(name, 0, 100, (fx.speed * 100).roundToInt()) { v -> edit { it.copy(speed = v / 100f) } }
+        }
+        if (hasColor) {
+            panel.addView(label("رنگ"))
+            val dots = ArrayList<TextView>()
+            val row = LinearLayout(this)
+            FX_COLORS.forEachIndexed { i, color ->
+                fun look(on: Boolean) = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(color)
+                    if (on) setStroke(dp(3), Color.WHITE)
+                }
+                val dot = TextView(this).apply {
+                    background = look(i == fx.option)
+                    setOnClickListener {
+                        edit { it.copy(option = i) }
+                        dots.forEachIndexed { j, d -> d.background = GradientDrawable().apply {
+                            shape = GradientDrawable.OVAL
+                            setColor(FX_COLORS[j])
+                            if (j == i) setStroke(dp(3), Color.WHITE)
+                        } }
+                    }
+                }
+                dots.add(dot)
+                row.addView(dot, LinearLayout.LayoutParams(dp(32), dp(32)).apply { marginEnd = dp(8) })
+            }
+            panel.addView(HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(row)
+            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
+        }
+        if (fx.kind == FX_TILES) {
+            lateinit var toggle: TextView
+            fun name(on: Boolean) = if (on) "آینه: روشن ✓" else "آینه: خاموش"
+            toggle = button(name(fx.option == 1)) {
+                val on = (project.find(id) as? Fx)?.option != 1
+                edit { it.copy(option = if (on) 1 else 0) }
+                toggle.text = name(on)
+            } as TextView
+            panel.addView(toggle, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
         }
     }
 
@@ -3125,7 +3175,7 @@ class MainActivity : AppCompatActivity() {
     private fun updateEffects() {
         if (project.clips.isEmpty() || screen.width == 0) return
         val state = project.fxAt(positionMs)
-        val key = listOf(state.gray, state.cinema, state.sepia, state.cold, state.warm, state.drama)
+        val key = listOf(state.gray, state.cinema, state.sepia, state.cold, state.warm, state.drama, state.hot)
         if (key != gradeKey) {
             gradeKey = key
             grayFilter = if (key.all { it <= 0f }) null
@@ -3137,7 +3187,8 @@ class MainActivity : AppCompatActivity() {
         vignette.flash = state.flashAt(positionMs)
         vignette.grain = state.grain
         vignette.grainSeed = state.grainSeed(positionMs)
-        vignette.lines = state.vhs
+        vignette.lines = maxOf(state.vhs, state.tape)
+        vignette.speedLines = state.speedLines
         vignette.leak = state.leak
         vignette.leakPos = state.leakAt(positionMs)
 

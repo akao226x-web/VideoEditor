@@ -39,11 +39,46 @@ const val FX_PIXEL = 17
 const val FX_MIRROR = 18
 const val FX_GRAIN = 19
 const val FX_LEAK = 20
+const val FX_DIGITAL = 21
+const val FX_TAPE = 22
+const val FX_SORT = 23
+const val FX_RAYS = 24
+const val FX_DOF = 25
+const val FX_LINES = 26
+const val FX_IMPACT = 27
+const val FX_AURA = 28
+const val FX_GHOST = 29
+const val FX_EDGE = 30
+const val FX_MBLUR = 31
+const val FX_COPIES = 32
+const val FX_HOT = 33
+const val FX_TILES = 34
 val FX_NAMES = listOf(
     "سیاه‌وسفید", "لرزش", "هاله‌ی سیاه", "درخشش", "گلیچ",
     "RGB Split", "بلور شعاعی", "بلور جهت‌دار", "دیسپلیس", "ولاسیتی", "سینمایی",
-    "قدیمی", "سرد", "گرم", "درام", "VHS", "فلاش", "موزاییک", "آینه", "دانه فیلم", "نشت نور"
+    "قدیمی", "سرد", "گرم", "درام", "VHS", "فلاش", "موزاییک", "آینه", "دانه فیلم", "نشت نور",
+    "اختلال دیجیتال", "نوار VHS", "پیکسل‌سورت", "پرتو نور", "عمق میدان", "خطوط سرعت", "فریم ضربه",
+    "هاله‌ی انرژی", "ماندگاری تصویر", "درخشش لبه", "موشن بلور", "کلون", "رنگ داغ", "کاشی"
 )
+
+/** English names too, so the search finds an effect by either. */
+val FX_ALIASES = mapOf(
+    FX_DIGITAL to "digital glitch", FX_TAPE to "vhs tape", FX_SORT to "pixel sorting", FX_RAYS to "god rays",
+    FX_DOF to "depth of field dof", FX_LINES to "speed lines", FX_IMPACT to "impact frame", FX_AURA to "aura",
+    FX_GHOST to "afterimage", FX_EDGE to "edge glow", FX_MBLUR to "motion blur", FX_COPIES to "clone",
+    FX_HOT to "hot color", FX_TILES to "tiles mirror"
+)
+
+/** Colours the person can pick for the aura, the edge glow and the rays. */
+val FX_COLORS = intArrayOf(
+    0xFFB066FF.toInt(), 0xFFFF3B5C.toInt(), 0xFF3DDCFF.toInt(), 0xFF5CFF8A.toInt(),
+    0xFFFFE04A.toInt(), 0xFFFF9A3D.toInt(), 0xFFFF6BD0.toInt(), 0xFFFFFFFF.toInt()
+)
+
+fun fxRgb(option: Int): FloatArray {
+    val c = FX_COLORS[option.coerceIn(0, FX_COLORS.size - 1)]
+    return floatArrayOf(Color.red(c) / 255f, Color.green(c) / 255f, Color.blue(c) / 255f)
+}
 
 private val IDENTITY = floatArrayOf(
     1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f
@@ -84,10 +119,44 @@ data class FxState(
     val mirror: Float = 0f,
     val grain: Float = 0f,
     val leak: Float = 0f,
-    val leakSpeed: Float = 0.5f
+    val leakSpeed: Float = 0.5f,
+    val digital: Float = 0f,
+    val tape: Float = 0f,
+    val sort: Float = 0f,
+    val rays: Float = 0f,
+    val raysColor: Int = 0,
+    val dof: Float = 0f,
+    val speedLines: Float = 0f,
+    val impact: Float = 0f,
+    val aura: Float = 0f,
+    val auraColor: Int = 0,
+    val ghost: Float = 0f,
+    val edge: Float = 0f,
+    val edgeColor: Int = 0,
+    val mblur: Float = 0f,
+    val copies: Float = 0f,
+    val hot: Float = 0f,
+    val tiles: Float = 0f,
+    val tilesMirror: Boolean = false
 ) {
+    /** Black and white flashes of the impact frame: a short burst a few times a second. */
+    fun impactAt(time: Long): Float = if (impact > 0f && (time / 1000.0 * 3.0) % 1.0 < 0.22) impact else 0f
+
+    /** Height (0..1) of the rolling band of the tape. */
+    fun tapePos(time: Long): Float = ((time / 1000.0 * 0.25) % 1.0).toFloat()
+
+    fun auraAt(time: Long): Float = (aura * (0.75 + 0.25 * sin(time / 1000.0 * 4))).toFloat()
+
+    /** How far the ghost images trail behind, as fractions of the frame. */
+    fun ghostDir(time: Long): FloatArray = floatArrayOf(
+        (sin(time / 1000.0 * 1.7) * 0.05 * ghost).toFloat(), (cos(time / 1000.0 * 1.3) * 0.03 * ghost).toFloat()
+    )
+
+    /** Tiles across the picture. */
+    val tileCount: Float get() = if (tiles > 0f) 2f + (tiles * 2.99f).toInt() else 0f
+
     /** The colour filters (old photo, cold, warm, dramatic) as one matrix. */
-    val hasGrade: Boolean get() = sepia > 0f || cold > 0f || warm > 0f || drama > 0f
+    val hasGrade: Boolean get() = sepia > 0f || cold > 0f || warm > 0f || drama > 0f || hot > 0f
 
     fun grade(): ColorMatrix {
         val m = ColorMatrix()
@@ -109,6 +178,15 @@ data class FxState(
             0f, 0f, 1f - 0.22f * warm, 0f, 0f,
             0f, 0f, 0f, 1f, 0f
         )))
+        if (hot > 0f) {
+            m.postConcat(ColorMatrix().apply { setSaturation(1f + hot * 0.5f) })
+            m.postConcat(ColorMatrix(floatArrayOf(
+                1f + 0.45f * hot, 0.1f * hot, 0f, 0f, 14f * hot,
+                0f, 1f - 0.12f * hot, 0f, 0f, 0f,
+                0f, 0f, 1f - 0.55f * hot, 0f, 0f,
+                0f, 0f, 0f, 1f, 0f
+            )))
+        }
         if (drama > 0f) {
             val s = 1f + drama * 0.4f
             val shift = 128f * (1f - s)
@@ -196,22 +274,23 @@ data class FxState(
         val random = Random(time / (200 - (glitchSpeed * 150).toLong()))
         return FloatArray(8) {
             val jumps = random.nextFloat() < 0.4f
-            val amount = (random.nextFloat() - 0.5f) * 0.25f * glitch
+            val amount = (random.nextFloat() - 0.5f) * 0.25f * (glitch + digital * 1.4f)
             if (jumps) amount else 0f
         }
     }
 
-    val split: Float get() = glitch * 0.02f + rgb * 0.03f + vhs * 0.006f
+    val split: Float get() = glitch * 0.02f + rgb * 0.03f + vhs * 0.006f + digital * 0.025f + tape * 0.004f
 
     /** Direction and length of the straight blur, as fractions of the frame. */
-    val blurX: Float get() = cos(dirAngle * PI).toFloat() * directional * 0.08f
+    val blurX: Float get() = cos(dirAngle * PI).toFloat() * directional * 0.08f + mblur * 0.06f
     val blurY: Float get() = sin(dirAngle * PI).toFloat() * directional * 0.08f
 
     fun warpPhase(time: Long): Float = (time % 100000) / 1000f * (1 + displaceSpeed * 8)
 
     val needsPicture: Boolean
         get() = glow > 0f || glitch > 0f || rgb > 0f || radial > 0f || directional > 0f || displace > 0f || velocity > 0f ||
-            vhs > 0f || pixel > 0f || mirror > 0f
+            vhs > 0f || pixel > 0f || mirror > 0f || digital > 0f || tape > 0f || sort > 0f || rays > 0f || dof > 0f ||
+            impact > 0f || aura > 0f || ghost > 0f || edge > 0f || mblur > 0f || copies > 0f || tiles > 0f
 }
 
 fun Project.fxAt(time: Long): FxState {
@@ -235,7 +314,15 @@ fun Project.fxAt(time: Long): FxState {
         power(FX_VHS),
         power(FX_STROBE), of(FX_STROBE)?.speed ?: 0.5f,
         power(FX_PIXEL), power(FX_MIRROR), power(FX_GRAIN),
-        power(FX_LEAK), of(FX_LEAK)?.speed ?: 0.5f
+        power(FX_LEAK), of(FX_LEAK)?.speed ?: 0.5f,
+        power(FX_DIGITAL), power(FX_TAPE), power(FX_SORT),
+        power(FX_RAYS), of(FX_RAYS)?.option ?: 0,
+        power(FX_DOF), power(FX_LINES), power(FX_IMPACT),
+        power(FX_AURA), of(FX_AURA)?.option ?: 0,
+        power(FX_GHOST),
+        power(FX_EDGE), of(FX_EDGE)?.option ?: 0,
+        power(FX_MBLUR), power(FX_COPIES), power(FX_HOT),
+        power(FX_TILES), (of(FX_TILES)?.option ?: 0) == 1
     )
 }
 
@@ -304,6 +391,9 @@ precision mediump float;
 uniform sampler2D uTex;
 uniform float uGray, uVignette, uGlow, uDx, uDy, uZoom, uSplit, uRadial, uWarp, uPhase, uCinema, uBar;
 uniform float uVhs, uFlash, uCells, uMirror, uGrain, uSeed, uLeak, uLeakPos, uAspect;
+uniform float uDig, uTape, uTapePos, uSort, uRays, uDof, uLines, uImpact, uAura, uGhost, uEdge, uClone, uTiles, uTileMirror;
+uniform vec3 uRaysCol, uAuraCol, uEdgeCol;
+uniform vec2 uGhostDir;
 uniform vec3 uRowR, uRowG, uRowB, uOff;
 uniform vec2 uDir;
 uniform vec4 uBandsA, uBandsB;
@@ -317,6 +407,9 @@ vec3 pick(vec2 p) {
 vec3 split(vec2 p) {
   return vec3(pick(p - vec2(uSplit, 0.0)).r, pick(p).g, pick(p + vec2(uSplit, 0.0)).b);
 }
+
+float hash(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
+float lum(vec3 c) { return dot(c, vec3(0.213, 0.715, 0.072)); }
 
 float band(float i) {
   if (i < 0.5) return uBandsA.x;
@@ -342,8 +435,51 @@ void main() {
     p = (floor(p * cells) + 0.5) / cells;
   }
   if (uMirror > 0.5 && p.x > 0.5) p.x = 1.0 - p.x;
+  if (uTiles > 0.5) {
+    vec2 t = p * uTiles;
+    vec2 f = fract(t);
+    if (uTileMirror > 0.5) {
+      vec2 m = mod(t, 2.0);
+      f = vec2(m.x > 1.0 ? 2.0 - m.x : m.x, m.y > 1.0 ? 2.0 - m.y : m.y);
+    }
+    p = f;
+  }
+  if (uDig > 0.0) {
+    float slot = floor(uSeed / 3.0);
+    vec2 cell = floor(vec2(vTex.x * 10.0, vTex.y * 14.0));
+    float h = hash(cell.x * 7.0 + cell.y * 31.0 + slot * 17.0);
+    float row = hash(floor(vTex.y * 30.0) + slot * 5.0);
+    if (h > 1.0 - 0.18 * uDig) p.x += (hash(h * 91.0) - 0.5) * 0.35 * uDig;
+    if (row > 1.0 - 0.1 * uDig) p.x += (row - 0.95) * 2.0 * uDig;
+  }
+  if (uTape > 0.0) {
+    float inBand = smoothstep(0.1, 0.0, abs(vTex.y - uTapePos));
+    p.x += uTape * (inBand * 0.05 * sin(vTex.y * 220.0) + 0.002 * sin(vTex.y * 70.0 + uSeed * 0.5));
+  }
+  if (uSort > 0.0) {
+    float slot = floor(uSeed / 6.0);
+    float row = floor(vTex.y * 100.0);
+    if (hash(row + slot * 3.0) < 0.55 * uSort) {
+      float len = 0.12 + 0.5 * hash(row * 1.7 + slot);
+      float xs = floor(p.x / len) * len;
+      if (lum(pick(vec2(xs, p.y))) > 0.3) p.x = xs;
+    }
+  }
   p.x += uVhs * 0.003 * sin(vTex.y * 90.0 + uPhase * 3.0);
-  vec3 c = split(p);
+  vec3 c;
+  if (uClone > 0.0) {
+    float m = 1.0 - 0.3 * uClone;
+    vec2 q = (vTex - 0.5) / m + 0.5;
+    c = vec3(0.0);
+    if (q.x >= 0.0 && q.x <= 1.0 && q.y >= 0.0 && q.y <= 1.0) c = split(q);
+    else {
+      float sc = 0.55 * m;
+      vec2 l = (vTex - vec2(0.14, 0.5)) / sc + 0.5;
+      vec2 r = (vTex - vec2(0.86, 0.5)) / sc + 0.5;
+      if (l.x >= 0.0 && l.x <= 1.0 && l.y >= 0.0 && l.y <= 1.0) c = pick(l) * 0.75;
+      else if (r.x >= 0.0 && r.x <= 1.0 && r.y >= 0.0 && r.y <= 1.0) c = pick(r) * 0.75;
+    }
+  } else c = split(p);
   if (uRadial > 0.0 || dot(uDir, uDir) > 0.0) {
     vec3 sum = c;
     for (int i = 1; i <= 8; i++) {
@@ -351,6 +487,47 @@ void main() {
       sum += split(0.5 + (p - 0.5) * (1.0 - k * uRadial * 0.18) + uDir * (k - 0.5));
     }
     c = sum / 9.0;
+  }
+  if (uDof > 0.0) {
+    float r = uDof * 0.025 * smoothstep(0.12, 0.65, distance(vTex, vec2(0.5, 0.45)));
+    vec3 sum = c;
+    for (int i = 0; i < 12; i++) {
+      float a = float(i) * 0.5236;
+      sum += pick(p + vec2(cos(a), sin(a)) * r * (0.5 + 0.5 * mod(float(i), 2.0)));
+    }
+    c = sum / 13.0;
+  }
+  if (uGhost > 0.0) {
+    for (int i = 1; i <= 3; i++) {
+      c = max(c, pick(p - uGhostDir * float(i)) * (0.62 - 0.17 * float(i)) * vec3(0.85, 0.9, 1.1));
+    }
+  }
+  if (uRays > 0.0) {
+    vec2 stepv = (vec2(0.5, 0.12) - vTex) / 14.0;
+    vec2 s = vTex;
+    float w = 1.0;
+    float a = 0.0;
+    for (int i = 0; i < 14; i++) {
+      s += stepv;
+      a += lum(max(pick(s) - 0.5, 0.0)) * w;
+      w *= 0.92;
+    }
+    c += uRaysCol * a * uRays * 0.35;
+  }
+  if (uAura > 0.0) {
+    float a = 0.0;
+    for (int i = 0; i < 12; i++) {
+      float ang = float(i) * 0.5236;
+      vec2 d = vec2(cos(ang), sin(ang));
+      a += lum(max(pick(p + d * 0.03) - 0.4, 0.0)) + lum(max(pick(p + d * 0.07) - 0.4, 0.0));
+    }
+    c += uAuraCol * (a / 24.0) * 2.5 * uAura;
+  }
+  if (uEdge > 0.0) {
+    float gx = lum(pick(p + vec2(0.004, 0.0))) - lum(pick(p - vec2(0.004, 0.0)));
+    float gy = lum(pick(p + vec2(0.0, 0.004 * uAspect))) - lum(pick(p - vec2(0.0, 0.004 * uAspect)));
+    float e = smoothstep(0.04, 0.22, length(vec2(gx, gy)));
+    c = c * (1.0 - 0.4 * uEdge) + uEdgeCol * e * 1.6 * uEdge;
   }
   if (uGlow > 0.0) {
     vec3 sum = vec3(0.0);
@@ -373,6 +550,13 @@ void main() {
     c *= 1.0 - uVhs * 0.22 * (0.5 + 0.5 * sin(vTex.y * 480.0));
     c = mix(c, vec3(dot(c, vec3(0.213, 0.715, 0.072))), uVhs * 0.2);
   }
+  if (uTape > 0.0) {
+    c += smoothstep(0.05, 0.0, abs(vTex.y - uTapePos)) * 0.25 * uTape;
+    float n = hash(floor(vTex.y * 240.0) + uSeed);
+    c += (n - 0.5) * 0.2 * uTape * step(0.8, hash(floor(vTex.y * 60.0) + uSeed * 0.5));
+    c *= 1.0 - uTape * 0.2 * (0.5 + 0.5 * sin(vTex.y * 480.0));
+    c = mix(c, vec3(lum(c)), uTape * 0.25);
+  }
   if (uGrain > 0.0) {
     float n = fract(sin(dot(floor(vTex * vec2(320.0, 180.0)), vec2(12.9898, 78.233)) + uSeed) * 43758.5453);
     c += (n - 0.5) * 0.35 * uGrain;
@@ -381,6 +565,16 @@ void main() {
     float d = abs(vTex.x + (1.0 - vTex.y) * 0.35 - uLeakPos);
     c += vec3(1.0, 0.5, 0.22) * smoothstep(0.35, 0.0, d) * 0.7 * uLeak
        + vec3(0.9, 0.1, 0.5) * smoothstep(0.7, 0.0, d) * 0.25 * uLeak;
+  }
+  if (uLines > 0.0) {
+    vec2 q = (vTex - 0.5) * vec2(uAspect, 1.0);
+    float id = floor((atan(q.y, q.x) + 3.14159) / 6.28318 * 80.0);
+    float h = hash(id + floor(uSeed / 3.0) * 7.0);
+    c = mix(c, vec3(1.0), smoothstep(0.28, 0.62, length(q)) * step(0.55, h) * uLines * 0.9);
+  }
+  if (uImpact > 0.0) {
+    float v = step(0.5, lum(c));
+    c = mix(c, vec3(1.0 - v), uImpact);
   }
   c = mix(c, vec3(1.0), uFlash);
   c *= 1.0 - uVignette * smoothstep(0.3, 0.72, distance(vTex, vec2(0.5)));
@@ -452,6 +646,24 @@ class FxEffect(project: Project, timelineStart: Long) : PassEffect(VERTEX, FRAGM
     program.setFloatUniform("uLeak", state.leak)
     program.setFloatUniform("uLeakPos", state.leakAt(time))
     program.setFloatUniform("uAspect", aspect)
+    program.setFloatUniform("uDig", state.digital)
+    program.setFloatUniform("uTape", state.tape)
+    program.setFloatUniform("uTapePos", state.tapePos(time))
+    program.setFloatUniform("uSort", state.sort)
+    program.setFloatUniform("uRays", state.rays)
+    program.setFloatsUniform("uRaysCol", fxRgb(state.raysColor))
+    program.setFloatUniform("uDof", state.dof)
+    program.setFloatUniform("uLines", state.speedLines)
+    program.setFloatUniform("uImpact", state.impactAt(time))
+    program.setFloatUniform("uAura", state.auraAt(time))
+    program.setFloatsUniform("uAuraCol", fxRgb(state.auraColor))
+    program.setFloatUniform("uGhost", state.ghost)
+    program.setFloatsUniform("uGhostDir", state.ghostDir(time))
+    program.setFloatUniform("uEdge", state.edge)
+    program.setFloatsUniform("uEdgeCol", fxRgb(state.edgeColor))
+    program.setFloatUniform("uClone", state.copies)
+    program.setFloatUniform("uTiles", state.tileCount)
+    program.setFloatUniform("uTileMirror", if (state.tilesMirror) 1f else 0f)
     program.setFloatUniform("uGray", state.gray)
     program.setFloatUniform("uVignette", state.vignetteTotal)
     program.setFloatUniform("uCinema", state.cinema)
@@ -526,6 +738,32 @@ class FxLayer(context: Context) : View(context) {
         val inner = Rect(2, 2, source.width - 2, source.height - 2)
         paint.colorFilter = gray
         when {
+            state.tiles > 0f -> {
+                val n = state.tileCount.toInt()
+                for (gy in 0 until n) for (gx in 0 until n) {
+                    canvas.save()
+                    val cx = (gx + 0.5f) * w / n
+                    val cy = (gy + 0.5f) * h / n
+                    if (state.tilesMirror) canvas.scale(if (gx % 2 == 1) -1f else 1f, if (gy % 2 == 1) -1f else 1f, cx, cy)
+                    canvas.drawBitmap(source, inner, RectF(gx * w / n, gy * h / n, (gx + 1) * w / n, (gy + 1) * h / n), paint)
+                    canvas.restore()
+                }
+            }
+            state.copies > 0f -> {
+                canvas.drawColor(Color.BLACK)
+                val m = 1f - 0.3f * state.copies
+                val side = Paint(paint).apply { alpha = 190 }
+                for (sx in listOf(0.14f, 0.86f)) {
+                    canvas.save()
+                    canvas.scale(0.55f * m, 0.55f * m, w * sx, h / 2)
+                    canvas.drawBitmap(source, inner, all, side)
+                    canvas.restore()
+                }
+                canvas.save()
+                canvas.scale(m, m, w / 2, h / 2)
+                canvas.drawBitmap(source, inner, all, paint)
+                canvas.restore()
+            }
             state.pixel > 0f -> {
                 val across = state.pixelCells.toInt().coerceAtLeast(4)
                 val down = maxOf(2, (across * h / w).toInt())
@@ -543,7 +781,7 @@ class FxLayer(context: Context) : View(context) {
                 canvas.drawBitmap(source, left, RectF(0f, 0f, w / 2, h), paint)
                 canvas.restore()
             }
-            state.radialAt(time) > 0f || state.directional > 0f -> {
+            state.radialAt(time) > 0f || state.blurX != 0f || state.blurY != 0f -> {
                 canvas.drawColor(Color.BLACK)
                 // Copies with weight 1/(n+1) add up to an average, which is a blur
                 for (j in 0 until 7) {
@@ -570,7 +808,7 @@ class FxLayer(context: Context) : View(context) {
                 }
                 canvas.drawBitmapMesh(source, n, n, verts, 0, null, 0, paint)
             }
-            state.glitch > 0f || state.rgb > 0f || state.vhs > 0f -> {
+            state.glitch > 0f || state.rgb > 0f || state.vhs > 0f || state.digital > 0f || state.tape > 0f -> {
                 canvas.drawColor(Color.BLACK)
                 val bands = state.bandsAt(time)
                 for (i in 0 until 8) {
@@ -596,6 +834,130 @@ class FxLayer(context: Context) : View(context) {
                 canvas.drawBitmap(source, inner, RectF(all).apply { inset(-spread, -spread) }, glowPaint)
             }
         }
+        extras(canvas, source, inner, all)
+    }
+
+    private val addPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD) }
+    private val plain = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val difference = Paint(Paint.FILTER_BITMAP_FLAG).apply { blendMode = BlendMode.DIFFERENCE }
+    private var blurred: Bitmap? = null
+
+    /** Keeps the bright parts of the picture and paints them in one colour. */
+    private fun brightPass(color: Int, gain: Float): ColorMatrixColorFilter {
+        val r = Color.red(color) / 255f * gain
+        val g = Color.green(color) / 255f * gain
+        val b = Color.blue(color) / 255f * gain
+        return ColorMatrixColorFilter(floatArrayOf(
+            0.6f * r, 1.2f * r, 0.2f * r, 0f, -150f * r,
+            0.6f * g, 1.2f * g, 0.2f * g, 0f, -150f * g,
+            0.6f * b, 1.2f * b, 0.2f * b, 0f, -150f * b,
+            0f, 0f, 0f, 1f, 0f
+        ))
+    }
+
+    /** The newer effects, drawn over what is already there. */
+    private fun extras(canvas: Canvas, source: Bitmap, inner: Rect, all: RectF) {
+        val w = all.width()
+        val h = all.height()
+        if (state.dof > 0f) {
+            val sw = maxOf(4, source.width / 5)
+            val sh = maxOf(4, source.height / 5)
+            val small = blurred?.takeIf { it.width == sw && it.height == sh }
+                ?: Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888).also { blurred = it }
+            Canvas(small).drawBitmap(source, inner, Rect(0, 0, sw, sh), paint)
+            canvas.saveLayer(all, null)
+            canvas.drawBitmap(small, null, all, plain)
+            val mask = Paint().apply {
+                xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
+                shader = RadialGradient(
+                    w / 2, h * 0.45f, w * 0.75f, intArrayOf(0, 0, Color.argb((state.dof * 255).toInt(), 0, 0, 0)),
+                    floatArrayOf(0f, 0.3f, 1f), Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawRect(all, mask)
+            canvas.restore()
+        }
+        if (state.sort > 0f) {
+            val random = Random(time / 160)
+            repeat((6 + state.sort * 18).toInt()) {
+                val y = random.nextInt(2, maxOf(3, source.height - 3))
+                val x0 = random.nextInt(2, maxOf(3, source.width / 2))
+                val length = (source.width * (0.15f + 0.5f * random.nextFloat())).toInt()
+                val sx = w / source.width
+                val sy = h / source.height
+                canvas.drawBitmap(source, Rect(x0, y, x0 + 2, y + 2), RectF(x0 * sx, y * sy, (x0 + length) * sx, (y + 1.6f) * sy), paint)
+            }
+        }
+        if (state.rays > 0f) {
+            val color = FX_COLORS[state.raysColor.coerceIn(0, FX_COLORS.size - 1)]
+            addPaint.colorFilter = brightPass(color, state.rays * 0.7f)
+            for (k in 1..5) {
+                addPaint.alpha = 255 / (k + 1)
+                canvas.save()
+                canvas.scale(1f + k * 0.07f, 1f + k * 0.07f, w * 0.5f, h * 0.12f)
+                canvas.drawBitmap(source, inner, all, addPaint)
+                canvas.restore()
+            }
+        }
+        if (state.aura > 0f) {
+            val color = FX_COLORS[state.auraColor.coerceIn(0, FX_COLORS.size - 1)]
+            addPaint.colorFilter = brightPass(color, state.auraAt(time) * 1.6f)
+            addPaint.alpha = 160
+            for (spread in listOf(w * 0.015f, w * 0.035f, w * 0.06f)) {
+                canvas.drawBitmap(source, inner, RectF(all).apply { inset(-spread, -spread) }, addPaint)
+            }
+        }
+        if (state.edge > 0f) {
+            val color = FX_COLORS[state.edgeColor.coerceIn(0, FX_COLORS.size - 1)]
+            val r = Color.red(color) / 255f * 6f * state.edge
+            val g = Color.green(color) / 255f * 6f * state.edge
+            val b = Color.blue(color) / 255f * 6f * state.edge
+            val layer = Paint().apply {
+                xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD)
+                colorFilter = ColorMatrixColorFilter(floatArrayOf(
+                    0.3f * r, 0.6f * r, 0.1f * r, 0f, 0f,
+                    0.3f * g, 0.6f * g, 0.1f * g, 0f, 0f,
+                    0.3f * b, 0.6f * b, 0.1f * b, 0f, 0f,
+                    0f, 0f, 0f, 1f, 0f
+                ))
+            }
+            val d = w * 0.004f
+            canvas.saveLayer(all, layer)
+            canvas.drawColor(Color.BLACK)
+            canvas.drawBitmap(source, inner, RectF(all).apply { offset(d, 0f) }, plain)
+            canvas.drawBitmap(source, inner, RectF(all).apply { offset(-d, 0f) }, difference)
+            canvas.restore()
+        }
+        if (state.ghost > 0f) {
+            val dir = state.ghostDir(time)
+            for (k in 1..3) {
+                canvas.save()
+                canvas.translate(-dir[0] * k * w, -dir[1] * k * h)
+                plain.alpha = (state.ghost * (150 - k * 35)).toInt()
+                canvas.drawBitmap(source, inner, all, plain)
+                canvas.restore()
+            }
+            plain.alpha = 255
+        }
+        val flash = state.impactAt(time)
+        if (flash > 0f) {
+            val k = 6f
+            val inverted = Paint(Paint.FILTER_BITMAP_FLAG).apply {
+                colorFilter = ColorMatrixColorFilter(floatArrayOf(
+                    -k * 0.213f, -k * 0.715f, -k * 0.072f, 0f, 127f + 128f * k,
+                    -k * 0.213f, -k * 0.715f, -k * 0.072f, 0f, 127f + 128f * k,
+                    -k * 0.213f, -k * 0.715f, -k * 0.072f, 0f, 127f + 128f * k,
+                    0f, 0f, 0f, 1f, 0f
+                ))
+                alpha = (flash * 255).toInt()
+            }
+            canvas.drawBitmap(source, inner, all, inverted)
+        }
+        if (state.tape > 0f) {
+            plain.color = Color.argb((state.tape * 70).toInt(), 255, 255, 255)
+            canvas.drawRect(0f, h * state.tapePos(time) - h * 0.03f, w, h * state.tapePos(time) + h * 0.03f, plain)
+            plain.color = Color.WHITE
+        }
     }
 }
 
@@ -611,8 +973,10 @@ class VignetteView(context: Context) : View(context) {
     var grain = 0f
         set(value) { if (field != value) { field = value; invalidate() } }
     var grainSeed = 0f
-        set(value) { if (field != value) { field = value; if (grain > 0f) invalidate() } }
+        set(value) { if (field != value) { field = value; if (grain > 0f || speedLines > 0f) invalidate() } }
     var lines = 0f
+        set(value) { if (field != value) { field = value; invalidate() } }
+    var speedLines = 0f
         set(value) { if (field != value) { field = value; invalidate() } }
     var leak = 0f
         set(value) { if (field != value) { field = value; invalidate() } }
@@ -658,6 +1022,24 @@ class VignetteView(context: Context) : View(context) {
             paint.xfermode = additive
             canvas.drawRect(0f, 0f, w, h, paint)
             paint.xfermode = null
+        }
+        if (speedLines > 0f) {
+            val random = Random((grainSeed / 3).toInt())
+            paint.shader = null
+            paint.style = Paint.Style.FILL
+            paint.color = Color.argb((speedLines * 0.85f * 255).toInt(), 255, 255, 255)
+            val path = Path()
+            for (i in 0 until 80) {
+                if (random.nextFloat() < 0.45f) continue
+                val angle = i * (2 * PI / 80).toFloat()
+                val inner = 0.62f + 0.2f * random.nextFloat()
+                path.rewind()
+                path.moveTo(w / 2 + cos(angle) * w / 2 * inner * 1.15f, h / 2 + sin(angle) * h / 2 * inner * 1.15f)
+                path.lineTo(w / 2 + cos(angle - 0.025f) * w / 2 * 1.4f, h / 2 + sin(angle - 0.025f) * h / 2 * 1.4f)
+                path.lineTo(w / 2 + cos(angle + 0.025f) * w / 2 * 1.4f, h / 2 + sin(angle + 0.025f) * h / 2 * 1.4f)
+                path.close()
+                canvas.drawPath(path, paint)
+            }
         }
         if (lines > 0f) {
             paint.shader = null

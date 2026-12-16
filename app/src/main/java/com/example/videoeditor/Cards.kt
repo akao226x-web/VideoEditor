@@ -272,7 +272,7 @@ class Card(
                     canvas.drawRect(0f, 0f, side, side, paint)
                     paint.shader = null
                 }
-                FX_VHS -> {
+                FX_VHS, FX_TAPE -> {
                     scene(0f, 0f, sky, sun, hill)
                     paint.color = Color.argb(150, 255, 0, 60)
                     canvas.drawCircle(side * 0.68f - side * 0.04f, side * 0.32f, side * 0.13f, paint)
@@ -383,6 +383,126 @@ class Card(
                         val shift = side * ((phase + i * 0.3f) % 1f)
                         canvas.drawLine(shift - side * 0.4f, side * i / 8f, shift, side * i / 8f, paint)
                     }
+                }
+                FX_HOT -> scene(0f, 0f, Color.rgb(230, 90, 40), Color.rgb(255, 235, 90), Color.rgb(150, 30, 30))
+                FX_SORT -> {
+                    scene(0f, 0f, sky, sun, hill)
+                    for (i in 0 until 9) {
+                        paint.color = if (i % 3 == 0) sun else if (i % 3 == 1) sky else hill
+                        val y = side * (0.1f + i * 0.1f)
+                        val len = side * (0.25f + 0.5f * ((i * 37) % 10) / 10f)
+                        val x = side * ((phase * 0.3f + i * 0.13f) % 0.5f)
+                        canvas.drawRect(x, y, x + len, y + side / 28, paint)
+                    }
+                }
+                FX_RAYS -> {
+                    scene(0f, 0f, DEEP, sun, Color.rgb(30, 60, 90))
+                    paint.style = Paint.Style.FILL
+                    paint.color = Color.argb(80, 255, 240, 170)
+                    for (i in 0 until 7) {
+                        val a = 0.5f + i * 0.35f + 0.1f * sin(phase * 6)
+                        val path = Path().apply {
+                            moveTo(side * 0.68f, side * 0.32f)
+                            lineTo(side * 0.68f + kotlin.math.cos(a) * side, side * 0.32f + sin(a) * side)
+                            lineTo(side * 0.68f + kotlin.math.cos(a + 0.12f) * side, side * 0.32f + sin(a + 0.12f) * side)
+                            close()
+                        }
+                        canvas.drawPath(path, paint)
+                    }
+                }
+                FX_DOF -> {
+                    scene(0f, 0f, sky, sun, hill)
+                    paint.shader = RadialGradient(
+                        side / 2, side * 0.45f, side * 0.75f, intArrayOf(0, 0, Color.argb(190, 150, 160, 190)),
+                        floatArrayOf(0f, 0.35f, 1f), Shader.TileMode.CLAMP
+                    )
+                    canvas.drawRect(0f, 0f, side, side, paint)
+                    paint.shader = null
+                }
+                FX_LINES -> {
+                    scene(0f, 0f, sky, sun, hill)
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = side / 60
+                    paint.color = Color.argb(220, 255, 255, 255)
+                    val random = kotlin.random.Random((phase * 6).toInt())
+                    for (i in 0 until 26) {
+                        val a = i * 0.2417f
+                        val near = side * (0.3f + 0.15f * random.nextFloat())
+                        canvas.drawLine(
+                            side / 2 + kotlin.math.cos(a) * near, side / 2 + sin(a) * near,
+                            side / 2 + kotlin.math.cos(a) * side, side / 2 + sin(a) * side, paint
+                        )
+                    }
+                    paint.style = Paint.Style.FILL
+                }
+                FX_IMPACT -> if ((phase * 3f) % 1f < 0.45f) {
+                    paint.color = Color.WHITE
+                    canvas.drawRect(0f, 0f, side, side, paint)
+                    paint.color = Color.BLACK
+                    canvas.drawCircle(side * 0.68f, side * 0.32f, side * 0.13f, paint)
+                    canvas.drawRect(0f, side * 0.75f, side, side, paint)
+                } else scene(0f, 0f, sky, sun, hill)
+                FX_AURA -> {
+                    scene(0f, 0f, Color.rgb(20, 20, 50), Color.rgb(255, 240, 200), Color.rgb(30, 40, 90))
+                    val radius = side * (0.3f + 0.05f * sin(phase * 6))
+                    paint.shader = RadialGradient(
+                        side * 0.68f, side * 0.32f, radius, intArrayOf(Color.argb(0, 176, 102, 255), Color.argb(200, 176, 102, 255), 0),
+                        floatArrayOf(0.3f, 0.5f, 1f), Shader.TileMode.CLAMP
+                    )
+                    canvas.drawCircle(side * 0.68f, side * 0.32f, radius, paint)
+                    paint.shader = null
+                }
+                FX_GHOST -> {
+                    scene(0f, 0f, sky, sun, hill)
+                    for (k in 1..3) {
+                        canvas.saveLayerAlpha(0f, 0f, side, side, 120 - k * 25)
+                        scene(-k * side * 0.05f * (0.5f + 0.5f * sin(phase * 6)), 0f, sky, sun, hill)
+                        canvas.restore()
+                    }
+                }
+                FX_EDGE -> {
+                    paint.color = Color.rgb(8, 6, 16)
+                    canvas.drawRect(0f, 0f, side, side, paint)
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = side / 30
+                    paint.color = Color.rgb(61, 220, 255)
+                    canvas.drawCircle(side * 0.68f, side * 0.32f, side * 0.13f, paint)
+                    val path = Path().apply {
+                        moveTo(0f, side * 0.95f)
+                        lineTo(side * 0.38f, side * 0.48f)
+                        lineTo(side * 0.62f, side * 0.75f)
+                        lineTo(side * 0.78f, side * 0.62f)
+                        lineTo(side, side * 0.95f)
+                    }
+                    canvas.drawPath(path, paint)
+                    paint.style = Paint.Style.FILL
+                }
+                FX_MBLUR -> {
+                    for (k in 0..4) {
+                        canvas.saveLayerAlpha(0f, 0f, side, side, 80)
+                        scene((k - 2) * side * 0.04f, 0f, sky, sun, hill)
+                        canvas.restore()
+                    }
+                }
+                FX_COPIES -> {
+                    paint.color = DEEP
+                    canvas.drawRect(0f, 0f, side, side, paint)
+                    for (sx in listOf(0.14f, 0.86f, 0.5f)) {
+                        canvas.save()
+                        val scale = if (sx == 0.5f) 0.7f else 0.4f
+                        canvas.scale(scale, scale, side * sx, side / 2)
+                        canvas.translate(side * (sx - 0.5f), 0f)
+                        scene(0f, 0f, sky, sun, hill)
+                        canvas.restore()
+                    }
+                }
+                FX_TILES -> for (gy in 0..1) for (gx in 0..1) {
+                    canvas.save()
+                    canvas.clipRect(gx * side / 2, gy * side / 2, (gx + 1) * side / 2, (gy + 1) * side / 2)
+                    canvas.translate(gx * side / 2, gy * side / 2)
+                    canvas.scale(0.5f, 0.5f)
+                    scene(0f, 0f, sky, sun, hill)
+                    canvas.restore()
                 }
                 FX_DISPLACE -> for (i in 0 until 10) {
                     canvas.save()
