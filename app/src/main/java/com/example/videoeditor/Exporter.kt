@@ -44,11 +44,12 @@ fun clipped(uri: Uri, from: Long, to: Long) = MediaItem.Builder()
 
 /** One export. Call release() when it is over. */
 @OptIn(UnstableApi::class)
-class Exporter(private val context: Context, private val project: Project) {
+class Exporter(private val context: Context, private val project: Project, shortSide: Int = 720) {
 
-    private val size = project.canvasSize()
+    private val size = project.canvasSize(shortSide)
     private val width = size.first
     private val height = size.second
+    val frameSize: Pair<Int, Int> get() = size
     private val retrievers = HashMap<Long, MediaMetadataRetriever>()
     private val textPictures = HashMap<Pair<Long, String>, Bitmap>()
     private val stillPictures = HashMap<Long, Bitmap>()

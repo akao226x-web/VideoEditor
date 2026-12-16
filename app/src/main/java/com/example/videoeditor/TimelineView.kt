@@ -441,26 +441,39 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
         }
     }
 
+    /** One reader per video, used only on the loader thread. */
+    private val readers = HashMap<Uri, MediaMetadataRetriever>()
+    /** The last picture that arrived for a video, shown while the right one is still coming. */
+    private val lastThumb = HashMap<Uri, Bitmap>()
+
     private fun thumbnail(clip: Clip, second: Long): Bitmap? {
         val key = "${clip.uri}@$second"
         if (!thumbs.containsKey(key)) {
             thumbs[key] = null
             loader.execute {
-                val retriever = MediaMetadataRetriever()
                 val bitmap = runCatching {
-                    retriever.setDataSource(context, clip.uri)
-                    retriever.getScaledFrameAtTime(
-                        second * 1_000_000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 160, 160
-                    )
+                    val reader = readers.getOrPut(clip.uri) {
+                        MediaMetadataRetriever().apply { setDataSource(context, clip.uri) }
+                    }
+                    val at = second * 1_000_000
+                    reader.getScaledFrameAtTime(at, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 160, 160)
+                        ?: reader.getFrameAtTime(at, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)?.let {
+                            Bitmap.createScaledBitmap(it, 160, maxOf(1, 160 * it.height / it.width), true)
+                        }
                 }.getOrNull()
-                runCatching { retriever.release() }
-                post { thumbs[key] = bitmap; invalidate() }
+                post {
+                    thumbs[key] = bitmap
+                    if (bitmap != null) lastThumb[clip.uri] = bitmap
+                    invalidate()
+                }
             }
         }
-        return thumbs[key]
+        return thumbs[key] ?: lastThumb[clip.uri]
     }
 
     fun release() {
         loader.shutdownNow()
+        readers.values.forEach { runCatching { it.release() } }
+        readers.clear()
     }
 }

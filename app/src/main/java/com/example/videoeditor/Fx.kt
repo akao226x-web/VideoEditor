@@ -522,6 +522,8 @@ class FxLayer(context: Context) : View(context) {
         val w = width.toFloat()
         val h = height.toFloat()
         val all = RectF(0f, 0f, w, h)
+        // The edge of the captured picture can hold a stray green line, so the outer pixels are left out
+        val inner = Rect(2, 2, source.width - 2, source.height - 2)
         paint.colorFilter = gray
         when {
             state.pixel > 0f -> {
@@ -529,12 +531,12 @@ class FxLayer(context: Context) : View(context) {
                 val down = maxOf(2, (across * h / w).toInt())
                 val small = tiny?.takeIf { it.width == across && it.height == down }
                     ?: Bitmap.createBitmap(across, down, Bitmap.Config.ARGB_8888).also { tiny = it }
-                Canvas(small).drawBitmap(source, null, Rect(0, 0, across, down), paint)
+                Canvas(small).drawBitmap(source, inner, Rect(0, 0, across, down), paint)
                 canvas.drawBitmap(small, null, all, blocky)
             }
             state.mirror > 0f -> {
                 val half = source.width / 2
-                val left = Rect(0, 0, half, source.height)
+                val left = Rect(2, 2, half, source.height - 2)
                 canvas.drawBitmap(source, left, RectF(0f, 0f, w / 2, h), paint)
                 canvas.save()
                 canvas.scale(-1f, 1f, w / 2, 0f)
@@ -551,7 +553,7 @@ class FxLayer(context: Context) : View(context) {
                     val grow = 1 + k * state.radialAt(time) * 0.18f
                     canvas.scale(grow, grow, w / 2, h / 2)
                     canvas.translate(state.blurX * w * (k - 0.5f), state.blurY * h * (k - 0.5f))
-                    canvas.drawBitmap(source, null, all, paint)
+                    canvas.drawBitmap(source, inner, all, paint)
                     canvas.restore()
                 }
                 paint.alpha = 255
@@ -572,7 +574,7 @@ class FxLayer(context: Context) : View(context) {
                 canvas.drawColor(Color.BLACK)
                 val bands = state.bandsAt(time)
                 for (i in 0 until 8) {
-                    val part = Rect(0, source.height * i / 8, source.width, source.height * (i + 1) / 8)
+                    val part = Rect(2, maxOf(2, source.height * i / 8), source.width - 2, minOf(source.height - 2, source.height * (i + 1) / 8))
                     if (gray != null) {
                         // Black and white leaves no colours to split
                         val shift = bands[i] * w
@@ -591,7 +593,7 @@ class FxLayer(context: Context) : View(context) {
         if (state.glow > 0f) {
             glowPaint.alpha = (state.glow * 255).toInt()
             for (spread in listOf(0f, w * 0.012f, w * 0.025f)) {
-                canvas.drawBitmap(source, null, RectF(all).apply { inset(-spread, -spread) }, glowPaint)
+                canvas.drawBitmap(source, inner, RectF(all).apply { inset(-spread, -spread) }, glowPaint)
             }
         }
     }

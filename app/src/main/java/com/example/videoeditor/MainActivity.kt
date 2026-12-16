@@ -51,6 +51,8 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.transformer.Composition
+import androidx.media3.transformer.DefaultEncoderFactory
+import androidx.media3.transformer.VideoEncoderSettings
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
@@ -191,6 +193,8 @@ class MainActivity : AppCompatActivity() {
         Media.cleanUp(this, Store.loadAll(this))
         buildUi()
         player.setVideoTextureView(texture)
+        // Gets the next video ready before the cut reaches it
+        player.setPreloadConfiguration(ExoPlayer.PreloadConfiguration(4_000_000L))
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 toast("پخش این ویدیو ممکن نیست: ${error.errorCodeName}")
@@ -274,6 +278,16 @@ class MainActivity : AppCompatActivity() {
         }
         top.addSpaced(button("خروجی", primary = true) { export() })
         top.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        timeLabel = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            typeface = Typeface.DEFAULT_BOLD
+            textDirection = View.TEXT_DIRECTION_LTR
+            background = rounded(0x33FFFFFF, 14)
+            setPadding(dp(12), dp(5), dp(12), dp(5))
+        }
+        top.addView(timeLabel)
+        top.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         top.addSpaced(button("منو") { goHome() })
         column.addView(top)
 
@@ -292,7 +306,6 @@ class MainActivity : AppCompatActivity() {
         small(roundButton(R.drawable.ic_key, closes = false) { toggleKeyframe() })
         under.addView(left, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.LEFT or Gravity.CENTER_VERTICAL))
 
-        val middle = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         playButton = ImageView(this).apply {
             setImageResource(R.drawable.ic_play)
             setColorFilter(Color.WHITE)
@@ -304,15 +317,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(10), dp(10), dp(10), dp(10))
             setOnClickListener { togglePlay() }
         }
-        middle.addView(playButton, dp(44), dp(44))
-        timeLabel = TextView(this).apply {
-            setTextColor(Color.WHITE)
-            textSize = 12f
-            textDirection = View.TEXT_DIRECTION_LTR
-            setPadding(dp(8), 0, 0, 0)
-        }
-        middle.addView(timeLabel)
-        under.addView(middle, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+        under.addView(playButton, FrameLayout.LayoutParams(dp(46), dp(46), Gravity.CENTER))
 
         val right = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         right.addView(roundButton(R.drawable.ic_resize) { aspectPanel() }, dp(36), dp(36))
@@ -460,26 +465,37 @@ class MainActivity : AppCompatActivity() {
         column.addView(TextView(this).apply {
             text = "AkaoED"
             setTextColor(Color.WHITE)
-            textSize = 28f
+            textSize = 34f
             typeface = Typeface.DEFAULT_BOLD
+            letterSpacing = 0.06f
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dp(2))
+            setShadowLayer(dp(14).toFloat(), 0f, 0f, 0xAA8E5CFF.toInt())
+            setPadding(0, dp(4), 0, dp(2))
         })
         column.addView(TextView(this).apply {
-            text = "نسخه ۱۳"
+            text = "ویرایشگر ویدیو  ·  نسخه ۱۴"
             setTextColor(0xFF9C93B3.toInt())
             textSize = 11f
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(12))
         })
         val buttons = LinearLayout(this)
-        fun big(title: String, note: String?, accent: Int, action: () -> Unit) {
+        fun big(title: String, note: String?, accent: Int, icon: Int, action: () -> Unit) {
             val box = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                background = rounded(Color.WHITE, 24)
+                background = rounded(if (note == null) Color.WHITE else 0xFFEDE8F5.toInt(), 24)
                 setOnClickListener { action() }
             }
+            box.addView(ImageView(this).apply {
+                setImageResource(icon)
+                setColorFilter(Color.WHITE)
+                background = GradientDrawable(
+                    GradientDrawable.Orientation.TL_BR,
+                    intArrayOf(accent, if (note == null) 0xFFB43C9E.toInt() else 0xFFB9B2CC.toInt())
+                ).apply { shape = GradientDrawable.OVAL }
+                setPadding(dp(9), dp(9), dp(9), dp(9))
+            }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { bottomMargin = dp(6) })
             box.addView(TextView(this).apply {
                 text = title
                 setTextColor(Color.BLACK)
@@ -497,13 +513,14 @@ class MainActivity : AppCompatActivity() {
             }
             buttons.addView(box, LinearLayout.LayoutParams(0, dp(100), 1f).apply { setMargins(dp(4), 0, dp(4), 0) })
         }
-        big("ویدیو", null, VIOLET) { startProject() }
-        big("عکس", "به زودی", RED) { toast("این بخش به زودی اضافه می‌شود") }
-        big("آرت‌ساز", "به زودی", RED) { toast("این بخش به زودی اضافه می‌شود") }
+        big("ویدیو", null, VIOLET, R.drawable.ic_play) { startProject() }
+        big("عکس", "به زودی", RED, R.drawable.ic_layer) { toast("این بخش به زودی اضافه می‌شود") }
+        big("آرت‌ساز", "به زودی", RED, R.drawable.ic_effect) { toast("این بخش به زودی اضافه می‌شود") }
         column.addView(buttons)
         column.addView(TextView(this).apply {
-            text = "پروژه‌ها"
+            text = "پروژه‌های من"
             setTextColor(0xFFC9B2FF.toInt())
+            typeface = Typeface.DEFAULT_BOLD
             textSize = 16f
             setPadding(dp(4), dp(22), dp(4), dp(8))
         })
@@ -560,12 +577,22 @@ class MainActivity : AppCompatActivity() {
                 setPadding(dp(10), dp(10), dp(6), dp(10))
                 setOnClickListener { openProject(info.id) }
             }
-            row.addView(ImageView(this).apply {
-                scaleType = ImageView.ScaleType.CENTER_CROP
+            val picture = FrameLayout(this).apply {
                 background = rounded(0xFF2A1F3D.toInt(), 12)
                 clipToOutline = true
+            }
+            picture.addView(ImageView(this).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
                 thumb?.let { setImageBitmap(it) }
-            }, LinearLayout.LayoutParams(dp(76), dp(56)))
+            }, MATCH_PARENT, MATCH_PARENT)
+            if (saved.clips.isNotEmpty()) picture.addView(TextView(this).apply {
+                text = clock(saved.lengthMs)
+                setTextColor(Color.WHITE)
+                textSize = 10f
+                background = rounded(0xAA000000.toInt(), 8)
+                setPadding(dp(5), dp(1), dp(5), dp(1))
+            }, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.LEFT).apply { setMargins(dp(4), 0, 0, dp(4)) })
+            row.addView(picture, LinearLayout.LayoutParams(dp(88), dp(62)))
             val text = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             text.addView(TextView(this).apply {
                 this.text = info.name
@@ -574,7 +601,7 @@ class MainActivity : AppCompatActivity() {
             })
             text.addView(TextView(this).apply {
                 this.text = if (saved.clips.isEmpty()) "خالی  ·  ${format.format(java.util.Date(info.modified))}"
-                else "${saved.clips.size} تکه  ·  ${clock(saved.lengthMs)}  ·  ${format.format(java.util.Date(info.modified))}"
+                else "${saved.clips.size} تکه  ·  ${format.format(java.util.Date(info.modified))}"
                 setTextColor(0xFF9D93B5.toInt())
                 textSize = 12f
             })
@@ -902,9 +929,24 @@ class MainActivity : AppCompatActivity() {
         onRelease: () -> Unit = {},
         onChange: (Int) -> Unit
     ) {
-        val title = TextView(this).apply {
+        val name = TextView(this).apply {
             setTextColor(Color.WHITE)
-            text = "$label: ${format(value)}"
+            textSize = 13f
+            text = label
+        }
+        val shown = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            textDirection = View.TEXT_DIRECTION_LTR
+            background = rounded(0xFF3A2A5C.toInt(), 10)
+            setPadding(dp(10), dp(2), dp(10), dp(2))
+            text = format(value)
+        }
+        val title = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(2), dp(6), dp(2), 0)
+            addView(name, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(shown)
         }
         val bar = SeekBar(this).apply {
             this.max = max - min
@@ -916,7 +958,7 @@ class MainActivity : AppCompatActivity() {
         bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: SeekBar, progress: Int, fromUser: Boolean) {
                 if (!fromUser) return
-                title.text = "$label: ${format(progress + min)}"
+                shown.text = format(progress + min)
                 onChange(progress + min)
             }
             override fun onStartTrackingTouch(s: SeekBar) {}
@@ -978,7 +1020,7 @@ class MainActivity : AppCompatActivity() {
             closePanel()
             select(null)
             refresh()
-        })
+        }.apply { setTextColor(0xFFFF6B88.toInt()) })
         panel.addView(actions)
         panel.addView(label(FX_NAMES[fx.kind]))
         val shownPower = if (fx.visibleAt(positionMs)) fx.intensityAt(positionMs) else fx.intensity
@@ -1393,8 +1435,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun label(value: String) = TextView(this).apply {
         text = value
-        setTextColor(Color.WHITE)
-        setPadding(0, dp(6), 0, dp(2))
+        setTextColor(0xFFC9B8E8.toInt())
+        textSize = 13f
+        setPadding(dp(2), dp(8), 0, dp(4))
     }
 
     private fun strip(views: List<View>) {
@@ -1413,9 +1456,13 @@ class MainActivity : AppCompatActivity() {
             textSize = 11f
             setTextColor(Color.WHITE)
         }
-        background = rounded(color, 18).apply { setStroke(dp(1), ACCENT) }
-        width = dp(40)
-        height = dp(40)
+        background = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(color)
+            setStroke(dp(2), 0x88FFFFFF.toInt())
+        }
+        width = dp(38)
+        height = dp(38)
         setOnClickListener { action() }
     }
 
@@ -1436,9 +1483,12 @@ class MainActivity : AppCompatActivity() {
         text = name
         textSize = 14f
         gravity = Gravity.CENTER
-        setTextColor(Color.WHITE)
-        background = rounded(if (on) VIOLET else SURFACE, 20)
-        setPadding(dp(14), dp(8), dp(14), dp(8))
+        setTextColor(if (on) Color.WHITE else 0xFFC9B8E8.toInt())
+        typeface = if (on) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+        background = if (on) GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(VIOLET, 0xFFB43C9E.toInt()))
+            .apply { cornerRadius = dp(20).toFloat() }
+        else rounded(0xFF241A36.toInt(), 20)
+        setPadding(dp(16), dp(8), dp(16), dp(8))
         setOnClickListener { action() }
     }
 
@@ -2506,17 +2556,96 @@ class MainActivity : AppCompatActivity() {
         closePanel()
         select(null)
         if (project.clips.isEmpty()) return toast("اول یک ویدیو اضافه کن")
+        qualityDialog { shortSide, quality -> runExport(shortSide, quality) }
+    }
+
+    /** Asks for the size and the quality of the finished video. */
+    private fun qualityDialog(then: (Int, Int) -> Unit) {
+        val prefs = getSharedPreferences("settings", MODE_PRIVATE)
+        val sizes = listOf(360, 480, 720, 1080)
+        var sizeIndex = prefs.getInt("export_size", 2).coerceIn(0, 3)
+        var quality = prefs.getInt("export_quality", 1).coerceIn(0, 2)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(4))
+        }
+        val info = TextView(this).apply {
+            setTextColor(ACCENT)
+            textSize = 13f
+            gravity = Gravity.CENTER
+            setPadding(0, dp(14), 0, 0)
+        }
+        fun refreshInfo() {
+            val (w, h) = project.canvasSize(sizes[sizeIndex])
+            val megabytes = exportBitrate(w, h, quality) / 8.0 * project.lengthMs / 1000 / 1_000_000
+            info.text = "${w}×${h}  ·  حدود ${megabytes.roundToInt().coerceAtLeast(1)} مگابایت"
+        }
+        fun choices(title: String, names: List<String>, current: () -> Int, choose: (Int) -> Unit) {
+            box.addView(TextView(this).apply {
+                text = title
+                setTextColor(Color.WHITE)
+                setPadding(0, dp(10), 0, dp(6))
+            })
+            val row = LinearLayout(this)
+            val chips = names.mapIndexed { i, name ->
+                TextView(this).apply {
+                    text = name
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.WHITE)
+                    setPadding(dp(8), dp(10), dp(8), dp(10))
+                }.also { chip ->
+                    row.addView(chip, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { setMargins(dp(3), 0, dp(3), 0) })
+                }
+            }
+            fun paint() = chips.forEachIndexed { i, chip ->
+                chip.background = if (i == current()) GradientDrawable(
+                    GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(VIOLET, RED)
+                ).apply { cornerRadius = dp(16).toFloat() } else rounded(SURFACE, 16)
+            }
+            chips.forEachIndexed { i, chip ->
+                chip.setOnClickListener { choose(i); paint(); refreshInfo() }
+            }
+            paint()
+            box.addView(row)
+        }
+        choices("وضوح", listOf("360p", "480p", "720p", "1080p"), { sizeIndex }) { sizeIndex = it }
+        choices("کیفیت", listOf("کم", "متوسط", "بالا"), { quality }) { quality = it }
+        box.addView(info)
+        refreshInfo()
+        AlertDialog.Builder(this)
+            .setTitle("کیفیت خروجی")
+            .setView(box)
+            .setPositiveButton("ساخت خروجی") { _, _ ->
+                prefs.edit().putInt("export_size", sizeIndex).putInt("export_quality", quality).apply()
+                then(sizes[sizeIndex], quality)
+            }
+            .setNegativeButton("انصراف", null)
+            .show()
+    }
+
+    private fun exportBitrate(width: Int, height: Int, quality: Int): Int =
+        (width.toLong() * height * 30 * listOf(0.05, 0.09, 0.15)[quality]).toInt().coerceIn(500_000, 30_000_000)
+
+    private fun runExport(shortSide: Int, quality: Int) {
         val output = File(cacheDir, "export_${System.currentTimeMillis()}.mp4")
         // Free the phone's decoders for the export
         player.stop()
         audioPlayers.values.forEach { it.stop() }
         setBusy(true)
 
-        val job = Exporter(this, project)
+        val job = Exporter(this, project, shortSide)
+        val (outWidth, outHeight) = job.frameSize
         exporter = job
         val running = Transformer.Builder(this)
             .setVideoMimeType(MimeTypes.VIDEO_H264)
             .setAudioMimeType(MimeTypes.AUDIO_AAC)
+            .setEncoderFactory(
+                DefaultEncoderFactory.Builder(this)
+                    .setRequestedVideoEncoderSettings(
+                        VideoEncoderSettings.Builder().setBitrate(exportBitrate(outWidth, outHeight, quality)).build()
+                    )
+                    .build()
+            )
             .addListener(object : Transformer.Listener {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                     transformer = null
@@ -2531,7 +2660,13 @@ class MainActivity : AppCompatActivity() {
                 ) {
                     output.delete()
                     finishExport()
-                    toast("خطا: ${exportException.errorCodeName}")
+                    val reason = generateSequence<Throwable>(exportException) { it.cause }
+                        .mapNotNull { it.message }.distinct().joinToString("\n")
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("خروجی ساخته نشد")
+                        .setMessage("${exportException.errorCodeName}\n\n$reason\n\nوضوح یا کیفیت را کمتر کن و دوباره امتحان کن.")
+                        .setPositiveButton("باشه", null)
+                        .show()
                 }
             })
             .build()

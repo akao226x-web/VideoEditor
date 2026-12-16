@@ -331,17 +331,17 @@ data class Project(
     }
 
     /** Output size, taken from the first clip with its short side set to 720. */
-    fun canvasSize(): Pair<Int, Int> {
+    fun canvasSize(shortSide: Int = 720): Pair<Int, Int> {
         ASPECTS.getOrNull(aspect - 1)?.let { (a, b) ->
-            val w = if (a >= b) 720 * a / b else 720
-            val h = if (a >= b) 720 else 720 * b / a
+            val w = if (a >= b) shortSide * a / b else shortSide
+            val h = if (a >= b) shortSide else shortSide * b / a
             return w / 2 * 2 to h / 2 * 2
         }
         val first = clips.firstOrNull() ?: return 1280 to 720
         val turned = first.rotation % 180 != 0
         val w = if (turned) first.height else first.width
         val h = if (turned) first.width else first.height
-        val scale = 720f / minOf(w, h)
+        val scale = shortSide.toFloat() / minOf(w, h)
         return (w * scale / 2).toInt() * 2 to (h * scale / 2).toInt() * 2
     }
 }

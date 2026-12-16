@@ -297,7 +297,13 @@ object Transitions {
         val frame = runCatching {
             retriever.setDataSource(context, clip.uri)
             val side = maxOf(width, height)
-            Media.frame(retriever, maxOf(clip.startMs, clip.endMs - 60), side, side)
+            // The very last moment of a video sometimes has no picture, so earlier ones are tried too
+            var found: Bitmap? = null
+            for (back in longArrayOf(60, 250, 700, 1500)) {
+                found = Media.frame(retriever, maxOf(clip.startMs, clip.endMs - back), side, side)
+                if (found != null) break
+            }
+            found
         }.getOrNull()
         runCatching { retriever.release() }
         if (frame == null) return result
