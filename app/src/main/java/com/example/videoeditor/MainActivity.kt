@@ -594,50 +594,74 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(12))
         })
-        val buttons = LinearLayout(this)
-        var target = buttons
-        fun big(title: String, note: String?, accent: Int, icon: Int, action: () -> Unit) {
+        val soon = { toast("این بخش به زودی اضافه می‌شود") }
+        // Top: a wide video button (two buttons wide) and the photo button beside it
+        val top = LinearLayout(this)
+        val video = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(18), 0, dp(18), 0)
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF8E5CFF.toInt(), 0xFFC23C9E.toInt(), 0xFFFF3B5C.toInt()))
+                .apply { cornerRadius = dp(26).toFloat() }
+            elevation = dp(6).toFloat()
+            setOnClickListener { startProject() }
+        }
+        video.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_play)
+            setColorFilter(Color.WHITE)
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x33FFFFFF) }
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+        }, LinearLayout.LayoutParams(dp(58), dp(58)))
+        val videoText = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        videoText.addView(TextView(this).apply {
+            text = "ساخت ویدیو"
+            setTextColor(Color.WHITE)
+            textSize = 22f
+            typeface = Typeface.DEFAULT_BOLD
+        })
+        videoText.addView(TextView(this).apply {
+            text = "پروژه‌ی تازه را شروع کن"
+            setTextColor(0xCCFFFFFF.toInt())
+            textSize = 12f
+        })
+        video.addView(videoText, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(14) })
+        top.addView(video, LinearLayout.LayoutParams(0, dp(104), 2f).apply { marginEnd = dp(8) })
+        fun tile(title: String, icon: Int, height: Int, titleSize: Float, row: LinearLayout, weight: Float, action: () -> Unit) {
             val box = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                background = rounded(if (note == null) Color.WHITE else 0xFFEDE8F5.toInt(), 24)
+                background = rounded(SURFACE, 22).apply { setStroke(dp(1), 0x558E5CFF) }
                 setOnClickListener { action() }
             }
             box.addView(ImageView(this).apply {
                 setImageResource(icon)
-                setColorFilter(Color.WHITE)
-                background = GradientDrawable(
-                    GradientDrawable.Orientation.TL_BR,
-                    intArrayOf(accent, if (note == null) 0xFFB43C9E.toInt() else 0xFFB9B2CC.toInt())
-                ).apply { shape = GradientDrawable.OVAL }
-                setPadding(dp(9), dp(9), dp(9), dp(9))
-            }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { bottomMargin = dp(6) })
+                setColorFilter(0xFFC9A6FF.toInt())
+            }, LinearLayout.LayoutParams(dp(if (height > 90) 34 else 24), dp(if (height > 90) 34 else 24)))
             box.addView(TextView(this).apply {
                 text = title
-                setTextColor(Color.BLACK)
-                textSize = 19f
+                setTextColor(Color.WHITE)
+                textSize = titleSize
                 typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
+                maxLines = 1
+                setPadding(0, dp(4), 0, 0)
             })
-            if (note != null) {
-                box.addView(TextView(this).apply {
-                    text = note
-                    setTextColor(accent)
-                    textSize = 12f
-                    gravity = Gravity.CENTER
-                })
-            }
-            target.addView(box, LinearLayout.LayoutParams(0, dp(100), 1f).apply { setMargins(dp(4), 0, dp(4), 0) })
+            box.addView(TextView(this).apply {
+                text = "به زودی"
+                setTextColor(0xFFFF6B88.toInt())
+                textSize = if (height > 90) 11f else 9f
+                gravity = Gravity.CENTER
+            })
+            row.addView(box, LinearLayout.LayoutParams(0, dp(height), weight).apply { setMargins(dp(3), 0, dp(3), 0) })
         }
-        big("ویدیو", null, VIOLET, R.drawable.ic_play) { startProject() }
-        big("عکس", "به زودی", RED, R.drawable.ic_layer) { toast("این بخش به زودی اضافه می‌شود") }
-        big("آرت‌ساز", "به زودی", RED, R.drawable.ic_effect) { toast("این بخش به زودی اضافه می‌شود") }
-        column.addView(buttons)
-        target = LinearLayout(this)
-        big("ادیت صدا", "به زودی", RED, R.drawable.ic_music) { toast("این بخش به زودی اضافه می‌شود") }
-        big("انیمیت", "به زودی", RED, R.drawable.ic_key) { toast("این بخش به زودی اضافه می‌شود") }
-        big("ویدیو عمودی", "به زودی", RED, R.drawable.ic_resize) { toast("این بخش به زودی اضافه می‌شود") }
-        column.addView(target, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+        tile("عکس", R.drawable.ic_layer, 104, 17f, top, 1f, soon)
+        column.addView(top)
+        // Under them: four smaller options in a row
+        val small = LinearLayout(this)
+        tile("آرت‌ساز", R.drawable.ic_effect, 76, 11f, small, 1f, soon)
+        tile("ادیت صدا", R.drawable.ic_music, 76, 11f, small, 1f, soon)
+        tile("انیمیت", R.drawable.ic_key, 76, 11f, small, 1f, soon)
+        tile("ویدیو عمودی", R.drawable.ic_resize, 76, 11f, small, 1f, soon)
+        column.addView(small, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
         column.addView(TextView(this).apply {
             text = "پروژه‌های من"
             setTextColor(0xFFC9B2FF.toInt())
@@ -918,7 +942,6 @@ class MainActivity : AppCompatActivity() {
         }
         screen = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
-            foreground = GradientDrawable().apply { setStroke(dp(2), Color.GRAY) }
         }
         mover = FrameLayout(this)
         texture = TextureView(this)
@@ -1007,16 +1030,16 @@ class MainActivity : AppCompatActivity() {
             }
             item.addView(ImageView(this).apply {
                 setImageResource(icon)
-                setColorFilter(0xFF8FD8FF.toInt())
+                setColorFilter(0xFFC9A6FF.toInt())
                 setPadding(dp(8), dp(8), dp(8), dp(8))
-                background = rounded(0x1F5CC8FF, 14).apply { setStroke(dp(1), 0x335CC8FF) }
+                background = rounded(0x228E5CFF, 14).apply { setStroke(dp(1), 0x448E5CFF) }
             }, dp(38), dp(38))
             item.addView(TextView(this).apply {
                 text = label
                 textSize = 10f
                 maxLines = 1
                 gravity = Gravity.CENTER
-                setTextColor(0xFFC4E7FF.toInt())
+                setTextColor(0xFFB9B3C9.toInt())
                 setPadding(0, dp(3), 0, 0)
             }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
             row.addView(item, LinearLayout.LayoutParams(dp(54), WRAP_CONTENT))
@@ -1041,7 +1064,7 @@ class MainActivity : AppCompatActivity() {
             isHorizontalScrollBarEnabled = false
             background = GradientDrawable().apply {
                 setColor(0xFF120F1D.toInt())
-                setStroke(dp(1), 0x2E5CC8FF)
+                setStroke(dp(1), 0x2E8E5CFF)
                 cornerRadii = floatArrayOf(dp(22).toFloat(), dp(22).toFloat(), dp(22).toFloat(), dp(22).toFloat(), 0f, 0f, 0f, 0f)
             }
             addView(row)
