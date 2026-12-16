@@ -141,6 +141,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var quickBox: LinearLayout
     private lateinit var quickArrow: ImageView
     private var quickOpen = false
+    /** While on, tapping a bar on the timeline adds it to the chosen bars or takes it out. */
+    private var multiMode = false
+    private var multi: Set<Long> = emptySet()
+    private var layerPanelOpen = false
+    /** The bars as they were when a drag began, so a group can move together. */
+    private var dragOrigin: Map<Long, Timed> = emptyMap()
+    private var lastManage = 0L
 
     /** The keyframe being edited: the bar (or VIDEO), the piece of the video and the time of the key. */
     private var keyOwner: Long? = null
@@ -161,7 +168,14 @@ class MainActivity : AppCompatActivity() {
         var wanted: Any? = null
     }
     private val layerViews = HashMap<Long, LayerView>()
-    private val retrievers = HashMap<Long, MediaMetadataRetriever>()
+    /** At most six open video readers; the one used longest ago is closed, so many layers fit in memory. */
+    private val retrievers = object : LinkedHashMap<Long, MediaMetadataRetriever>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, MediaMetadataRetriever>?): Boolean {
+            if (size <= 6) return false
+            runCatching { eldest?.value?.release() }
+            return true
+        }
+    }
     private val frameLoader = Executors.newSingleThreadExecutor()
     private val waveforms = HashMap<Uri, FloatArray>()
     private val wavesLoading = HashSet<Uri>()
@@ -380,7 +394,9 @@ class MainActivity : AppCompatActivity() {
 
             override fun onSelect(id: Long?) {
                 pause()
+                if (multiMode && id != null && id != VIDEO) return toggleMulti(id)
                 closePanel()
+                clearMulti()
                 select(id)
             }
 
@@ -388,11 +404,28 @@ class MainActivity : AppCompatActivity() {
                 pause()
                 closePanel()
                 remember()
+                dragOrigin = project.items.associateBy { it.id }
             }
 
             override fun onEdit(item: Timed) {
                 val current = project.find(item.id) ?: return
-                project = project.replace(current.retimed(item.atMs, item.endMs, item.fromMs))
+                var next = project.replace(current.retimed(item.atMs, item.endMs, item.fromMs))
+                val origin = dragOrigin[item.id]
+                // A bar that is only moved takes its group and the other chosen bars along
+                if (origin != null && item.atMs != origin.atMs && item.endMs - item.atMs == origin.endMs - origin.atMs &&
+                    item.fromMs == origin.fromMs
+                ) {
+                    val shift = item.atMs - origin.atMs
+                    for (mate in dragOrigin.values) {
+                        val together = (origin.meta.group != 0L && mate.meta.group == origin.meta.group) ||
+                            (origin.id in multi && mate.id in multi)
+                        if (mate.id == origin.id || mate.meta.locked || !together) continue
+                        val now = next.find(mate.id) ?: continue
+                        val at = (mate.atMs + shift).coerceAtLeast(0)
+                        next = next.replace(now.retimed(at, at + mate.endMs - mate.atMs, mate.fromMs))
+                    }
+                }
+                project = next
                 updatePreview()
             }
 
@@ -407,6 +440,7 @@ class MainActivity : AppCompatActivity() {
 
             override fun onHold(id: Long) {
                 pause()
+                if (multiMode) return toggleMulti(id)
                 closePanel()
                 select(id, jump = false)
             }
@@ -982,6 +1016,7 @@ class MainActivity : AppCompatActivity() {
         tool(R.drawable.ic_cut, "برش") { split() }
         tool(R.drawable.ic_delete, "حذف") { delete() }
         tool(R.drawable.ic_copy, "کپی") { copyItem() }
+        tool(R.drawable.ic_layers, "لایه") { layerPanel() }
         tool(R.drawable.ic_text, "متن") { if (currentIndex() != null) textDialog(null) }
         tool(R.drawable.ic_music, "آهنگ") { if (currentIndex() != null) musicPicker.launch(arrayOf("audio/*")) }
         tool(R.drawable.ic_volume, "صدا") { volumePanel() }
@@ -1072,6 +1107,151 @@ class MainActivity : AppCompatActivity() {
         effectsSheet.addView(ScrollView(this).apply { addView(rows) }, MATCH_PARENT, MATCH_PARENT)
     }
 
+    // ---------- Layers: name, colour, lock, hide, group ----------
+
+    /** The chosen bars: all of the multiple choice, or else the one that is selected. */
+    private fun targets(): List<Timed> {
+        val ids = if (multi.isNotEmpty()) multi else setOfNotNull(selected?.takeIf { it != VIDEO })
+        return ids.mapNotNull { project.find(it) }
+    }
+
+    private fun clearMulti() {
+        multi = emptySet()
+        timeline.multi = emptySet()
+    }
+
+    private fun editMeta(edit: (Meta) -> Meta) {
+        var next = project
+        for (item in targets()) next = next.replace(item.withMeta(edit(item.meta)))
+        project = next
+        timeline.project = project
+        updatePreview()
+    }
+
+    private fun toggleMulti(id: Long) {
+        multi = if (id in multi) multi - id else multi + id
+        timeline.multi = multi
+        selected = multi.lastOrNull()
+        timeline.selected = selected
+        if (layerPanelOpen) layerPanel(false)
+    }
+
+    private fun layerPanel(fresh: Boolean = true) {
+        if (fresh) {
+            pause()
+            if (targets().isEmpty()) return toast("اول یک لایه را انتخاب کن")
+            closePanel()
+            remember()
+        }
+        layerPanelOpen = true
+        openPanel(WRAP_CONTENT, 0.45f)
+        val items = targets()
+        val single = items.singleOrNull()
+        panel.addView(label(when {
+            multiMode -> "روی نوارها بزن تا اضافه یا کم شوند  (${items.size} انتخاب)"
+            single != null -> "لایه‌ی انتخاب‌شده"
+            else -> "${items.size} لایه انتخاب شده"
+        }))
+        fun line(vararg views: View) {
+            val row = LinearLayout(this)
+            views.forEachIndexed { i, view ->
+                row.addView(view, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { if (i > 0) marginStart = dp(8) })
+            }
+            panel.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+        }
+        if (single != null) {
+            panel.addView(
+                searchField("نام لایه", single.meta.name) { name -> editMeta { it.copy(name = name) } },
+                LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
+            )
+        }
+        if (items.isNotEmpty()) {
+            val colors = listOf(
+                0, 0xFFE53935.toInt(), 0xFFFB8C00.toInt(), 0xFFFDD835.toInt(), 0xFF43A047.toInt(),
+                0xFF00ACC1.toInt(), 0xFF1E88E5.toInt(), 0xFF8E24AA.toInt(), 0xFFD81B60.toInt()
+            )
+            val swatches = LinearLayout(this)
+            colors.forEach { color ->
+                swatches.addView(TextView(this).apply {
+                    text = if (color == 0) "✕" else ""
+                    textSize = 12f
+                    gravity = Gravity.CENTER
+                    setTextColor(Color.WHITE)
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(if (color == 0) 0xFF2A1F3D.toInt() else color)
+                        if (items.all { it.meta.color == color }) setStroke(dp(2), Color.WHITE)
+                    }
+                    setOnClickListener {
+                        editMeta { it.copy(color = color) }
+                        layerPanel(false)
+                    }
+                }, LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginEnd = dp(8) })
+            }
+            panel.addView(HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(swatches)
+            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+
+            val locked = items.all { it.meta.locked }
+            val hidden = items.all { it.meta.hidden }
+            line(
+                button(if (locked) "🔓 باز کردن قفل" else "🔒 قفل") {
+                    editMeta { it.copy(locked = !locked) }
+                    layerPanel(false)
+                },
+                button(if (hidden) "نمایش" else "🚫 مخفی") {
+                    editMeta { it.copy(hidden = !hidden) }
+                    layerPanel(false)
+                }
+            )
+            line(
+                button("🔗 گروه کردن") {
+                    if (items.size < 2) return@button toast("برای گروه، اول چند لایه را با «انتخاب چندتایی» انتخاب کن")
+                    val group = newId()
+                    editMeta { it.copy(group = group) }
+                    toast("گروه ساخته شد، با هم جابه‌جا می‌شوند")
+                    layerPanel(false)
+                },
+                button("جدا کردن گروه") {
+                    editMeta { it.copy(group = 0) }
+                    layerPanel(false)
+                }
+            )
+        }
+        line(button(if (multiMode) "انتخاب چندتایی: روشن ✓" else "انتخاب چندتایی: خاموش") {
+            multiMode = !multiMode
+            timeline.multiMode = multiMode
+            multi = if (multiMode) targets().map { it.id }.toSet() else emptySet()
+            timeline.multi = multi
+            layerPanel(false)
+        })
+        done()
+    }
+
+    /** Songs and videos have a player only while their bar is near the white line, and never more than ten. */
+    private fun manageAudio() {
+        val from = positionMs - 2000
+        val to = positionMs + 10000
+        fun near(item: Timed) = !item.meta.hidden && item.endMs > from && item.atMs < to
+        fun distance(item: Timed) = if (positionMs in item.atMs until item.endMs) 0L
+        else minOf(abs(item.atMs - positionMs), abs(item.endMs - positionMs))
+        val candidates: List<Pair<Timed, Uri>> = project.sounds.filter { near(it) }.map { (it as Timed) to it.uri } +
+            project.overlays.filter { it.isVideo && it.hasSound && near(it) }.map { (it as Timed) to it.uri }
+        val wanted = candidates.sortedBy { distance(it.first) }.take(10).associate { it.first.id to it.second }
+        audioPlayers.keys.filter { it !in wanted }.forEach { audioPlayers.remove(it)!!.release() }
+        for ((id, uri) in wanted) {
+            val audio = audioPlayers.getOrPut(id) {
+                ExoPlayer.Builder(this).build().apply {
+                    trackSelectionParameters = trackSelectionParameters.buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).build()
+                    setMediaItem(MediaItem.fromUri(uri))
+                }
+            }
+            if (audio.playbackState == Player.STATE_IDLE) audio.prepare()
+        }
+    }
+
     private fun favoriteFx(): Set<Int> =
         getSharedPreferences("favorites", MODE_PRIVATE).getStringSet("fx", emptySet())!!.mapNotNull { it.toIntOrNull() }.toSet()
 
@@ -1084,8 +1264,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** A one-line box for typing a search; change gets the text every time it changes. */
-    private fun searchField(hint: String, change: (String) -> Unit) = EditText(this).apply {
+    private fun searchField(hint: String, initial: String = "", change: (String) -> Unit) = EditText(this).apply {
         this.hint = hint
+        setText(initial)
         setSingleLine()
         textSize = 14f
         setTextColor(Color.WHITE)
@@ -1149,6 +1330,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun closePanel() {
+        layerPanelOpen = false
+        if (multiMode) {
+            multiMode = false
+            timeline.multiMode = false
+        }
         val wasOpen = panelScroll.visibility == View.VISIBLE
         timeline.selectedKey = null
         panelCap = 0.30f
@@ -1250,6 +1436,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun fxPanel(id: Long) {
         val fx = project.find(id) as? Fx ?: return
+        if (fx.meta.locked) return toast("این لایه قفل است")
         pause()
         closePanel()
         if (!fx.visibleAt(positionMs)) seek(fx.atMs)
@@ -1309,6 +1496,7 @@ class MainActivity : AppCompatActivity() {
         player.setSeekParameters(SeekParameters.EXACT)
         seek(from)
         stopAt = to.coerceAtMost(project.lengthMs)
+        manageAudio()
         playing = true
         lastTick = SystemClock.elapsedRealtime()
         if (positionMs < project.videoMs) player.play()
@@ -1910,6 +2098,7 @@ class MainActivity : AppCompatActivity() {
     /** With no id a new text is added. */
     private fun textDialog(id: Long?) {
         val old = project.texts.find { it.id == id }
+        if (old?.meta?.locked == true) return toast("این لایه قفل است")
         val input = EditText(this).apply {
             setText(old?.content.orEmpty())
             hint = "متن را اینجا بنویس"
@@ -2004,6 +2193,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun textPanel(id: Long) {
         val layer = project.texts.find { it.id == id } ?: return
+        if (layer.meta.locked) return toast("این لایه قفل است")
         pause()
         // The text must be on screen while it is edited
         if (!layer.visibleAt(positionMs)) seek(layer.atMs)
@@ -2299,6 +2489,7 @@ class MainActivity : AppCompatActivity() {
     private fun split() {
         val item = selected?.let { project.find(it) }
         if (item != null) {
+            if (item.meta.locked) return toast("این لایه قفل است")
             if (positionMs - item.atMs < 200 || item.endMs - positionMs < 200) {
                 return toast("خط سفید را به وسط نوار انتخاب‌شده ببر")
             }
@@ -2322,18 +2513,35 @@ class MainActivity : AppCompatActivity() {
 
     /** Copies the chosen text, picture, video, song or effect to the white line. */
     private fun copyItem() {
-        val item = selected?.let { project.find(it) } ?: return toast("اول یک متن، آهنگ، افکت، عکس یا ویدیو را انتخاب کن")
-        val copy = item.retimed(positionMs, positionMs + (item.endMs - item.atMs), item.fromMs, newId())
-        change(project.add(copy))
-        select(copy.id, jump = false)
-        toast("کپی شد، روی خط سفید گذاشته شد")
+        val items = targets()
+        if (items.isEmpty()) return toast("اول یک متن، آهنگ، افکت، عکس یا ویدیو را انتخاب کن")
+        val first = items.minOf { it.atMs }
+        val groups = HashMap<Long, Long>()
+        var next = project
+        var last: Timed? = null
+        for (item in items) {
+            val at = positionMs + item.atMs - first
+            val moved = item.retimed(at, at + item.endMs - item.atMs, item.fromMs, newId())
+            val group = if (item.meta.group == 0L) 0L else groups.getOrPut(item.meta.group) { newId() }
+            val copy = moved.withMeta(item.meta.copy(group = group, locked = false))
+            next = next.add(copy)
+            last = copy
+        }
+        change(next)
+        clearMulti()
+        select(last?.id, jump = false)
+        toast(if (items.size == 1) "کپی شد، روی خط سفید گذاشته شد" else "${items.size} لایه کپی شد")
     }
 
     private fun delete() {
-        val id = selected?.takeIf { project.find(it) != null }
-        if (id != null) {
+        val items = targets()
+        if (items.isNotEmpty()) {
+            val removable = items.filter { !it.meta.locked }
+            if (removable.isEmpty()) return toast("این لایه قفل است")
             select(null)
-            change(project.remove(id))
+            clearMulti()
+            change(removable.fold(project) { p, item -> p.remove(item.id) })
+            if (removable.size < items.size) toast("لایه‌های قفل‌شده حذف نشدند")
             return
         }
         val index = currentIndex() ?: return
@@ -2676,19 +2884,7 @@ class MainActivity : AppCompatActivity() {
             player.prepare()
         }
 
-        val sources = project.sounds.associate { it.id to it.uri } +
-            project.overlays.filter { it.isVideo && it.hasSound }.associate { it.id to it.uri }
-        audioPlayers.keys.filter { it !in sources }.forEach { audioPlayers.remove(it)!!.release() }
-        for ((id, uri) in sources) {
-            val audio = audioPlayers.getOrPut(id) {
-                ExoPlayer.Builder(this).build().apply {
-                    trackSelectionParameters = trackSelectionParameters.buildUpon()
-                        .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true).build()
-                    setMediaItem(MediaItem.fromUri(uri))
-                }
-            }
-            audio.prepare()
-        }
+        manageAudio()
         seek(positionMs)
     }
 
@@ -2731,6 +2927,7 @@ class MainActivity : AppCompatActivity() {
         handler.removeCallbacks(exactSeek)
         player.setSeekParameters(SeekParameters.EXACT)
         if (positionMs >= project.lengthMs - 100) seek(0)
+        manageAudio()
         playing = true
         lastTick = SystemClock.elapsedRealtime()
         if (positionMs < project.videoMs) player.play()
@@ -2797,12 +2994,17 @@ class MainActivity : AppCompatActivity() {
 
     private fun syncAudio() {
         if (!playing) return
+        val clock = SystemClock.elapsedRealtime()
+        if (clock - lastManage > 1000) {
+            lastManage = clock
+            manageAudio()
+        }
         val items: List<Pair<Timed, Float>> = project.sounds.map { it to it.volumeAt(positionMs) } +
             project.overlays.map { it to it.volumeAt(positionMs) }
         for ((item, volume) in items) {
             val audio = audioPlayers[item.id] ?: continue
             audio.volume = volume
-            if (!item.visibleAt(positionMs)) {
+            if (item.meta.hidden || !item.visibleAt(positionMs)) {
                 audio.pause()
                 continue
             }
@@ -3043,7 +3245,14 @@ class MainActivity : AppCompatActivity() {
             }
             val view = holder.view
             view.translationZ = order.toFloat()
-            view.visibility = if (item.visibleAt(positionMs) || item.id == editingId) View.VISIBLE else View.GONE
+            view.visibility = if ((item.visibleAt(positionMs) && !item.meta.hidden) || item.id == editingId) View.VISIBLE else View.GONE
+            // A picture far from the white line gives its memory back until it is needed again
+            if (view.visibility != View.VISIBLE && item is Overlay && holder.drawn != null && holder.wanted == null &&
+                (item.endMs < positionMs - 3000 || item.atMs > positionMs + 3000)
+            ) {
+                view.setImageDrawable(null)
+                holder.drawn = null
+            }
             val border = if (item.id == editingId || item.id == selected) editBorder else null
             if (view.foreground !== border) view.foreground = border
             // While its text is edited, show it at rest without the animation
@@ -3205,7 +3414,7 @@ class MainActivity : AppCompatActivity() {
         audioPlayers.values.forEach { it.stop() }
         setBusy(true)
 
-        val job = Exporter(this, project, shortSide, fps)
+        val job = Exporter(this, project.withoutHidden(), shortSide, fps)
         val (outWidth, outHeight) = job.frameSize
         exporter = job
         val running = Transformer.Builder(this)

@@ -47,6 +47,10 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
         set(value) { field = value; invalidate() }
     var selected: Long? = null
         set(value) { field = value; invalidate() }
+    /** While on, tapping a bar adds it to or takes it out of the chosen bars. */
+    var multiMode = false
+    var multi: Set<Long> = emptySet()
+        set(value) { field = value; invalidate() }
     var waveforms: Map<Uri, FloatArray> = emptyMap()
         set(value) { field = value; invalidate() }
 
@@ -218,6 +222,7 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
                 target = null
                 rows.find { it.first.id == selected }?.let { (_, rect) ->
                     val item = selected?.let { project.find(it) } ?: return@let
+                    if (item.meta.locked) return@let
                     val reach = 18 * dp
                     if (event.y in rect.top - 4 * dp..rect.bottom + 4 * dp) {
                         mode = when {
@@ -330,7 +335,7 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
         val bar = rows.find { it.second.contains(x, y) }
         val onVideo = y in videoTop..videoBottom && timeAt(x) in 0 until project.videoMs
         when {
-            bar != null -> listener.onSelect(if (bar.first.id == selected) null else bar.first.id)
+            bar != null -> listener.onSelect(if (!multiMode && bar.first.id == selected) null else bar.first.id)
             onVideo -> {
                 listener.onScrub(timeAt(x))
                 listener.onSelect(VIDEO)
@@ -453,7 +458,7 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
     private fun drawBar(canvas: Canvas, item: Timed, rect: RectF) {
         if (rect.right < 0 || rect.left > width) return
         paint.style = Paint.Style.FILL
-        paint.color = when (item) {
+        paint.color = if (item.meta.color != 0) item.meta.color else when (item) {
             is Sound -> Color.rgb(62, 36, 120)
             is Overlay -> Color.rgb(128, 30, 66)
             is TextLayer -> Color.rgb(104, 46, 160)
@@ -463,17 +468,24 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
 
         canvas.save()
         canvas.clipRect(rect)
-        if (item is Sound) drawWave(canvas, item, rect)
-        else {
+        if (item is Sound) {
+            drawWave(canvas, item, rect)
+            if (item.meta.name.isNotEmpty()) {
+                paint.color = Color.WHITE
+                paint.textSize = 10 * dp
+                paint.textAlign = Paint.Align.LEFT
+                canvas.drawText(item.meta.name, maxOf(rect.left, 0f) + 12 * dp, rect.top + 12 * dp, paint)
+            }
+        } else {
             paint.color = Color.WHITE
             paint.textSize = 11 * dp
             paint.textAlign = Paint.Align.LEFT
-            val label = when (item) {
+            val label = item.meta.name.ifEmpty { when (item) {
                 is TextLayer -> item.content.replace('\n', ' ')
                 is Overlay -> if (item.isVideo) "ویدیو" else "عکس"
                 is Fx -> "✦ " + FX_NAMES[item.kind]
                 else -> ""
-            }
+            } }
             canvas.drawText(label, maxOf(rect.left, 0f) + 12 * dp, rect.centerY() + 4 * dp, paint)
         }
         paint.style = Paint.Style.FILL
@@ -483,6 +495,32 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
             drawKey(canvas, itemXs[i], rect.bottom - 8 * dp, selectedKey == (item.id to key.timeMs))
         }
         canvas.restore()
+
+        // Hidden bars are dimmed; the little signs show a lock, a group or a hidden bar
+        if (item.meta.hidden) {
+            paint.style = Paint.Style.FILL
+            paint.color = 0xAA0B0812.toInt()
+            canvas.drawRoundRect(rect, 5 * dp, 5 * dp, paint)
+        }
+        val signs = (if (item.meta.locked) "🔒" else "") + (if (item.meta.group != 0L) "🔗" else "") +
+            (if (item.meta.hidden) "🚫" else "")
+        if (signs.isNotEmpty()) {
+            canvas.save()
+            canvas.clipRect(rect)
+            paint.style = Paint.Style.FILL
+            paint.color = Color.WHITE
+            paint.textSize = 10 * dp
+            paint.textAlign = Paint.Align.RIGHT
+            canvas.drawText(signs, minOf(rect.right, width.toFloat()) - 6 * dp, rect.top + 13 * dp, paint)
+            canvas.restore()
+        }
+        if (item.id in multi) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 2 * dp
+            paint.color = Color.rgb(255, 200, 87)
+            canvas.drawRoundRect(rect, 5 * dp, 5 * dp, paint)
+            paint.style = Paint.Style.FILL
+        }
 
         if (item.id == selected) {
             paint.style = Paint.Style.STROKE

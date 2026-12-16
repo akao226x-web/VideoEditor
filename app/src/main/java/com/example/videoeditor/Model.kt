@@ -191,6 +191,17 @@ data class Clip(
 }
 
 /** Something that sits on the timeline from atMs to endMs. */
+/** What the person set on one bar of the timeline: its name and colour, and whether it is locked, hidden or in a group. */
+data class Meta(
+    val name: String = "",
+    /** 0 keeps the colour of its kind. */
+    val color: Int = 0,
+    val locked: Boolean = false,
+    val hidden: Boolean = false,
+    /** Bars with the same non-zero group move together. */
+    val group: Long = 0
+)
+
 sealed interface Timed {
     val id: Long
     val atMs: Long
@@ -211,6 +222,9 @@ sealed interface Timed {
     val followDy: Float get() = 0f
 
     fun withKeys(keys: List<Keyframe>): Timed
+
+    val meta: Meta
+    fun withMeta(meta: Meta): Timed
 
     fun visibleAt(time: Long) = time >= atMs && time < endMs
 
@@ -235,9 +249,11 @@ data class Sound(
     override val endMs: Long,
     override val fromMs: Long = 0,
     val volume: Float = 0.8f,
-    override val keys: List<Keyframe> = emptyList()
+    override val keys: List<Keyframe> = emptyList(),
+    override val meta: Meta = Meta()
 ) : Timed {
     override fun withKeys(keys: List<Keyframe>) = copy(keys = keys)
+    override fun withMeta(meta: Meta) = copy(meta = meta)
     fun volumeAt(time: Long): Float = ramp(keys, localTime(time), volume)
     override fun retimed(at: Long, end: Long, from: Long, newId: Long) =
         copy(id = newId, atMs = at, endMs = end, fromMs = from)
@@ -281,9 +297,11 @@ data class TextLayer(
     val bgRadius: Float = 0.3f,
     override val follow: List<Keyframe> = emptyList(),
     override val followDx: Float = 0f,
-    override val followDy: Float = 0f
+    override val followDy: Float = 0f,
+    override val meta: Meta = Meta()
 ) : Timed {
     override fun withKeys(keys: List<Keyframe>) = copy(keys = keys)
+    override fun withMeta(meta: Meta) = copy(meta = meta)
     override val limitMs: Long get() = Long.MAX_VALUE
     override fun retimed(at: Long, end: Long, from: Long, newId: Long) =
         copy(id = newId, atMs = at, endMs = end, fromMs = from)
@@ -310,9 +328,11 @@ data class Overlay(
     val volumeKeys: List<Keyframe> = emptyList(),
     override val follow: List<Keyframe> = emptyList(),
     override val followDx: Float = 0f,
-    override val followDy: Float = 0f
+    override val followDy: Float = 0f,
+    override val meta: Meta = Meta()
 ) : Timed {
     override fun withKeys(keys: List<Keyframe>) = copy(keys = keys)
+    override fun withMeta(meta: Meta) = copy(meta = meta)
     fun volumeAt(time: Long): Float = ramp(volumeKeys, localTime(time), volume)
 
     fun withVolumeKey(value: Float, time: Long): Overlay {
@@ -338,10 +358,12 @@ data class Fx(
     val speed: Float = 0.5f,
     override val fromMs: Long = 0,
     /** Keyframes: zoom holds the intensity. */
-    override val keys: List<Keyframe> = emptyList()
+    override val keys: List<Keyframe> = emptyList(),
+    override val meta: Meta = Meta()
 ) : Timed {
     override val limitMs: Long get() = Long.MAX_VALUE
     override fun withKeys(keys: List<Keyframe>) = copy(keys = keys)
+    override fun withMeta(meta: Meta) = copy(meta = meta)
     fun intensityAt(time: Long): Float = ramp(keys, localTime(time), intensity)
     override fun retimed(at: Long, end: Long, from: Long, newId: Long) =
         copy(id = newId, atMs = at, endMs = end, fromMs = from)
@@ -359,6 +381,12 @@ data class Project(
     val videoMs: Long get() = clips.sumOf { it.lengthMs }
 
     val items: List<Timed> get() = sounds + texts + overlays + effects
+
+    /** The project as it is shown and exported: hidden bars are left out. */
+    fun withoutHidden(): Project = copy(
+        sounds = sounds.filter { !it.meta.hidden }, texts = texts.filter { !it.meta.hidden },
+        overlays = overlays.filter { !it.meta.hidden }, effects = effects.filter { !it.meta.hidden }
+    )
 
     /** The whole result: songs and layers may run past the end of the main video. */
     val lengthMs: Long

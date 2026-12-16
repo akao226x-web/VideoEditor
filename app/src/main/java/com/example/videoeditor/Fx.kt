@@ -215,7 +215,7 @@ data class FxState(
 }
 
 fun Project.fxAt(time: Long): FxState {
-    val active = effects.filter { it.visibleAt(time) }
+    val active = effects.filter { !it.meta.hidden && it.visibleAt(time) }
     if (active.isEmpty()) return FxState()
     fun of(kind: Int) = active.filter { it.kind == kind }.maxByOrNull { it.intensityAt(time) }
     fun power(kind: Int) = of(kind)?.intensityAt(time) ?: 0f

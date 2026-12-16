@@ -101,6 +101,13 @@ object Store {
         ) else old
     )
 
+    private fun metaJson(m: Meta) = JSONObject().put("name", m.name).put("color", m.color)
+        .put("locked", m.locked).put("hidden", m.hidden).put("group", m.group)
+
+    private fun meta(o: JSONObject): Meta = o.optJSONObject("meta")?.let {
+        Meta(it.optString("name", ""), it.optInt("color"), it.optBoolean("locked"), it.optBoolean("hidden"), it.optLong("group"))
+    } ?: Meta()
+
     private fun <T> list(items: List<T>, write: (T) -> JSONObject) =
         JSONArray().apply { items.forEach { put(write(it)) } }
 
@@ -138,7 +145,7 @@ object Store {
         val sounds = list(project.sounds) {
             JSONObject().put("id", it.id).put("uri", it.uri.toString()).put("limit", it.limitMs)
                 .put("at", it.atMs).put("end", it.endMs).put("from", it.fromMs)
-                .put("volume", it.volume.toDouble()).put("keys", keys(it.keys))
+                .put("volume", it.volume.toDouble()).put("keys", keys(it.keys)).put("meta", metaJson(it.meta))
         }
         val texts = list(project.texts) {
             JSONObject().put("id", it.id).put("content", it.content).put("at", it.atMs).put("end", it.endMs)
@@ -156,7 +163,7 @@ object Store {
                 .put("shadowY", it.shadowY.toDouble()).put("bgPadding", it.bgPadding.toDouble())
                 .put("bgRadius", it.bgRadius.toDouble())
                 .put("follow", keys(it.follow)).put("followDx", it.followDx.toDouble())
-                .put("followDy", it.followDy.toDouble())
+                .put("followDy", it.followDy.toDouble()).put("meta", metaJson(it.meta))
         }
         val overlays = list(project.overlays) {
             JSONObject().put("id", it.id).put("uri", it.uri.toString()).put("video", it.isVideo)
@@ -166,12 +173,12 @@ object Store {
                 .put("scale", it.scale.toDouble()).put("volume", it.volume.toDouble()).put("keys", keys(it.keys))
                 .put("volKeys", keys(it.volumeKeys))
                 .put("follow", keys(it.follow)).put("followDx", it.followDx.toDouble())
-                .put("followDy", it.followDy.toDouble())
+                .put("followDy", it.followDy.toDouble()).put("meta", metaJson(it.meta))
         }
         val effects = list(project.effects) {
             JSONObject().put("id", it.id).put("kind", it.kind).put("at", it.atMs).put("end", it.endMs)
                 .put("intensity", it.intensity.toDouble()).put("speed", it.speed.toDouble()).put("from", it.fromMs)
-                .put("keys", keys(it.keys))
+                .put("keys", keys(it.keys)).put("meta", metaJson(it.meta))
         }
         val json = JSONObject().put("effects", effects).put("aspect", project.aspect).put("clips", clips).put("sounds", sounds)
             .put("texts", texts).put("overlays", overlays)
@@ -203,7 +210,7 @@ object Store {
         var sounds = read(json, "sounds") {
             Sound(
                 it.getLong("id"), Uri.parse(it.getString("uri")), it.getLong("limit"),
-                it.getLong("at"), it.getLong("end"), it.getLong("from"), it.float("volume"), keys(it)
+                it.getLong("at"), it.getLong("end"), it.getLong("from"), it.float("volume"), keys(it), meta(it)
             )
         }
         // Projects from version 4 had a single song
@@ -229,7 +236,7 @@ object Store {
                 it.optDouble("shadowBlur", 0.3).toFloat(), it.optDouble("shadowX", 0.05).toFloat(),
                 it.optDouble("shadowY", 0.08).toFloat(), it.optDouble("bgPadding", 0.3).toFloat(),
                 it.optDouble("bgRadius", 0.3).toFloat(), keys(it, "follow"),
-                it.optDouble("followDx", 0.0).toFloat(), it.optDouble("followDy", 0.0).toFloat()
+                it.optDouble("followDx", 0.0).toFloat(), it.optDouble("followDy", 0.0).toFloat(), meta(it)
             )
         }
         val overlays = read(json, "overlays") {
@@ -238,13 +245,13 @@ object Store {
                 it.getBoolean("sound"), it.getInt("width"), it.getInt("height"), it.getLong("limit"),
                 it.getLong("at"), it.getLong("end"), it.getLong("from"),
                 it.float("x"), it.float("y"), it.float("scale"), it.float("volume"), keys(it, old = Ease.HOLD), keys(it, "volKeys"),
-                keys(it, "follow"), it.optDouble("followDx", 0.0).toFloat(), it.optDouble("followDy", 0.0).toFloat()
+                keys(it, "follow"), it.optDouble("followDx", 0.0).toFloat(), it.optDouble("followDy", 0.0).toFloat(), meta(it)
             )
         }
         var effects = read(json, "effects") {
             Fx(
                 it.getLong("id"), it.getInt("kind"), it.getLong("at"), it.getLong("end"),
-                it.float("intensity"), it.float("speed"), it.getLong("from"), keys(it)
+                it.float("intensity"), it.float("speed"), it.getLong("from"), keys(it), meta(it)
             )
         }
         // Black and white used to belong to a clip; it is now an effect on the timeline
