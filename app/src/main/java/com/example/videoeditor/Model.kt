@@ -378,7 +378,9 @@ data class Project(
     val overlays: List<Overlay> = emptyList(),
     val effects: List<Fx> = emptyList(),
     /** 0 keeps the size of the first video; otherwise an entry of ASPECTS. */
-    val aspect: Int = 0
+    val aspect: Int = 0,
+    /** True: the video fills the frame (the edges are cut); false: all of it is shown, with black bars. */
+    val fill: Boolean = true
 ) {
     val videoMs: Long get() = clips.sumOf { it.lengthMs }
 

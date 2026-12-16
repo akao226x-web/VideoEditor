@@ -180,7 +180,7 @@ object Store {
                 .put("intensity", it.intensity.toDouble()).put("speed", it.speed.toDouble()).put("from", it.fromMs)
                 .put("keys", keys(it.keys)).put("meta", metaJson(it.meta)).put("option", it.option)
         }
-        val json = JSONObject().put("effects", effects).put("aspect", project.aspect).put("clips", clips).put("sounds", sounds)
+        val json = JSONObject().put("effects", effects).put("aspect", project.aspect).put("fill", project.fill).put("clips", clips).put("sounds", sounds)
             .put("texts", texts).put("overlays", overlays)
         val id = currentId(context) ?: return
         prefs(context).edit().putString("json_$id", json.toString()).apply()
@@ -260,6 +260,6 @@ object Store {
             if (clip.gray) effects = effects + Fx(newId(), FX_GRAY, start, start + clip.lengthMs, 1f)
             start += clip.lengthMs
         }
-        Project(clips.map { it.copy(gray = false) }, sounds, texts, overlays, effects, json.optInt("aspect"))
+        Project(clips.map { it.copy(gray = false) }, sounds, texts, overlays, effects, json.optInt("aspect"), json.optBoolean("fill", true))
     }.getOrDefault(Project())
 }

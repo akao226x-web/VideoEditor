@@ -137,16 +137,18 @@ class Exporter(private val context: Context, private val project: Project, short
                 .setRotationDegrees((360 - clip.rotation).toFloat())
                 .build()
         }
-        effects += Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT)
+        effects += Presentation.createForWidthAndHeight(
+            width, height, if (project.fill) Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP else Presentation.LAYOUT_SCALE_TO_FIT
+        )
         if (clip.isTransformed) effects += keyframes(clip, width.toFloat() / height)
         var swipe: BitmapOverlay? = null
         if (previous != null && clip.transition >= 9) {
             effects += lookIn(clip)
-            val old = Transitions.lastFrame(context, previous, width, height, project.fxAt(at - 1).gray)
+            val old = Transitions.lastFrame(context, previous, width, height, project.fxAt(at - 1).gray, project.fill)
             effects += OverlayEffect(listOf(lookOut(clip, old), lookCover(clip)))
         } else if (previous != null && clip.transition != 0) {
             effects += swipeIn(clip)
-            val old = swipeOut(clip, Transitions.lastFrame(context, previous, width, height, project.fxAt(at - 1).gray))
+            val old = swipeOut(clip, Transitions.lastFrame(context, previous, width, height, project.fxAt(at - 1).gray, project.fill))
             if (clip.transition in 5..8) {
                 // These cuts lay the old picture over the new one, then a shader treats both together
                 effects += OverlayEffect(listOf(old))
@@ -315,7 +317,10 @@ class Exporter(private val context: Context, private val project: Project, short
         project.texts.filter { inRange(it) }.forEach { text ->
             layers += layer(text, from) { time ->
                 val shown = TextMotion.shown(text, time)
-                textPictures.getOrPut(text.id to shown) { TextRender.bitmap(context, text.copy(content = shown), width) }
+                textPictures.getOrPut(text.id to shown) {
+                    val grow = width.toFloat() / project.canvasSize().first
+                    TextRender.bitmap(context, text.copy(content = shown, size = text.size * grow), width)
+                }
             }
         }
         // One overlay effect can hold only a limited number of pictures

@@ -295,7 +295,7 @@ object Transitions {
     }
 
     /** The final picture of a clip, exactly as it looks in the frame. */
-    fun lastFrame(context: Context, clip: Clip, width: Int, height: Int, gray: Float): Bitmap {
+    fun lastFrame(context: Context, clip: Clip, width: Int, height: Int, gray: Float, fill: Boolean = false): Bitmap {
         val result = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(result)
         canvas.drawColor(Color.BLACK)
@@ -315,10 +315,9 @@ object Transitions {
         if (frame == null) return result
 
         val turned = clip.rotation % 180 != 0
-        val fit = minOf(
-            width.toFloat() / (if (turned) frame.height else frame.width),
-            height.toFloat() / (if (turned) frame.width else frame.height)
-        )
+        val fitW = width.toFloat() / (if (turned) frame.height else frame.width)
+        val fitH = height.toFloat() / (if (turned) frame.width else frame.height)
+        val fit = if (fill) maxOf(fitW, fitH) else minOf(fitW, fitH)
         val key = clip.transformAt(clip.endMs)
         val paint = Paint(Paint.FILTER_BITMAP_FLAG)
         if (gray > 0) paint.colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(1 - gray) })

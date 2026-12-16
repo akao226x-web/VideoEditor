@@ -1561,7 +1561,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun aspectPanel() {
         if (currentIndex() == null) return
-        openPanel(dp(130))
+        openPanel(dp(190))
         done()
         cards(ASPECT_NAMES, project.aspect, { Card.aspect(it) }) { i ->
             remember()
@@ -1569,6 +1569,16 @@ class MainActivity : AppCompatActivity() {
             updatePreview()
             Store.save(this, project)
         }
+        fun mode(fill: Boolean) = if (fill) "ویدیو کادر را پر کند ✓" else "ویدیو کامل دیده شود (با حاشیه سیاه)"
+        lateinit var toggle: TextView
+        toggle = button(mode(project.fill)) {
+            remember()
+            project = project.copy(fill = !project.fill)
+            toggle.text = mode(project.fill)
+            updatePreview()
+            Store.save(this, project)
+        } as TextView
+        panel.addView(toggle, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
     }
 
     private fun playRange(from: Long, to: Long) {
@@ -3142,10 +3152,9 @@ class MainActivity : AppCompatActivity() {
         val index = project.indexAt(positionMs)
         val clip = project.clips[index]
         val turned = clip.rotation % 180 != 0
-        val fit = minOf(
-            width.toFloat() / (if (turned) clip.height else clip.width),
-            height.toFloat() / (if (turned) clip.width else clip.height)
-        )
+        val fitW = width.toFloat() / (if (turned) clip.height else clip.width)
+        val fitH = height.toFloat() / (if (turned) clip.width else clip.height)
+        val fit = if (project.fill) maxOf(fitW, fitH) else minOf(fitW, fitH)
         resize(texture, (clip.width * fit).toInt(), (clip.height * fit).toInt())
         // Black once the video has ended
         mover.visibility = if (positionMs > project.videoMs) View.INVISIBLE else View.VISIBLE
@@ -3272,11 +3281,11 @@ class MainActivity : AppCompatActivity() {
             if (project.clips[i].transition == 0) continue
             val previous = project.clips[i - 1]
             val gray = project.fxAt(project.startOf(i) - 1).gray
-            val key = listOf<Any>(previous, outWidth, outHeight, gray)
+            val key = listOf<Any>(previous, outWidth, outHeight, gray, project.fill)
             if (key in swipePictures) continue
             swipePictures[key] = null
             frameLoader.execute {
-                val picture = Transitions.lastFrame(this, previous, outWidth / 2, outHeight / 2, gray)
+                val picture = Transitions.lastFrame(this, previous, outWidth / 2, outHeight / 2, gray, project.fill)
                 handler.post { swipePictures[key] = picture }
             }
         }
@@ -3301,7 +3310,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val gray = project.fxAt(project.startOf(index) - 1).gray
-        val picture = swipePictures[listOf<Any>(previous, outWidth, outHeight, gray)]
+        val picture = swipePictures[listOf<Any>(previous, outWidth, outHeight, gray, project.fill)]
         if ((swipeView.drawable as? BitmapDrawable)?.bitmap !== picture) swipeView.setImageBitmap(picture)
         val (dx, dy) = Transitions.direction(clip.transition)
         swipeView.visibility = View.VISIBLE
