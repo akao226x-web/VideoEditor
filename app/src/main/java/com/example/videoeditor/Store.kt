@@ -5,7 +5,7 @@ import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class ProjectInfo(val id: String, val name: String, val modified: Long)
+data class ProjectInfo(val id: String, val name: String, val modified: Long, val category: String = "")
 
 /** Keeps every project, so none is lost when the app closes. */
 object Store {
@@ -29,13 +29,13 @@ object Store {
         val array = runCatching { JSONArray(prefs(context).getString("index", "[]")) }.getOrDefault(JSONArray())
         return (0 until array.length()).map {
             val o = array.getJSONObject(it)
-            ProjectInfo(o.getString("id"), o.getString("name"), o.getLong("modified"))
+            ProjectInfo(o.getString("id"), o.getString("name"), o.getLong("modified"), o.optString("category", ""))
         }.sortedByDescending { it.modified }
     }
 
     private fun writeIndex(context: Context, items: List<ProjectInfo>) {
         val array = JSONArray()
-        items.forEach { array.put(JSONObject().put("id", it.id).put("name", it.name).put("modified", it.modified)) }
+        items.forEach { array.put(JSONObject().put("id", it.id).put("name", it.name).put("modified", it.modified).put("category", it.category)) }
         prefs(context).edit().putString("index", array.toString()).apply()
     }
 
@@ -47,6 +47,10 @@ object Store {
         writeIndex(context, items + ProjectInfo(id, "پروژه $number", System.currentTimeMillis()))
         prefs(context).edit().putInt("counter", number).putString("current", id).apply()
         return id
+    }
+
+    fun setCategory(context: Context, id: String, category: String) {
+        writeIndex(context, list(context).map { if (it.id == id) it.copy(category = category) else it })
     }
 
     fun open(context: Context, id: String) {

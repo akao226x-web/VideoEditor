@@ -78,6 +78,10 @@ class MainActivity : AppCompatActivity() {
     private var editingId: Long? = null
     private lateinit var home: FrameLayout
     private lateinit var homeList: LinearLayout
+    /** 0 newest, 1 oldest, 2 by name, 3 longest. */
+    private var homeSort = 0
+    private var homeCategory: String? = null
+    private var homeRows: List<Triple<ProjectInfo, Project, Bitmap?>> = emptyList()
     private val homeThumbs = ConcurrentHashMap<String, Bitmap>()
     private lateinit var maskFrame: MaskFrame
     private lateinit var maskImage: ImageView
@@ -602,6 +606,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(4), dp(22), dp(4), dp(8))
         })
         homeList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        homeSort = getSharedPreferences("home", MODE_PRIVATE).getInt("sort", 0)
         column.addView(ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
             addView(homeList)
@@ -631,7 +636,10 @@ class MainActivity : AppCompatActivity() {
                 if (!homeThumbs.containsKey(key)) firstFrame(saved)?.let { homeThumbs[key] = it }
                 Triple(info, saved, homeThumbs[key])
             }
-            runOnUiThread { fillHome(rows) }
+            runOnUiThread {
+                homeRows = rows
+                fillHome(rows)
+            }
         }
     }
 
@@ -647,7 +655,18 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val format = java.text.SimpleDateFormat("MM/dd  HH:mm", java.util.Locale.US)
-        for ((info, saved, thumb) in rows) {
+        val categories = rows.map { it.first.category }.filter { it.isNotEmpty() }.distinct().sorted()
+        if (homeCategory != null && homeCategory !in categories) homeCategory = null
+        homeList.addView(homeHeader(categories))
+        val shown = rows.filter { homeCategory == null || it.first.category == homeCategory }.let { list ->
+            when (homeSort) {
+                1 -> list.sortedBy { it.first.modified }
+                2 -> list.sortedBy { it.first.name }
+                3 -> list.sortedByDescending { it.second.lengthMs }
+                else -> list.sortedByDescending { it.first.modified }
+            }
+        }
+        for ((info, saved, thumb) in shown) {
             val row = LinearLayout(this).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 background = rounded(SURFACE, 18).apply { setStroke(dp(1), 0x33C9A6FF) }
@@ -677,8 +696,9 @@ class MainActivity : AppCompatActivity() {
                 textSize = 16f
             })
             text.addView(TextView(this).apply {
-                this.text = if (saved.clips.isEmpty()) "خالی  ·  ${format.format(java.util.Date(info.modified))}"
-                else "${saved.clips.size} تکه  ·  ${format.format(java.util.Date(info.modified))}"
+                val date = format.format(java.util.Date(info.modified))
+                val tag = if (info.category.isEmpty()) "" else "  ·  ${info.category}"
+                this.text = if (saved.clips.isEmpty()) "خالی  ·  $date$tag" else "${saved.clips.size} تکه  ·  $date$tag"
                 setTextColor(0xFF9D93B5.toInt())
                 textSize = 12f
             })
@@ -691,9 +711,14 @@ class MainActivity : AppCompatActivity() {
                 setOnClickListener { view ->
                     PopupMenu(this@MainActivity, view).apply {
                         menu.add("ویرایش")
+                        menu.add("دسته‌بندی")
                         menu.add("حذف")
                         setOnMenuItemClickListener { choice ->
-                            if (choice.title == "ویرایش") openProject(info.id) else confirmDelete(info)
+                            when (choice.title.toString()) {
+                                "ویرایش" -> openProject(info.id)
+                                "دسته‌بندی" -> chooseCategory(info)
+                                else -> confirmDelete(info)
+                            }
                             true
                         }
                         show()
@@ -703,6 +728,91 @@ class MainActivity : AppCompatActivity() {
             row.addView(more, LinearLayout.LayoutParams(dp(44), dp(44)))
             homeList.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { setMargins(0, 0, 0, dp(8)) })
         }
+    }
+
+    /** Sort button and the categories to filter by, above the list of projects. */
+    private fun homeHeader(categories: List<String>): View {
+        val sorts = listOf("جدیدترین", "قدیمی‌ترین", "نام", "طولانی‌ترین")
+        val header = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(8))
+        }
+        header.addView(TextView(this).apply {
+            text = "↕ ${sorts[homeSort]}"
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            background = rounded(SURFACE, 16).apply { setStroke(dp(1), 0x44C9A6FF) }
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setOnClickListener { view ->
+                PopupMenu(this@MainActivity, view).apply {
+                    sorts.forEachIndexed { i, name -> menu.add(0, i, i, name) }
+                    setOnMenuItemClickListener { choice ->
+                        homeSort = choice.itemId
+                        getSharedPreferences("home", MODE_PRIVATE).edit().putInt("sort", homeSort).apply()
+                        fillHome(homeRows)
+                        true
+                    }
+                    show()
+                }
+            }
+        })
+        if (categories.isNotEmpty()) {
+            val chips = LinearLayout(this)
+            fun chip(name: String, value: String?) = chips.addView(TextView(this).apply {
+                text = name
+                textSize = 13f
+                val on = homeCategory == value
+                setTextColor(if (on) Color.WHITE else 0xFFC9B8E8.toInt())
+                background = rounded(if (on) 0xFF5B3BA8.toInt() else SURFACE, 16).apply { setStroke(dp(1), 0x44C9A6FF) }
+                setPadding(dp(12), dp(6), dp(12), dp(6))
+                setOnClickListener {
+                    homeCategory = value
+                    fillHome(homeRows)
+                }
+            }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(6) })
+            chip("همه", null)
+            categories.forEach { chip(it, it) }
+            header.addView(HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(chips)
+            })
+        }
+        return header
+    }
+
+    private fun chooseCategory(info: ProjectInfo) {
+        val existing = homeRows.map { it.first.category }.filter { it.isNotEmpty() }.distinct().sorted()
+        val options = existing + listOf("دسته‌ی جدید…", "بدون دسته")
+        AlertDialog.Builder(this)
+            .setTitle("دسته‌بندی «${info.name}»")
+            .setItems(options.toTypedArray()) { _, i ->
+                when {
+                    i < existing.size -> setCategory(info, existing[i])
+                    i == existing.size -> newCategory(info)
+                    else -> setCategory(info, "")
+                }
+            }
+            .show()
+    }
+
+    private fun newCategory(info: ProjectInfo) {
+        val input = EditText(this).apply {
+            hint = "نام دسته"
+            setSingleLine()
+        }
+        AlertDialog.Builder(this)
+            .setTitle("دسته‌ی جدید")
+            .setView(input)
+            .setPositiveButton("تأیید") { _, _ ->
+                input.text.toString().trim().takeIf { it.isNotEmpty() }?.let { setCategory(info, it) }
+            }
+            .setNegativeButton("انصراف", null)
+            .show()
+    }
+
+    private fun setCategory(info: ProjectInfo, category: String) {
+        Store.setCategory(this, info.id, category)
+        refreshHome()
     }
 
     private fun confirmDelete(info: ProjectInfo) {
@@ -871,6 +981,7 @@ class MainActivity : AppCompatActivity() {
         }
         tool(R.drawable.ic_cut, "برش") { split() }
         tool(R.drawable.ic_delete, "حذف") { delete() }
+        tool(R.drawable.ic_copy, "کپی") { copyItem() }
         tool(R.drawable.ic_text, "متن") { if (currentIndex() != null) textDialog(null) }
         tool(R.drawable.ic_music, "آهنگ") { if (currentIndex() != null) musicPicker.launch(arrayOf("audio/*")) }
         tool(R.drawable.ic_volume, "صدا") { volumePanel() }
@@ -907,25 +1018,85 @@ class MainActivity : AppCompatActivity() {
         }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         header.addView(button("بستن ✕") { closeEffects() })
         effectsSheet.addView(header)
+        var query = ""
+        var refreshFx: () -> Unit = {}
+        effectsSheet.addView(searchField("جستجوی افکت…") { query = it; refreshFx() },
+            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+        effectsSheet.addView(TextView(this).apply {
+            text = "برای افزودن به علاقه‌مندی‌ها، روی افکت نگه دار"
+            setTextColor(0xFF9D93B5.toInt())
+            textSize = 11f
+            setPadding(dp(2), dp(6), 0, 0)
+        })
         val rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        fun category(title: String, cards: List<Card>) {
+        val groups = listOf(
+            "رنگ و نور" to listOf(FX_CINEMA, FX_GRAY, FX_VIGNETTE, FX_GLOW, FX_DRAMA),
+            "فیلتر رنگ" to listOf(FX_SEPIA, FX_COLD, FX_WARM),
+            "نور و فلاش" to listOf(FX_LEAK, FX_STROBE),
+            "قدیمی" to listOf(FX_VHS, FX_GRAIN),
+            "حرکت" to listOf(FX_SHAKE, FX_VELOCITY),
+            "تاری" to listOf(FX_RADIAL, FX_DIRECTIONAL),
+            "اعوجاج" to listOf(FX_GLITCH, FX_RGB, FX_DISPLACE, FX_MIRROR, FX_PIXEL)
+        )
+        fun category(title: String, kinds: List<Int>) {
             rows.addView(label(title))
+            val favorites = favoriteFx()
             val row = LinearLayout(this)
-            cards.forEach { row.addView(it, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT)) }
+            kinds.forEach { kind ->
+                val card = Card(this, FX_NAMES[kind], Card.effect(kind)).apply {
+                    chosen = kind in favorites
+                    setOnClickListener { addFx(kind) }
+                    setOnLongClickListener { toggleFavoriteFx(kind); refreshFx(); true }
+                }
+                row.addView(card, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+            }
             rows.addView(HorizontalScrollView(this).apply {
                 isHorizontalScrollBarEnabled = false
                 addView(row)
             })
         }
-        fun fx(kind: Int) = Card(this, FX_NAMES[kind], Card.effect(kind)).apply { setOnClickListener { addFx(kind) } }
-        category("رنگ و نور", listOf(fx(FX_CINEMA), fx(FX_GRAY), fx(FX_VIGNETTE), fx(FX_GLOW), fx(FX_DRAMA)))
-        category("فیلتر رنگ", listOf(fx(FX_SEPIA), fx(FX_COLD), fx(FX_WARM)))
-        category("نور و فلاش", listOf(fx(FX_LEAK), fx(FX_STROBE)))
-        category("قدیمی", listOf(fx(FX_VHS), fx(FX_GRAIN)))
-        category("حرکت", listOf(fx(FX_SHAKE), fx(FX_VELOCITY)))
-        category("تاری", listOf(fx(FX_RADIAL), fx(FX_DIRECTIONAL)))
-        category("اعوجاج", listOf(fx(FX_GLITCH), fx(FX_RGB), fx(FX_DISPLACE), fx(FX_MIRROR), fx(FX_PIXEL)))
+        refreshFx = {
+            rows.removeAllViews()
+            val text = query.trim()
+            val all = groups.flatMap { it.second }
+            if (text.isEmpty()) {
+                val favorites = favoriteFx()
+                all.filter { it in favorites }.takeIf { it.isNotEmpty() }?.let { category("⭐ علاقه‌مندی‌ها", it) }
+                groups.forEach { (title, kinds) -> category(title, kinds) }
+            } else {
+                val found = all.filter { FX_NAMES[it].contains(text) }
+                if (found.isEmpty()) rows.addView(label("افکتی با این اسم پیدا نشد")) else category("نتیجه", found)
+            }
+        }
+        refreshFx()
         effectsSheet.addView(ScrollView(this).apply { addView(rows) }, MATCH_PARENT, MATCH_PARENT)
+    }
+
+    private fun favoriteFx(): Set<Int> =
+        getSharedPreferences("favorites", MODE_PRIVATE).getStringSet("fx", emptySet())!!.mapNotNull { it.toIntOrNull() }.toSet()
+
+    private fun toggleFavoriteFx(kind: Int) {
+        val now = favoriteFx().toMutableSet()
+        val added = now.add(kind)
+        if (!added) now.remove(kind)
+        getSharedPreferences("favorites", MODE_PRIVATE).edit().putStringSet("fx", now.map { it.toString() }.toSet()).apply()
+        toast(if (added) "به علاقه‌مندی‌ها اضافه شد" else "از علاقه‌مندی‌ها برداشته شد")
+    }
+
+    /** A one-line box for typing a search; change gets the text every time it changes. */
+    private fun searchField(hint: String, change: (String) -> Unit) = EditText(this).apply {
+        this.hint = hint
+        setSingleLine()
+        textSize = 14f
+        setTextColor(Color.WHITE)
+        setHintTextColor(0xFF9D93B5.toInt())
+        setPadding(dp(12), dp(8), dp(12), dp(8))
+        background = rounded(0x22C9A6FF, 14).apply { setStroke(dp(1), 0x66C9A6FF) }
+        addTextChangedListener(object : android.text.TextWatcher {
+            override fun afterTextChanged(s: android.text.Editable?) = change(s?.toString().orEmpty())
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+        })
     }
 
     private fun buildBusy() {
@@ -1685,17 +1856,41 @@ class MainActivity : AppCompatActivity() {
         closePanel()
         select(null)
         remember()
-        openPanel(dp(230))
+        openPanel(dp(280))
         fun edit(change: (Clip) -> Clip) {
             replaceClip(index, change(project.clips[index]))
             timeline.project = project
         }
         val clip = project.clips[index]
         done()
-        cards(Transitions.names.map { it.removePrefix("کشیدن به ") }, clip.transition, { Card.transition(it) }) { kind ->
-            edit { it.copy(transition = kind) }
-            previewCut(index)
+        val holder = FrameLayout(this)
+        fun showTransitions(query: String) {
+            holder.removeAllViews()
+            val kinds = Transitions.names.indices.filter { query.isBlank() || Transitions.names[it].contains(query.trim()) }
+            val views = kinds.map { kind ->
+                Card(this, Transitions.names[kind].removePrefix("کشیدن به "), Card.transition(kind)).apply {
+                    chosen = kind == project.clips[index].transition
+                }
+            }
+            views.forEachIndexed { i, card ->
+                card.setOnClickListener {
+                    views.forEach { it.chosen = false }
+                    card.chosen = true
+                    edit { it.copy(transition = kinds[i]) }
+                    previewCut(index)
+                }
+            }
+            val row = LinearLayout(this)
+            views.forEach { row.addSpaced(it) }
+            holder.addView(HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(row)
+            })
         }
+        panel.addView(searchField("جستجوی ترنزیشن…") { showTransitions(it) },
+            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(4) })
+        panel.addView(holder)
+        showTransitions("")
         slider("مدت", 1, 10, clip.transitionMs / 100, ::seconds, { previewCut(index) }) { v ->
             edit { it.copy(transitionMs = v * 100) }
         }
@@ -2123,6 +2318,15 @@ class MainActivity : AppCompatActivity() {
         clips[index] = clip.copy(endMs = at)
         clips.add(index + 1, clip.copy(startMs = at, transition = 0))
         change(project.copy(clips = clips))
+    }
+
+    /** Copies the chosen text, picture, video, song or effect to the white line. */
+    private fun copyItem() {
+        val item = selected?.let { project.find(it) } ?: return toast("اول یک متن، آهنگ، افکت، عکس یا ویدیو را انتخاب کن")
+        val copy = item.retimed(positionMs, positionMs + (item.endMs - item.atMs), item.fromMs, newId())
+        change(project.add(copy))
+        select(copy.id, jump = false)
+        toast("کپی شد، روی خط سفید گذاشته شد")
     }
 
     private fun delete() {
