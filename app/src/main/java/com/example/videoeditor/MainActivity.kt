@@ -914,7 +914,7 @@ class MainActivity : AppCompatActivity() {
     private fun buildStage() {
         stage = FrameLayout(this).apply {
             layoutDirection = View.LAYOUT_DIRECTION_LTR
-            setPadding(dp(8), dp(4), dp(8), dp(4))
+            setPadding(0, dp(2), 0, dp(2))
         }
         screen = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
@@ -992,7 +992,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildToolbar(): View {
-        val row = LinearLayout(this).apply { setPadding(dp(6), dp(8), dp(6), dp(10)) }
+        val row = LinearLayout(this).apply { setPadding(dp(8), dp(6), dp(8), dp(8)) }
         // A flat tool: the icon with its name under it, no box around it
         fun tool(icon: Int, label: String, action: () -> Unit) {
             val item = LinearLayout(this).apply {
@@ -1005,16 +1005,21 @@ class MainActivity : AppCompatActivity() {
                     action()
                 }
             }
-            item.addView(ImageView(this).apply { setImageResource(icon) }, dp(28), dp(28))
+            item.addView(ImageView(this).apply {
+                setImageResource(icon)
+                setColorFilter(0xFF8FD8FF.toInt())
+                setPadding(dp(8), dp(8), dp(8), dp(8))
+                background = rounded(0x1F5CC8FF, 14).apply { setStroke(dp(1), 0x335CC8FF) }
+            }, dp(38), dp(38))
             item.addView(TextView(this).apply {
                 text = label
-                textSize = 11f
+                textSize = 10f
                 maxLines = 1
                 gravity = Gravity.CENTER
-                setTextColor(0xFFB9B3C9.toInt())
-                setPadding(0, dp(4), 0, 0)
+                setTextColor(0xFFC4E7FF.toInt())
+                setPadding(0, dp(3), 0, 0)
             }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
-            row.addView(item, LinearLayout.LayoutParams(dp(68), WRAP_CONTENT))
+            row.addView(item, LinearLayout.LayoutParams(dp(54), WRAP_CONTENT))
         }
         tool(R.drawable.ic_add, "ویدیو") {
             videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
@@ -1035,8 +1040,9 @@ class MainActivity : AppCompatActivity() {
         return HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             background = GradientDrawable().apply {
-                setColor(0xFF110E18.toInt())
-                cornerRadii = floatArrayOf(dp(20).toFloat(), dp(20).toFloat(), dp(20).toFloat(), dp(20).toFloat(), 0f, 0f, 0f, 0f)
+                setColor(0xFF120F1D.toInt())
+                setStroke(dp(1), 0x2E5CC8FF)
+                cornerRadii = floatArrayOf(dp(22).toFloat(), dp(22).toFloat(), dp(22).toFloat(), dp(22).toFloat(), 0f, 0f, 0f, 0f)
             }
             addView(row)
         }
@@ -1073,9 +1079,9 @@ class MainActivity : AppCompatActivity() {
         val groups = listOf(
             "رنگ و نور" to listOf(FX_CINEMA, FX_GRAY, FX_VIGNETTE, FX_GLOW, FX_DRAMA),
             "فیلتر رنگ" to listOf(FX_SEPIA, FX_COLD, FX_WARM, FX_HOT),
-            "اختلال دیجیتال" to listOf(FX_DIGITAL, FX_TAPE, FX_SORT),
-            "انرژی و نور" to listOf(FX_RAYS, FX_AURA, FX_EDGE, FX_IMPACT, FX_LINES),
-            "لنز و حرکت" to listOf(FX_DOF, FX_MBLUR, FX_GHOST),
+            "اختلال دیجیتال" to listOf(FX_DIGITAL, FX_TAPE),
+            "انرژی و نور" to listOf(FX_RAYS, FX_EDGE, FX_IMPACT, FX_LINES),
+            "لنز و حرکت" to listOf(FX_DOF, FX_MBLUR),
             "چیدمان" to listOf(FX_COPIES, FX_TILES),
             "نور و فلاش" to listOf(FX_LEAK, FX_STROBE),
             "قدیمی" to listOf(FX_VHS, FX_GRAIN),
@@ -3208,8 +3214,8 @@ class MainActivity : AppCompatActivity() {
         fxLayer.rotation = texture.rotation
         var picture: Bitmap? = null
         if (state.needsPicture && texture.isAvailable && size.width > 8) {
-            val w = size.width / 4
-            val h = maxOf(2, size.height / 4)
+            val w = maxOf(2, size.width / 2)
+            val h = maxOf(2, size.height / 2)
             val reuse = fxPicture?.takeIf { it.width == w && it.height == h }
                 ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { fxPicture = it }
             picture = texture.getBitmap(reuse)
