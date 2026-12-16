@@ -141,6 +141,25 @@ class MainActivity : AppCompatActivity() {
     private lateinit var quickBox: LinearLayout
     private lateinit var quickArrow: ImageView
     private var quickOpen = false
+    // The wide (landscape) layout: tools on the left, settings on the right, the timeline across the bottom
+    private var landscape = false
+    private var nextWide = false
+    private lateinit var uiRoot: FrameLayout
+    private lateinit var uiColumn: LinearLayout
+    private var wideRoot: LinearLayout? = null
+    private lateinit var topBar: LinearLayout
+    private lateinit var exportButton: View
+    private lateinit var menuButton: View
+    private lateinit var underRow: FrameLayout
+    private lateinit var underLeft: LinearLayout
+    private lateinit var underRight: LinearLayout
+    private lateinit var pickBarView: View
+    private lateinit var toolRow: LinearLayout
+    private val toolItems = ArrayList<Pair<View, Boolean>>()
+    private lateinit var curveButton: View
+    private lateinit var layerButton: View
+    private lateinit var sizeButton: View
+    private lateinit var quickStrip: View
     /** While on, tapping a bar on the timeline adds it to the chosen bars or takes it out. */
     private var multiMode = false
     private var multi: Set<Long> = emptySet()
@@ -299,13 +318,16 @@ class MainActivity : AppCompatActivity() {
             layoutDirection = View.LAYOUT_DIRECTION_RTL
         }
         root.addView(column, MATCH_PARENT, MATCH_PARENT)
+        uiRoot = root
+        uiColumn = column
 
         val top = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(8), dp(2), dp(8), dp(2))
         }
-        top.addSpaced(button("خروجی", primary = true) { export() })
-        top.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        topBar = top
+        exportButton = button("خروجی", primary = true) { export() }
+        menuButton = button("منو") { goHome() }
         timeLabel = TextView(this).apply {
             setTextColor(Color.WHITE)
             textSize = 13f
@@ -314,9 +336,7 @@ class MainActivity : AppCompatActivity() {
             background = rounded(0x33FFFFFF, 14)
             setPadding(dp(12), dp(5), dp(12), dp(5))
         }
-        top.addView(timeLabel)
-        top.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        top.addSpaced(button("منو") { goHome() })
+        fillTopBar()
         column.addView(top)
 
         buildStage()
@@ -325,6 +345,8 @@ class MainActivity : AppCompatActivity() {
         // Under the frame, one row: undo and forward | play | zoom
         val under = FrameLayout(this).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR }
         val left = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        underRow = under
+        underLeft = left
         fun small(button: View, first: Boolean = false) = left.addView(
             button, LinearLayout.LayoutParams(dp(36), dp(36)).apply { if (!first) leftMargin = dp(5) }
         )
@@ -350,6 +372,7 @@ class MainActivity : AppCompatActivity() {
 
         // Zoom of the timeline, on the right of the same row
         val right = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        underRight = right
         right.addView(roundButton(R.drawable.ic_zoom_out, closes = false) { timeline.zoomStep(false) }, dp(36), dp(36))
         right.addView(
             roundButton(R.drawable.ic_zoom_in, closes = false) { timeline.zoomStep(true) },
@@ -380,6 +403,7 @@ class MainActivity : AppCompatActivity() {
         pickAction = button("", primary = true) { confirmPick() }
         pickAction.visibility = View.GONE
         pickBar.addView(pickAction)
+        pickBarView = pickBar
         column.addView(pickBar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
         timeline = TimelineView(this, object : TimelineView.Listener {
@@ -469,7 +493,7 @@ class MainActivity : AppCompatActivity() {
         // A panel never takes more than a third of the screen, so the video frame stays big
         panelScroll = object : ScrollView(this) {
             override fun onMeasure(widthSpec: Int, heightSpec: Int) {
-                val cap = (resources.displayMetrics.heightPixels * panelCap).toInt()
+                val cap = (resources.displayMetrics.heightPixels * panelCap * (if (landscape) 1.8f else 1f)).toInt()
                 val limited = if (View.MeasureSpec.getMode(heightSpec) == View.MeasureSpec.EXACTLY) heightSpec
                 else View.MeasureSpec.makeMeasureSpec(
                     minOf(cap, View.MeasureSpec.getSize(heightSpec).takeIf { it > 0 } ?: cap), View.MeasureSpec.AT_MOST
@@ -496,6 +520,121 @@ class MainActivity : AppCompatActivity() {
         setContentView(root)
     }
 
+    private fun detach(view: View) {
+        (view.parent as? ViewGroup)?.removeView(view)
+    }
+
+    private fun fillTopBar() {
+        topBar.removeAllViews()
+        listOf(exportButton, timeLabel, menuButton).forEach { detach(it) }
+        topBar.addSpaced(exportButton)
+        topBar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        topBar.addView(timeLabel)
+        topBar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        topBar.addSpaced(menuButton)
+    }
+
+    private fun fillToolRow() {
+        toolRow.removeAllViews()
+        for ((item, _) in toolItems) {
+            detach(item)
+            toolRow.addView(item, LinearLayout.LayoutParams(dp(54), WRAP_CONTENT))
+        }
+    }
+
+    private fun fillQuickBox() {
+        quickBox.removeAllViews()
+        listOf(keyButton, curveButton, layerButton, sizeButton).forEachIndexed { i, b ->
+            detach(b)
+            quickBox.addView(b, LinearLayout.LayoutParams(dp(36), dp(36)).apply { if (i > 0) leftMargin = dp(6) })
+        }
+    }
+
+    /** The wide layout lies the phone on its side: tools on the left, settings on the right, timeline below. */
+    private fun applyMode(wide: Boolean) {
+        requestedOrientation = if (wide) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        if (wide == landscape) return
+        landscape = wide
+        listOf(topBar, stage, underRow, pickBarView, timeline, panelScroll, toolbar).forEach { detach(it) }
+        detach(uiColumn)
+        wideRoot?.let { detach(it) }
+        if (!wide) {
+            fillTopBar()
+            fillToolRow()
+            fillQuickBox()
+            quickStrip.visibility = View.VISIBLE
+            detach(timeLabel)
+            fillTopBar()
+            uiColumn.addView(topBar)
+            uiColumn.addView(stage, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            uiColumn.addView(underRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                setMargins(dp(10), dp(2), dp(10), dp(4))
+            })
+            uiColumn.addView(pickBarView, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            uiColumn.addView(timeline, MATCH_PARENT, dp(176))
+            uiColumn.addView(panelScroll, MATCH_PARENT, WRAP_CONTENT)
+            uiColumn.addView(toolbar)
+            uiRoot.addView(uiColumn, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            stage.post { updatePreview() }
+            return
+        }
+        fun rail(first: View, right: Boolean): View {
+            val list = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(dp(4), dp(6), dp(4), dp(6))
+            }
+            detach(first)
+            list.addView(first, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
+            for ((item, side) in toolItems) {
+                if (side != right) continue
+                detach(item)
+                list.addView(item, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(6) })
+            }
+            return ScrollView(this).apply {
+                isVerticalScrollBarEnabled = false
+                background = rounded(0xFF110E18.toInt(), 18).apply { setStroke(dp(1), 0x2E8E5CFF) }
+                addView(list)
+            }
+        }
+        topBar.removeAllViews()
+        // The time sits on the video, the menu and export buttons head the two columns
+        detach(timeLabel)
+        stage.addView(timeLabel, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.LEFT).apply {
+            setMargins(dp(8), dp(6), 0, 0)
+        })
+        val centre = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        centre.addView(stage, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        centre.addView(underRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { setMargins(dp(6), dp(2), dp(6), dp(2)) })
+        centre.addView(pickBarView, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        val middle = LinearLayout(this).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR }
+        middle.addView(rail(menuButton, false), LinearLayout.LayoutParams(dp(70), MATCH_PARENT).apply { setMargins(dp(4), dp(4), dp(2), dp(2)) })
+        middle.addView(centre, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+        middle.addView(rail(exportButton, true), LinearLayout.LayoutParams(dp(70), MATCH_PARENT).apply { setMargins(dp(2), dp(4), dp(4), dp(2)) })
+        val whole = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+        }
+        whole.addView(middle, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        whole.addView(timeline, MATCH_PARENT, dp(112))
+        wideRoot = whole
+        uiRoot.addView(whole, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        // Panels float over the bottom, so the video does not jump when one opens
+        uiRoot.addView(panelScroll, 1, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+        // The keyframe, curve, layer and frame size buttons sit in the control row
+        listOf(keyButton, curveButton).forEach {
+            detach(it)
+            underLeft.addView(it, LinearLayout.LayoutParams(dp(36), dp(36)).apply { leftMargin = dp(5) })
+        }
+        listOf(layerButton, sizeButton).forEach {
+            detach(it)
+            underRight.addView(it, LinearLayout.LayoutParams(dp(36), dp(36)).apply { leftMargin = dp(5) })
+        }
+        quickStrip.visibility = View.GONE
+        stage.post { updatePreview() }
+    }
+
     /** A small arrow at the right edge above the control row; it opens a box with keyframe, layer and frame size. */
     private fun buildQuickTools(root: FrameLayout, column: LinearLayout, under: View) {
         quickBox = LinearLayout(this).apply {
@@ -507,10 +646,10 @@ class MainActivity : AppCompatActivity() {
         fun add(button: View, first: Boolean = false) = quickBox.addView(
             button, LinearLayout.LayoutParams(dp(36), dp(36)).apply { if (!first) leftMargin = dp(6) }
         )
-        add(keyButton, true)
-        add(roundButton(R.drawable.ic_curve, closes = false) { curvePanel() })
-        add(roundButton(R.drawable.ic_layer) { setQuick(false); chooseLayer() })
-        add(roundButton(R.drawable.ic_resize) { setQuick(false); aspectPanel() })
+        curveButton = roundButton(R.drawable.ic_curve, closes = false) { curvePanel() }
+        layerButton = roundButton(R.drawable.ic_layer) { setQuick(false); chooseLayer() }
+        sizeButton = roundButton(R.drawable.ic_resize) { setQuick(false); aspectPanel() }
+        fillQuickBox()
 
         quickArrow = ImageView(this).apply {
             setImageResource(R.drawable.ic_chevron)
@@ -533,6 +672,7 @@ class MainActivity : AppCompatActivity() {
         strip.addView(quickArrow, LinearLayout.LayoutParams(dp(22), dp(40)))
         val params = FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.RIGHT)
         root.addView(strip, params)
+        quickStrip = strip
         // Stay just above the control row, wherever the panels push it
         under.addOnLayoutChangeListener { _, _, top, _, _, _, _, _, _ ->
             strip.post {
@@ -625,7 +765,10 @@ class MainActivity : AppCompatActivity() {
         })
         video.addView(videoText, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(14) })
         top.addView(video, LinearLayout.LayoutParams(0, dp(104), 2f).apply { marginEnd = dp(8) })
-        fun tile(title: String, icon: Int, height: Int, titleSize: Float, row: LinearLayout, weight: Float, action: () -> Unit) {
+        fun tile(
+            title: String, icon: Int, height: Int, titleSize: Float, row: LinearLayout, weight: Float,
+            note: String = "به زودی", action: () -> Unit
+        ) {
             val box = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
@@ -646,21 +789,21 @@ class MainActivity : AppCompatActivity() {
                 setPadding(0, dp(4), 0, 0)
             })
             box.addView(TextView(this).apply {
-                text = "به زودی"
-                setTextColor(0xFFFF6B88.toInt())
+                text = note
+                setTextColor(if (note == "به زودی") 0xFFFF6B88.toInt() else 0xFFC9A6FF.toInt())
                 textSize = if (height > 90) 11f else 9f
                 gravity = Gravity.CENTER
             })
             row.addView(box, LinearLayout.LayoutParams(0, dp(height), weight).apply { setMargins(dp(3), 0, dp(3), 0) })
         }
-        tile("عکس", R.drawable.ic_layer, 104, 17f, top, 1f, soon)
+        tile("عکس", R.drawable.ic_layer, 104, 17f, top, 1f, action = soon)
         column.addView(top)
         // Under them: four smaller options in a row
         val small = LinearLayout(this)
-        tile("آرت‌ساز", R.drawable.ic_effect, 76, 11f, small, 1f, soon)
-        tile("ادیت صدا", R.drawable.ic_music, 76, 11f, small, 1f, soon)
-        tile("انیمیت", R.drawable.ic_key, 76, 11f, small, 1f, soon)
-        tile("ویدیو عمودی", R.drawable.ic_resize, 76, 11f, small, 1f, soon)
+        tile("آرت‌ساز", R.drawable.ic_effect, 76, 11f, small, 1f, action = soon)
+        tile("ادیت صدا", R.drawable.ic_music, 76, 11f, small, 1f, action = soon)
+        tile("انیمیت", R.drawable.ic_key, 76, 11f, small, 1f, action = soon)
+        tile("ویدیو عمودی", R.drawable.ic_resize, 76, 11f, small, 1f, "نمای افقی") { startProject(true) }
         column.addView(small, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
         column.addView(TextView(this).apply {
             text = "پروژه‌های من"
@@ -775,11 +918,13 @@ class MainActivity : AppCompatActivity() {
                 setOnClickListener { view ->
                     PopupMenu(this@MainActivity, view).apply {
                         menu.add("ویرایش")
+                        menu.add("ویرایش افقی")
                         menu.add("دسته‌بندی")
                         menu.add("حذف")
                         setOnMenuItemClickListener { choice ->
                             when (choice.title.toString()) {
                                 "ویرایش" -> openProject(info.id)
+                "ویرایش افقی" -> openProject(info.id, true)
                                 "دسته‌بندی" -> chooseCategory(info)
                                 else -> confirmDelete(info)
                             }
@@ -891,21 +1036,24 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun startProject() {
+    private fun startProject(wide: Boolean = false) {
         Store.create(this)
         project = Project()
         positionMs = 0
+        nextWide = wide
         openEditor()
     }
 
-    private fun openProject(id: String) {
+    private fun openProject(id: String, wide: Boolean = false) {
         Store.open(this, id)
         project = Store.loadById(this, id)
         positionMs = Store.loadPosition(this).coerceIn(0, project.lengthMs)
+        nextWide = wide
         openEditor()
     }
 
     private fun openEditor() {
+        applyMode(nextWide)
         history.clear()
         future.clear()
         selected = null
@@ -930,6 +1078,7 @@ class MainActivity : AppCompatActivity() {
         Store.close(this)
         project = Project()
         positionMs = 0
+        applyMode(false)
         refresh()
         home.visibility = View.VISIBLE
         refreshHome()
@@ -1016,8 +1165,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun buildToolbar(): View {
         val row = LinearLayout(this).apply { setPadding(dp(8), dp(6), dp(8), dp(8)) }
-        // A flat tool: the icon with its name under it, no box around it
-        fun tool(icon: Int, label: String, action: () -> Unit) {
+        toolRow = row
+        toolItems.clear()
+        // A flat tool: the icon with its name under it, no box around it. In the wide layout the
+        // ones marked right go to the settings column on the right.
+        fun tool(icon: Int, label: String, right: Boolean = false, action: () -> Unit) {
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
@@ -1042,7 +1194,7 @@ class MainActivity : AppCompatActivity() {
                 setTextColor(0xFFB9B3C9.toInt())
                 setPadding(0, dp(3), 0, 0)
             }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
-            row.addView(item, LinearLayout.LayoutParams(dp(54), WRAP_CONTENT))
+            toolItems.add(item to right)
         }
         tool(R.drawable.ic_add, "ویدیو") {
             videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
@@ -1053,13 +1205,14 @@ class MainActivity : AppCompatActivity() {
         tool(R.drawable.ic_layers, "لایه") { layerPanel() }
         tool(R.drawable.ic_text, "متن") { if (currentIndex() != null) textDialog(null) }
         tool(R.drawable.ic_music, "آهنگ") { if (currentIndex() != null) musicPicker.launch(arrayOf("audio/*")) }
-        tool(R.drawable.ic_volume, "صدا") { volumePanel() }
-        tool(R.drawable.ic_effect, "افکت") { openEffects() }
-        tool(R.drawable.ic_speed, "سرعت") { speedPanel() }
-        tool(R.drawable.ic_cutout, "حذف بک‌گراند") { cutoutTool() }
-        tool(R.drawable.ic_target, "تعقیب سوژه") { enterPick(1) }
-        tool(R.drawable.ic_rotate, "چرخش") { editClip { it.copy(rotation = (it.rotation + 90) % 360) } }
-        tool(R.drawable.ic_reset, "اندازه اول") { editClip { it.copy(keyframes = emptyList(), base = Keyframe(0)) } }
+        tool(R.drawable.ic_volume, "صدا", true) { volumePanel() }
+        tool(R.drawable.ic_effect, "افکت", true) { openEffects() }
+        tool(R.drawable.ic_speed, "سرعت", true) { speedPanel() }
+        tool(R.drawable.ic_cutout, "حذف بک‌گراند", true) { cutoutTool() }
+        tool(R.drawable.ic_target, "تعقیب سوژه", true) { enterPick(1) }
+        tool(R.drawable.ic_rotate, "چرخش", true) { editClip { it.copy(rotation = (it.rotation + 90) % 360) } }
+        tool(R.drawable.ic_reset, "اندازه اول", true) { editClip { it.copy(keyframes = emptyList(), base = Keyframe(0)) } }
+        fillToolRow()
         return HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             background = GradientDrawable().apply {
