@@ -312,6 +312,7 @@ class MainActivity : AppCompatActivity() {
         small(roundButton(R.drawable.ic_redo) { redo() })
         keyButton = roundButton(R.drawable.ic_key, closes = false) { toggleKeyframe() }
         small(keyButton)
+        small(roundButton(R.drawable.ic_curve, closes = false) { curvePanel() })
         under.addView(left, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.LEFT or Gravity.CENTER_VERTICAL))
 
         playButton = ImageView(this).apply {
@@ -488,7 +489,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(4), 0, dp(2))
         })
         column.addView(TextView(this).apply {
-            text = "ویرایشگر ویدیو  ·  نسخه ۱۵"
+            text = "ویرایشگر ویدیو  ·  نسخه ۱۶"
             setTextColor(0xFF9C93B3.toInt())
             textSize = 11f
             gravity = Gravity.CENTER
@@ -1157,7 +1158,13 @@ class MainActivity : AppCompatActivity() {
         if (!item.visibleAt(positionMs)) return toast("خط سفید باید روی نوار انتخاب‌شده باشد")
         val local = item.localTime(positionMs)
         val existing = item.keys.firstOrNull { abs(it.timeMs - local) <= 150 }
-        if (existing != null) return openKey(item.id, 0, existing.timeMs)
+        if (existing != null) {
+            keyOwner = item.id
+            keyIndex = 0
+            keyTime = existing.timeMs
+            remember()
+            return deleteKey()
+        }
         remember()
         run {
             val value = when (item) {
@@ -1277,24 +1284,8 @@ class MainActivity : AppCompatActivity() {
         getSharedPreferences("settings", MODE_PRIVATE).edit().putString("curves", array.toString()).apply()
     }
 
-    private fun keyPanel() {
-        val keys = keyList()
-        val at = keys.indexOfFirst { it.timeMs == keyTime }
-        if (at < 0) return closePanel()
-        val key = keys[at]
-        openPanel(dp(600), 0.46f)
-        timeline.selectedKey = (keyOwner ?: VIDEO) to keyTime
-
-        val actions = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        actions.addSpaced(button("تأیید ✓", primary = true) { closePanel() })
-        actions.addSpaced(button("قبلی") { jumpKey(at - 1) }.apply { alpha = if (at > 0) 1f else 0.4f })
-        actions.addSpaced(button("بعدی") { jumpKey(at + 1) }.apply { alpha = if (at < keys.size - 1) 1f else 0.4f })
-        actions.addSpaced(button("حذف") { deleteKey() }.apply { setTextColor(0xFFFF6B88.toInt()) })
-        panel.addView(actions)
-        panel.addView(label("کی‌فریم ${at + 1} از ${keys.size}"))
-
-        if (at < keys.size - 1) {
-            panel.addView(label("منحنی سرعت تا کی‌فریم بعدی"))
+    /** Adds the graph, the ready-made curves and the saved ones to the panel, for the key at keyTime. */
+    private fun curveEditor(key: Keyframe) {
             val chips = mutableListOf<CurveChip>()
             lateinit var graph: CurveView
             fun choose(ease: Ease, final: Boolean) {
@@ -1318,7 +1309,7 @@ class MainActivity : AppCompatActivity() {
                     chip.setOnLongClickListener {
                         AlertDialog.Builder(this)
                             .setTitle("«$name» پاک شود؟")
-                            .setPositiveButton("پاک شود") { _, _ -> storeCurves(mine.filterIndexed { j, _ -> j != i }); keyPanel() }
+                            .setPositiveButton("پاک شود") { _, _ -> storeCurves(mine.filterIndexed { j, _ -> j != i }); curvePanel() }
                             .setNegativeButton("نه", null)
                             .show()
                         true
@@ -1338,15 +1329,80 @@ class MainActivity : AppCompatActivity() {
                         val name = input.text.toString().trim().ifEmpty { "منحنی ${mine.size + 1}" }
                         val current = keyList().firstOrNull { it.timeMs == keyTime }?.ease ?: Ease.LINEAR
                         storeCurves(mine + (name to current.copy(hold = false)))
-                        keyPanel()
+                        curvePanel()
                     }
                     .setNegativeButton("انصراف", null)
                     .show()
             }
             strip(views)
-        } else {
-            panel.addView(label("این آخرین کی‌فریم است؛ بعد از آن مقدارها ثابت می‌مانند"))
+    }
+
+    /** Where a key (given by its time) is on the timeline. */
+    private fun positionOfKey(time: Long): Long {
+        val owner = keyOwner ?: return positionMs
+        if (owner == VIDEO) {
+            val clip = project.clips.getOrNull(keyIndex) ?: return positionMs
+            return project.startOf(keyIndex) + clip.localFromSrc(time - clip.startMs)
         }
+        val item = project.find(owner) ?: return positionMs
+        return item.atMs + time - item.fromMs
+    }
+
+    /**
+     * The speed curve of the stretch the white line is in: the one between two keyframes of the chosen bar,
+     * or of the video piece when no bar is chosen.
+     */
+    private fun curvePanel() {
+        pause()
+        val item = selected?.let { project.find(it) }
+        val keys: List<Keyframe>
+        val time: Long
+        if (item != null) {
+            keys = item.keys
+            time = item.localTime(positionMs)
+            if (!item.visibleAt(positionMs)) return toast("خط سفید باید روی نوار انتخاب‌شده باشد")
+            keyOwner = item.id
+            keyIndex = 0
+        } else {
+            if (project.clips.isEmpty() || positionMs >= project.videoMs) return toast("خط سفید باید روی ویدیو باشد")
+            val index = project.indexAt(positionMs)
+            keys = project.clips[index].keyframes
+            time = sourceTime(index)
+            keyOwner = VIDEO
+            keyIndex = index
+        }
+        val start = keys.indexOfLast { it.timeMs <= time + 20 }
+        if (start < 0 || start >= keys.size - 1) return toast("خط سفید باید بین دو کی‌فریم باشد")
+        val from = keys[start]
+        val to = keys[start + 1]
+        keyTime = from.timeMs
+        remember()
+        openPanel(dp(420), 0.42f)
+        timeline.selectedKey = (keyOwner ?: VIDEO) to keyTime
+
+        val actions = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        actions.addSpaced(button("تأیید ✓", primary = true) { closePanel() })
+        actions.addSpaced(button("پخش این بازه") { playRange(positionOfKey(from.timeMs), positionOfKey(to.timeMs)) })
+        panel.addView(actions)
+        panel.addView(label("منحنی سرعت بین کی‌فریم ${start + 1} و ${start + 2}"))
+        curveEditor(from)
+    }
+
+    private fun keyPanel() {
+        val keys = keyList()
+        val at = keys.indexOfFirst { it.timeMs == keyTime }
+        if (at < 0) return closePanel()
+        val key = keys[at]
+        openPanel(dp(600), 0.46f)
+        timeline.selectedKey = (keyOwner ?: VIDEO) to keyTime
+
+        val actions = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        actions.addSpaced(button("تأیید ✓", primary = true) { closePanel() })
+        actions.addSpaced(button("قبلی") { jumpKey(at - 1) }.apply { alpha = if (at > 0) 1f else 0.4f })
+        actions.addSpaced(button("بعدی") { jumpKey(at + 1) }.apply { alpha = if (at < keys.size - 1) 1f else 0.4f })
+        actions.addSpaced(button("حذف") { deleteKey() }.apply { setTextColor(0xFFFF6B88.toInt()) })
+        panel.addView(actions)
+        panel.addView(label("کی‌فریم ${at + 1} از ${keys.size}"))
 
         panel.addView(label("مقدار در این کی‌فریم"))
         fun keySlider(name: String, min: Int, max: Int, value: Int, change: (Keyframe, Int) -> Keyframe) {
@@ -1386,7 +1442,13 @@ class MainActivity : AppCompatActivity() {
         val clip = project.clips[index]
         val time = sourceTime(index)
         val existing = clip.keyframes.firstOrNull { abs(it.timeMs - time) <= 150 }
-        if (existing != null) return openKey(VIDEO, index, existing.timeMs)
+        if (existing != null) {
+            keyOwner = VIDEO
+            keyIndex = index
+            keyTime = existing.timeMs
+            remember()
+            return deleteKey()
+        }
         remember()
         run {
             val new = clip.transformAt(time).copy(timeMs = time, ease = Ease.LINEAR)
