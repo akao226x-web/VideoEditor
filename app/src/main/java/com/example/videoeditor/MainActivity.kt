@@ -132,6 +132,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var layers: FrameLayout
     private lateinit var timeLabel: TextView
     private lateinit var playButton: ImageView
+    private lateinit var keyButton: ImageView
+    private var keyButtonOn = false
+
+    /** The keyframe being edited: the bar (or VIDEO), the piece of the video and the time of the key. */
+    private var keyOwner: Long? = null
+    private var keyIndex = 0
+    private var keyTime = 0L
     private lateinit var timeline: TimelineView
     private lateinit var toolbar: View
     private lateinit var panel: LinearLayout
@@ -303,7 +310,8 @@ class MainActivity : AppCompatActivity() {
         small(roundButton(R.drawable.ic_undo) { undo() }, true)
         // Goes forward again after going back
         small(roundButton(R.drawable.ic_redo) { redo() })
-        small(roundButton(R.drawable.ic_key, closes = false) { toggleKeyframe() })
+        keyButton = roundButton(R.drawable.ic_key, closes = false) { toggleKeyframe() }
+        small(keyButton)
         under.addView(left, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.LEFT or Gravity.CENTER_VERTICAL))
 
         playButton = ImageView(this).apply {
@@ -382,6 +390,13 @@ class MainActivity : AppCompatActivity() {
 
             override fun onTransition(index: Int) = transitionPanel(index)
 
+            override fun onKeyTap(owner: Long, clipIndex: Int, timeMs: Long) {
+                pause()
+                closePanel()
+                select(owner, jump = false)
+                openKey(owner, clipIndex, timeMs)
+            }
+
             override fun onHold(id: Long) {
                 pause()
                 closePanel()
@@ -412,7 +427,7 @@ class MainActivity : AppCompatActivity() {
         // A panel never takes more than a third of the screen, so the video frame stays big
         panelScroll = object : ScrollView(this) {
             override fun onMeasure(widthSpec: Int, heightSpec: Int) {
-                val cap = (resources.displayMetrics.heightPixels * 0.30f).toInt()
+                val cap = (resources.displayMetrics.heightPixels * panelCap).toInt()
                 val limited = if (View.MeasureSpec.getMode(heightSpec) == View.MeasureSpec.EXACTLY) heightSpec
                 else View.MeasureSpec.makeMeasureSpec(
                     minOf(cap, View.MeasureSpec.getSize(heightSpec).takeIf { it > 0 } ?: cap), View.MeasureSpec.AT_MOST
@@ -473,7 +488,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(4), 0, dp(2))
         })
         column.addView(TextView(this).apply {
-            text = "ویرایشگر ویدیو  ·  نسخه ۱۴"
+            text = "ویرایشگر ویدیو  ·  نسخه ۱۵"
             setTextColor(0xFF9C93B3.toInt())
             textSize = 11f
             gravity = Gravity.CENTER
@@ -876,9 +891,12 @@ class MainActivity : AppCompatActivity() {
 
     // ---------- Panels ----------
 
-    private fun openPanel(height: Int = WRAP_CONTENT) {
+    private var panelCap = 0.30f
+
+    private fun openPanel(height: Int = WRAP_CONTENT, capFraction: Float = 0.30f) {
         panel.removeAllViews()
-        val cap = (resources.displayMetrics.heightPixels * 0.30f).toInt()
+        panelCap = capFraction
+        val cap = (resources.displayMetrics.heightPixels * capFraction).toInt()
         panelScroll.layoutParams = panelScroll.layoutParams.also {
             it.height = if (height == WRAP_CONTENT) height else minOf(height, cap)
         }
@@ -899,6 +917,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun closePanel() {
         val wasOpen = panelScroll.visibility == View.VISIBLE
+        timeline.selectedKey = null
+        panelCap = 0.30f
         setTimelineHeight(dp(176))
         panelScroll.visibility = View.GONE
         toolbar.visibility = View.VISIBLE
@@ -1136,13 +1156,10 @@ class MainActivity : AppCompatActivity() {
     private fun toggleItemKeyframe(item: Timed) {
         if (!item.visibleAt(positionMs)) return toast("خط سفید باید روی نوار انتخاب‌شده باشد")
         val local = item.localTime(positionMs)
-        val others = item.keys.filter { abs(it.timeMs - local) > 150 }
+        val existing = item.keys.firstOrNull { abs(it.timeMs - local) <= 150 }
+        if (existing != null) return openKey(item.id, 0, existing.timeMs)
         remember()
-        if (others.size < item.keys.size) {
-            project = project.replace(item.withKeys(others))
-            (project.find(item.id) as? Overlay)?.let { project = project.replace(it.withoutVolumeKey(positionMs)) }
-            toast("کی‌فریم حذف شد")
-        } else {
+        run {
             val value = when (item) {
                 is Sound -> Keyframe(0, zoom = item.volumeAt(positionMs))
                 is Fx -> Keyframe(0, zoom = item.intensityAt(positionMs))
@@ -1158,22 +1175,224 @@ class MainActivity : AppCompatActivity() {
         Store.save(this, project)
     }
 
+    // ---------- Editing a keyframe ----------
+
+    private fun keyList(): List<Keyframe> = when (val owner = keyOwner) {
+        null -> emptyList()
+        VIDEO -> project.clips.getOrNull(keyIndex)?.keyframes ?: emptyList()
+        else -> project.find(owner)?.keys ?: emptyList()
+    }
+
+    private fun setKeyList(list: List<Keyframe>) {
+        when (val owner = keyOwner ?: return) {
+            VIDEO -> project.clips.getOrNull(keyIndex)?.let { replaceClip(keyIndex, it.copy(keyframes = list)) }
+            else -> project.find(owner)?.let { project = project.replace(it.withKeys(list)) }
+        }
+    }
+
+    /** The volume key that was made together with this keyframe, if there is one. */
+    private fun volumeKeyNear(): Keyframe? = when (val owner = keyOwner) {
+        null -> null
+        VIDEO -> project.clips.getOrNull(keyIndex)?.volumeKeys?.firstOrNull { abs(it.timeMs - keyTime) <= 150 }
+        else -> (project.find(owner) as? Overlay)?.volumeKeys?.firstOrNull { abs(it.timeMs - keyTime) <= 150 }
+    }
+
+    private fun setVolumeKeys(change: (List<Keyframe>) -> List<Keyframe>) {
+        when (val owner = keyOwner ?: return) {
+            VIDEO -> project.clips.getOrNull(keyIndex)?.let {
+                replaceClip(keyIndex, it.copy(volumeKeys = change(it.volumeKeys)))
+            }
+            else -> (project.find(owner) as? Overlay)?.let { project = project.replace(it.copy(volumeKeys = change(it.volumeKeys))) }
+        }
+    }
+
+    /** Where the key is on the timeline. */
+    private fun keyPosition(): Long {
+        val owner = keyOwner ?: return positionMs
+        if (owner == VIDEO) {
+            val clip = project.clips.getOrNull(keyIndex) ?: return positionMs
+            return project.startOf(keyIndex) + clip.localFromSrc(keyTime - clip.startMs)
+        }
+        val item = project.find(owner) ?: return positionMs
+        return item.atMs + keyTime - item.fromMs
+    }
+
+    private fun openKey(owner: Long, index: Int, time: Long) {
+        pause()
+        keyOwner = owner
+        keyIndex = index
+        keyTime = time
+        remember()
+        seek(keyPosition())
+        keyPanel()
+    }
+
+    private fun jumpKey(to: Int) {
+        val key = keyList().getOrNull(to) ?: return
+        keyTime = key.timeMs
+        seek(keyPosition())
+        keyPanel()
+    }
+
+    private fun editKey(change: (Keyframe) -> Keyframe) {
+        setKeyList(keyList().map { if (it.timeMs == keyTime) change(it) else it })
+        updatePreview()
+    }
+
+    private fun setEase(ease: Ease, final: Boolean) {
+        editKey { it.copy(ease = ease) }
+        // The volume made together with the key moves the same way
+        volumeKeyNear()?.let { v -> setVolumeKeys { list -> list.map { if (it.timeMs == v.timeMs) it.copy(ease = ease) else it } } }
+        if (final) Store.save(this, project)
+    }
+
+    private fun deleteKey() {
+        val volume = volumeKeyNear()
+        setKeyList(keyList().filter { it.timeMs != keyTime })
+        if (volume != null) setVolumeKeys { list -> list.filter { it.timeMs != volume.timeMs } }
+        closePanel()
+        updatePreview()
+        Store.save(this, project)
+        toast("کی‌فریم حذف شد")
+    }
+
+    private fun savedCurves(): List<Pair<String, Ease>> = runCatching {
+        val array = org.json.JSONArray(getSharedPreferences("settings", MODE_PRIVATE).getString("curves", "[]"))
+        (0 until array.length()).map {
+            val o = array.getJSONObject(it)
+            o.getString("name") to Ease(
+                o.getDouble("x1").toFloat(), o.getDouble("y1").toFloat(), o.getDouble("x2").toFloat(), o.getDouble("y2").toFloat()
+            )
+        }
+    }.getOrDefault(emptyList())
+
+    private fun storeCurves(list: List<Pair<String, Ease>>) {
+        val array = org.json.JSONArray()
+        list.forEach { (name, e) ->
+            array.put(
+                org.json.JSONObject().put("name", name).put("x1", e.x1.toDouble()).put("y1", e.y1.toDouble())
+                    .put("x2", e.x2.toDouble()).put("y2", e.y2.toDouble())
+            )
+        }
+        getSharedPreferences("settings", MODE_PRIVATE).edit().putString("curves", array.toString()).apply()
+    }
+
+    private fun keyPanel() {
+        val keys = keyList()
+        val at = keys.indexOfFirst { it.timeMs == keyTime }
+        if (at < 0) return closePanel()
+        val key = keys[at]
+        openPanel(dp(600), 0.46f)
+        timeline.selectedKey = (keyOwner ?: VIDEO) to keyTime
+
+        val actions = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        actions.addSpaced(button("تأیید ✓", primary = true) { closePanel() })
+        actions.addSpaced(button("قبلی") { jumpKey(at - 1) }.apply { alpha = if (at > 0) 1f else 0.4f })
+        actions.addSpaced(button("بعدی") { jumpKey(at + 1) }.apply { alpha = if (at < keys.size - 1) 1f else 0.4f })
+        actions.addSpaced(button("حذف") { deleteKey() }.apply { setTextColor(0xFFFF6B88.toInt()) })
+        panel.addView(actions)
+        panel.addView(label("کی‌فریم ${at + 1} از ${keys.size}"))
+
+        if (at < keys.size - 1) {
+            panel.addView(label("منحنی سرعت تا کی‌فریم بعدی"))
+            val chips = mutableListOf<CurveChip>()
+            lateinit var graph: CurveView
+            fun choose(ease: Ease, final: Boolean) {
+                setEase(ease, final)
+                if (final) chips.forEach { it.on = it.ease == ease }
+            }
+            graph = CurveView(this) { ease, final -> choose(ease, final) }.apply { ease = key.ease }
+            panel.addView(graph, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            fun chip(name: String, ease: Ease) = CurveChip(this, name, ease, key.ease == ease).also { chip ->
+                chips += chip
+                chip.setOnClickListener {
+                    graph.ease = ease
+                    choose(ease, true)
+                }
+            }
+            val views = mutableListOf<View>()
+            Ease.PRESETS.forEach { (name, ease) -> views += chip(name, ease) }
+            val mine = savedCurves()
+            mine.forEachIndexed { i, (name, ease) ->
+                views += chip(name, ease).also { chip ->
+                    chip.setOnLongClickListener {
+                        AlertDialog.Builder(this)
+                            .setTitle("«$name» پاک شود؟")
+                            .setPositiveButton("پاک شود") { _, _ -> storeCurves(mine.filterIndexed { j, _ -> j != i }); keyPanel() }
+                            .setNegativeButton("نه", null)
+                            .show()
+                        true
+                    }
+                }
+            }
+            views += button("＋ ذخیره منحنی") {
+                val input = EditText(this).apply {
+                    setText("منحنی ${mine.size + 1}")
+                    setSingleLine()
+                    selectAll()
+                }
+                AlertDialog.Builder(this)
+                    .setTitle("اسم منحنی")
+                    .setView(input)
+                    .setPositiveButton("ذخیره") { _, _ ->
+                        val name = input.text.toString().trim().ifEmpty { "منحنی ${mine.size + 1}" }
+                        val current = keyList().firstOrNull { it.timeMs == keyTime }?.ease ?: Ease.LINEAR
+                        storeCurves(mine + (name to current.copy(hold = false)))
+                        keyPanel()
+                    }
+                    .setNegativeButton("انصراف", null)
+                    .show()
+            }
+            strip(views)
+        } else {
+            panel.addView(label("این آخرین کی‌فریم است؛ بعد از آن مقدارها ثابت می‌مانند"))
+        }
+
+        panel.addView(label("مقدار در این کی‌فریم"))
+        fun keySlider(name: String, min: Int, max: Int, value: Int, change: (Keyframe, Int) -> Keyframe) {
+            slider(name, min, max, value.coerceIn(min, max), onRelease = { Store.save(this, project) }) { v ->
+                editKey { change(it, v) }
+            }
+        }
+        val owner = keyOwner
+        val item = owner?.let { project.find(it) }
+        when {
+            owner == VIDEO -> {
+                keySlider("موقعیت افقی", -100, 100, (key.x * 100).roundToInt()) { k, v -> k.copy(x = v / 100f) }
+                keySlider("موقعیت عمودی", -100, 100, (key.y * 100).roundToInt()) { k, v -> k.copy(y = v / 100f) }
+                keySlider("زوم", 20, 500, (key.zoom * 100).roundToInt()) { k, v -> k.copy(zoom = v / 100f) }
+                keySlider("چرخش", -180, 180, key.angle.roundToInt()) { k, v -> k.copy(angle = v.toFloat()) }
+            }
+            item is Sound -> keySlider("صدا", 0, 100, (key.zoom * 100).roundToInt()) { k, v -> k.copy(zoom = v / 100f) }
+            item is Fx -> keySlider("شدت", 0, 100, (key.zoom * 100).roundToInt()) { k, v -> k.copy(zoom = v / 100f) }
+            else -> {
+                keySlider("موقعیت افقی", 0, 100, (key.x * 100).roundToInt()) { k, v -> k.copy(x = v / 100f) }
+                keySlider("موقعیت عمودی", 0, 100, (key.y * 100).roundToInt()) { k, v -> k.copy(y = v / 100f) }
+                keySlider("زوم", 20, 500, (key.zoom * 100).roundToInt()) { k, v -> k.copy(zoom = v / 100f) }
+            }
+        }
+        volumeKeyNear()?.let { v ->
+            slider("صدا در این کی‌فریم", 0, 100, (v.zoom * 100).roundToInt().coerceIn(0, 100), onRelease = { Store.save(this, project) }) { value ->
+                setVolumeKeys { list -> list.map { if (it.timeMs == v.timeMs) it.copy(zoom = value / 100f) else it } }
+                updatePreview()
+            }
+        }
+    }
+
     private fun toggleKeyframe() {
         selected?.let { project.find(it) }?.let { return toggleItemKeyframe(it) }
         val index = currentIndex() ?: return
         if (positionMs >= project.videoMs) return toast("خط سفید باید روی ویدیو باشد")
         val clip = project.clips[index]
         val time = sourceTime(index)
-        val others = clip.keyframes.filter { abs(it.timeMs - time) > 150 }
+        val existing = clip.keyframes.firstOrNull { abs(it.timeMs - time) <= 150 }
+        if (existing != null) return openKey(VIDEO, index, existing.timeMs)
         remember()
-        if (others.size < clip.keyframes.size) {
-            replaceClip(index, clip.copy(keyframes = others).withoutVolumeKey(time))
-            toast("کی‌فریم حذف شد")
-        } else {
-            val new = clip.transformAt(time).copy(timeMs = time)
+        run {
+            val new = clip.transformAt(time).copy(timeMs = time, ease = Ease.LINEAR)
             replaceClip(
                 index,
-                clip.copy(keyframes = (others + new).sortedBy { it.timeMs }).withVolumeKey(clip.volumeAt(time), time)
+                clip.copy(keyframes = clip.keyframes.withKey(new)).withVolumeKey(clip.volumeAt(time), time)
             )
             toast("کی‌فریم اضافه شد")
         }
@@ -1189,8 +1408,7 @@ class MainActivity : AppCompatActivity() {
             replaceClip(index, clip.copy(base = value.copy(timeMs = 0)))
         } else {
             val time = sourceTime(index)
-            val keys = clip.keyframes.filter { abs(it.timeMs - time) > 100 } + value.copy(timeMs = time)
-            replaceClip(index, clip.copy(keyframes = keys.sortedBy { it.timeMs }))
+            replaceClip(index, clip.copy(keyframes = clip.keyframes.withKey(value.copy(timeMs = time, ease = Ease.LINEAR))))
             timeline.project = project
         }
     }
@@ -2270,7 +2488,29 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Lays out the preview the same way the exported video will look. */
+    /** True when the playhead is on a keyframe of the chosen bar, or of the video piece when none is chosen. */
+    private fun onKeyNow(): Boolean {
+        val item = selected?.let { project.find(it) }
+        if (item != null) {
+            val local = item.localTime(positionMs)
+            return item.visibleAt(positionMs) && item.keys.any { abs(it.timeMs - local) <= 150 }
+        }
+        if (project.clips.isEmpty() || positionMs >= project.videoMs) return false
+        val index = project.indexAt(positionMs)
+        val time = sourceTime(index)
+        return project.clips[index].keyframes.any { abs(it.timeMs - time) <= 150 }
+    }
+
     private fun updatePreview() {
+        if (::keyButton.isInitialized) {
+            val on = onKeyNow()
+            if (on != keyButtonOn) {
+                keyButtonOn = on
+                keyButton.setColorFilter(if (on) RED else Color.WHITE)
+                keyButton.background = rounded(if (on) 0xFF3A1A2E.toInt() else SURFACE, 18)
+                    .apply { setStroke(dp(1), if (on) RED else 0x44C9A6FF) }
+            }
+        }
         if (!playing) settleUntil = SystemClock.elapsedRealtime() + 900
         if (timeline.project !== project) timeline.project = project
         if (timeline.positionMs != positionMs) timeline.positionMs = positionMs

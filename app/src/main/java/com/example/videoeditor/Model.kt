@@ -15,19 +15,87 @@ data class Cutout(
 }
 
 /**
- * Value between keyframes whose zoom holds the value: it moves in a straight line from one key to the next.
- * Before the first key the first key's value holds, after the last one the last key's.
+ * The speed of the movement from one keyframe to the next: a cubic Bezier from (0,0) to (1,1) with two handles.
+ * The first handle sets how the movement starts, the second how it ends. A handle above 1 or below 0 makes
+ * the movement overshoot. With hold the value stays until the next keyframe and then jumps.
  */
-fun ramp(keys: List<Keyframe>, time: Long, base: Float): Float {
-    if (keys.isEmpty()) return base
-    if (time <= keys.first().timeMs) return keys.first().zoom
+data class Ease(
+    val x1: Float, val y1: Float, val x2: Float, val y2: Float, val hold: Boolean = false
+) {
+    private fun bezier(s: Float, a: Float, b: Float): Float {
+        val u = 1 - s
+        return 3 * u * u * s * a + 3 * u * s * s * b + s * s * s
+    }
+
+    /** Point of the curve for the parameter s (0..1) as x, y. */
+    fun point(s: Float) = bezier(s, x1, x2) to bezier(s, y1, y2)
+
+    val isLinear: Boolean get() = !hold && x1 == y1 && x2 == y2
+
+    /** How far the movement has come (0..1, or beyond when it overshoots) after t (0..1) of the time. */
+    fun at(t: Float): Float {
+        if (hold) return if (t >= 1f) 1f else 0f
+        if (t <= 0f) return 0f
+        if (t >= 1f || isLinear) return t.coerceAtMost(1f)
+        var low = 0f
+        var high = 1f
+        repeat(18) {
+            val mid = (low + high) / 2
+            if (bezier(mid, x1, x2) < t) low = mid else high = mid
+        }
+        return bezier((low + high) / 2, y1, y2)
+    }
+
+    companion object {
+        val LINEAR = Ease(0f, 0f, 1f, 1f)
+        val HOLD = Ease(0f, 0f, 1f, 1f, hold = true)
+
+        /** Ready-made curves, in the order shown. */
+        val PRESETS = listOf(
+            "خطی" to LINEAR,
+            "نرم" to Ease(0.42f, 0f, 0.58f, 1f),
+            "شروع آهسته" to Ease(0.55f, 0f, 1f, 0.45f),
+            "پایان آهسته" to Ease(0f, 0.55f, 0.45f, 1f),
+            "سینمایی" to Ease(0.7f, 0f, 0.3f, 1f),
+            "ناگهانی" to Ease(0.05f, 0.9f, 0.2f, 1f),
+            "ضربه‌ای" to Ease(0.85f, 0f, 0.95f, 0.1f),
+            "جهشی" to Ease(0.34f, 1.56f, 0.64f, 1f),
+            "ثابت" to HOLD
+        )
+    }
+}
+
+/** The list with this key put in place of any key within near ms of it; a key that is replaced keeps its curve. */
+fun List<Keyframe>.withKey(value: Keyframe, near: Long = 100): List<Keyframe> {
+    val old = firstOrNull { kotlin.math.abs(it.timeMs - value.timeMs) <= near }
+    val ease = if (value.ease == Ease.LINEAR && old != null) old.ease else value.ease
+    return (filter { kotlin.math.abs(it.timeMs - value.timeMs) > near } + value.copy(ease = ease)).sortedBy { it.timeMs }
+}
+
+/**
+ * The values at this moment: between two keys they follow the curve of the first one; before the first key
+ * the first key's values hold, after the last one the last key's.
+ */
+fun between(keys: List<Keyframe>, time: Long): Keyframe? {
+    if (keys.isEmpty()) return null
+    if (time <= keys.first().timeMs) return keys.first()
     val next = keys.indexOfFirst { it.timeMs >= time }
-    if (next < 0) return keys.last().zoom
+    if (next < 0) return keys.last()
     val a = keys[next - 1]
     val b = keys[next]
     val t = (time - a.timeMs).toFloat() / (b.timeMs - a.timeMs).coerceAtLeast(1)
-    return a.zoom + (b.zoom - a.zoom) * t
+    val e = a.ease.at(t)
+    return Keyframe(
+        time, a.zoom + (b.zoom - a.zoom) * e, a.x + (b.x - a.x) * e, a.y + (b.y - a.y) * e,
+        a.angle + (b.angle - a.angle) * e, a.ease
+    )
 }
+
+/**
+ * Value between keyframes whose zoom holds the value; it follows the curve of the key it leaves from.
+ * Before the first key the first key's value holds, after the last one the last key's.
+ */
+fun ramp(keys: List<Keyframe>, time: Long, base: Float): Float = between(keys, time)?.zoom ?: base
 
 /** timeMs is measured in the source video, so keyframes survive splitting a clip. */
 data class Keyframe(
@@ -35,7 +103,9 @@ data class Keyframe(
     val zoom: Float = 1f,
     val x: Float = 0f,
     val y: Float = 0f,
-    val angle: Float = 0f
+    val angle: Float = 0f,
+    /** The speed curve from this key to the next one. */
+    val ease: Ease = Ease.LINEAR
 )
 
 data class Clip(
@@ -67,8 +137,7 @@ data class Clip(
     fun volumeAt(sourceMs: Long): Float = ramp(volumeKeys, sourceMs, volume)
 
     fun withVolumeKey(value: Float, sourceMs: Long) = copy(
-        volumeKeys = (volumeKeys.filter { kotlin.math.abs(it.timeMs - sourceMs) > 100 } +
-            Keyframe(sourceMs, zoom = value)).sortedBy { it.timeMs }
+        volumeKeys = volumeKeys.withKey(Keyframe(sourceMs, zoom = value))
     )
 
     fun withoutVolumeKey(sourceMs: Long) =
@@ -78,9 +147,11 @@ data class Clip(
     /** Length on the timeline, after the speed change. */
     val lengthMs: Long get() = ((endMs - startMs) / speed).toLong()
 
-    /** Each keyframe holds its values until the next one. */
-    fun transformAt(sourceMs: Long): Keyframe =
-        keyframes.lastOrNull { it.timeMs <= sourceMs + 20 } ?: base
+    /** Before the first keyframe the starting values hold; after that the values follow the keys and their curves. */
+    fun transformAt(sourceMs: Long): Keyframe {
+        if (keyframes.isEmpty() || sourceMs + 20 < keyframes.first().timeMs) return base
+        return between(keyframes, sourceMs) ?: base
+    }
 
     val isTransformed: Boolean get() = keyframes.isNotEmpty() || base != Keyframe(0)
 
@@ -146,14 +217,14 @@ sealed interface Timed {
     /** The keyframe time that belongs to a moment on the timeline. */
     fun localTime(time: Long) = fromMs + time - atMs
 
-    fun keyAt(time: Long): Keyframe? = keys.lastOrNull { it.timeMs <= localTime(time) + 20 }
+    fun keyAt(time: Long): Keyframe? {
+        val local = localTime(time)
+        if (keys.isEmpty() || local + 20 < keys.first().timeMs) return null
+        return between(keys, local)
+    }
 
     /** Adds or replaces the keyframe at this moment. */
-    fun keyed(value: Keyframe, time: Long): Timed {
-        val local = localTime(time)
-        val others = keys.filter { kotlin.math.abs(it.timeMs - local) > 100 }
-        return withKeys((others + value.copy(timeMs = local)).sortedBy { it.timeMs })
-    }
+    fun keyed(value: Keyframe, time: Long): Timed = withKeys(keys.withKey(value.copy(timeMs = localTime(time))))
 }
 
 data class Sound(
@@ -246,10 +317,7 @@ data class Overlay(
 
     fun withVolumeKey(value: Float, time: Long): Overlay {
         val local = localTime(time)
-        return copy(
-            volumeKeys = (volumeKeys.filter { kotlin.math.abs(it.timeMs - local) > 100 } +
-                Keyframe(local, zoom = value)).sortedBy { it.timeMs }
-        )
+        return copy(volumeKeys = volumeKeys.withKey(Keyframe(local, zoom = value)))
     }
 
     fun withoutVolumeKey(time: Long): Overlay {

@@ -84,10 +84,17 @@ object Store {
 
     private fun key(k: Keyframe) = JSONArray()
         .put(k.timeMs).put(k.zoom.toDouble()).put(k.x.toDouble()).put(k.y.toDouble()).put(k.angle.toDouble())
+        .put(k.ease.x1.toDouble()).put(k.ease.y1.toDouble()).put(k.ease.x2.toDouble()).put(k.ease.y2.toDouble())
+        .put(if (k.ease.hold) 1 else 0)
 
-    private fun key(a: JSONArray) = Keyframe(
+    /** Keys saved before the speed curves existed have none: their movement held until the next key. */
+    private fun key(a: JSONArray, old: Ease = Ease.LINEAR) = Keyframe(
         a.getLong(0), a.getDouble(1).toFloat(), a.getDouble(2).toFloat(),
-        a.getDouble(3).toFloat(), a.getDouble(4).toFloat()
+        a.getDouble(3).toFloat(), a.getDouble(4).toFloat(),
+        if (a.length() >= 10) Ease(
+            a.getDouble(5).toFloat(), a.getDouble(6).toFloat(), a.getDouble(7).toFloat(), a.getDouble(8).toFloat(),
+            a.getInt(9) == 1
+        ) else old
     )
 
     private fun <T> list(items: List<T>, write: (T) -> JSONObject) =
@@ -102,9 +109,9 @@ object Store {
 
     private fun keys(list: List<Keyframe>) = JSONArray().apply { list.forEach { put(key(it)) } }
 
-    private fun keys(o: JSONObject, name: String = "keys"): List<Keyframe> {
+    private fun keys(o: JSONObject, name: String = "keys", old: Ease = Ease.LINEAR): List<Keyframe> {
         val array = o.optJSONArray(name) ?: return emptyList()
-        return (0 until array.length()).map { key(array.getJSONArray(it)) }
+        return (0 until array.length()).map { key(array.getJSONArray(it), old) }
     }
 
     fun save(context: Context, project: Project) {
@@ -177,7 +184,7 @@ object Store {
                 Uri.parse(o.getString("uri")), o.getLong("duration"), o.getInt("width"), o.getInt("height"),
                 o.getLong("start"), o.getLong("end"), o.float("speed"), o.float("volume"),
                 o.getInt("rotation"), o.getBoolean("gray"),
-                (0 until keys.length()).map { key(keys.getJSONArray(it)) },
+                (0 until keys.length()).map { key(keys.getJSONArray(it), Ease.HOLD) },
                 key(o.getJSONArray("base")), o.optInt("transition"),
                 o.optInt("swipeMs", 300), o.optDouble("swipePower", 0.35).toFloat(), 0, keys(o, "volKeys"),
                 o.optJSONObject("cutout")?.let { c ->
@@ -209,7 +216,7 @@ object Store {
                 it.getInt("color"), it.getInt("background"),
                 it.float("x"), it.float("y"), it.float("size"), it.getInt("font"),
                 it.optInt("stroke"), it.optBoolean("glow"), it.optInt("in"), it.optInt("out"),
-                it.optLong("from"), keys(it),
+                it.optLong("from"), keys(it, old = Ease.HOLD),
                 it.optInt("inMs", 500), it.optDouble("inPower", 0.4).toFloat(),
                 it.optInt("outMs", 500), it.optDouble("outPower", 0.4).toFloat(),
                 it.optInt("motion"), it.optDouble("motionPower", 0.5).toFloat(),
@@ -226,7 +233,7 @@ object Store {
                 it.getLong("id"), Uri.parse(it.getString("uri")), it.getBoolean("video"),
                 it.getBoolean("sound"), it.getInt("width"), it.getInt("height"), it.getLong("limit"),
                 it.getLong("at"), it.getLong("end"), it.getLong("from"),
-                it.float("x"), it.float("y"), it.float("scale"), it.float("volume"), keys(it), keys(it, "volKeys"),
+                it.float("x"), it.float("y"), it.float("scale"), it.float("volume"), keys(it, old = Ease.HOLD), keys(it, "volKeys"),
                 keys(it, "follow"), it.optDouble("followDx", 0.0).toFloat(), it.optDouble("followDy", 0.0).toFloat()
             )
         }

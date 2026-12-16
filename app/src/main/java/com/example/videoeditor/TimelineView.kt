@@ -35,6 +35,8 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
         fun onHold(id: Long)
         /** A piece of the main video was dragged to a new place. */
         fun onReorder(from: Int, to: Int)
+        /** A keyframe marker was tapped; clipIndex is the piece of the video when owner is VIDEO. */
+        fun onKeyTap(owner: Long, clipIndex: Int, timeMs: Long)
     }
 
     var project = Project()
@@ -58,6 +60,43 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
     private val cutY = 34 * dp
     private var scroll = 0f
     private var rows = emptyList<Pair<Timed, RectF>>()
+
+    /** The keyframe being edited: the owner (VIDEO or the id of a bar) and the time of the key. */
+    var selectedKey: Pair<Long, Long>? = null
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    /** One keyframe marker: a diamond, red when it is the one being edited. */
+    private fun drawKey(canvas: Canvas, x: Float, y: Float, chosen: Boolean) {
+        val r = (if (chosen) 8.5f else 7f) * dp
+        val diamond = Path().apply {
+            moveTo(x, y - r)
+            lineTo(x + r, y)
+            lineTo(x, y + r)
+            lineTo(x - r, y)
+            close()
+        }
+        paint.style = Paint.Style.FILL
+        paint.color = if (chosen) 0xFFFF3B5C.toInt() else 0xFF8E5CFF.toInt()
+        canvas.drawPath(diamond, paint)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = (if (chosen) 2f else 1.5f) * dp
+        paint.color = Color.WHITE
+        canvas.drawPath(diamond, paint)
+        paint.style = Paint.Style.FILL
+    }
+
+    /** A thin line joins the markers of one bar, so the span that moves can be seen. */
+    private fun drawKeySpan(canvas: Canvas, xs: List<Float>, y: Float) {
+        if (xs.size < 2) return
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 2.5f * dp
+        paint.color = 0xAAC9A6FF.toInt()
+        canvas.drawLine(xs.first(), y, xs.last(), y, paint)
+        paint.style = Paint.Style.FILL
+    }
 
     private enum class Mode { SCROLL, MOVE, LEFT, RIGHT, REORDER }
     private var mode = Mode.SCROLL
@@ -220,6 +259,28 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
     }
 
     private fun tap(x: Float, y: Float) {
+        // A keyframe marker opens the keyframe for editing
+        for (index in project.clips.indices) {
+            val clip = project.clips[index]
+            val left = xOf(project.startOf(index))
+            for (key in clip.keyframes) {
+                if (key.timeMs < clip.startMs || key.timeMs > clip.endMs) continue
+                val kx = left + clip.localFromSrc(key.timeMs - clip.startMs) * pxPerMs
+                if (abs(x - kx) < 15 * dp && abs(y - (videoBottom - 11 * dp)) < 15 * dp) {
+                    listener.onKeyTap(VIDEO, index, key.timeMs)
+                    return
+                }
+            }
+        }
+        for ((item, rect) in rows) {
+            for (key in item.keys) {
+                val kx = xOf(item.atMs + key.timeMs - item.fromMs)
+                if (abs(x - kx) < 15 * dp && abs(y - (rect.bottom - 8 * dp)) < 14 * dp) {
+                    listener.onKeyTap(item.id, 0, key.timeMs)
+                    return
+                }
+            }
+        }
         for (index in 1 until project.clips.size) {
             if (abs(x - xOf(project.startOf(index))) < 20 * dp && abs(y - cutY) < 16 * dp) {
                 listener.onTransition(index)
@@ -290,14 +351,11 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
             }
             canvas.restore()
 
-            paint.color = Color.WHITE
-            for (key in clip.keyframes) {
-                if (key.timeMs < clip.startMs || key.timeMs > clip.endMs) continue
-                val kx = left + clip.localFromSrc(key.timeMs - clip.startMs) * pxPerMs
-                canvas.save()
-                canvas.rotate(45f, kx, videoBottom - 10 * dp)
-                canvas.drawRect(kx - 5 * dp, videoBottom - 15 * dp, kx + 5 * dp, videoBottom - 5 * dp, paint)
-                canvas.restore()
+            val visibleKeys = clip.keyframes.filter { it.timeMs in clip.startMs..clip.endMs }
+            val keyXs = visibleKeys.map { left + clip.localFromSrc(it.timeMs - clip.startMs) * pxPerMs }
+            drawKeySpan(canvas, keyXs, videoBottom - 11 * dp)
+            visibleKeys.forEachIndexed { i, key ->
+                drawKey(canvas, keyXs[i], videoBottom - 11 * dp, selectedKey == (VIDEO to key.timeMs))
             }
 
             if (index == reorderFrom) {
@@ -379,13 +437,10 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
             canvas.drawText(label, maxOf(rect.left, 0f) + 12 * dp, rect.centerY() + 4 * dp, paint)
         }
         paint.style = Paint.Style.FILL
-        paint.color = Color.WHITE
-        for (key in item.keys) {
-            val kx = xOf(item.atMs + key.timeMs - item.fromMs)
-            canvas.save()
-            canvas.rotate(45f, kx, rect.bottom - 7 * dp)
-            canvas.drawRect(kx - 4 * dp, rect.bottom - 11 * dp, kx + 4 * dp, rect.bottom - 3 * dp, paint)
-            canvas.restore()
+        val itemXs = item.keys.map { xOf(item.atMs + it.timeMs - item.fromMs) }
+        drawKeySpan(canvas, itemXs, rect.bottom - 8 * dp)
+        item.keys.forEachIndexed { i, key ->
+            drawKey(canvas, itemXs[i], rect.bottom - 8 * dp, selectedKey == (item.id to key.timeMs))
         }
         canvas.restore()
 
