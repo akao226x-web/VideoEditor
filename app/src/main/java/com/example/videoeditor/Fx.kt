@@ -53,12 +53,18 @@ const val FX_MBLUR = 31
 const val FX_COPIES = 32
 const val FX_HOT = 33
 const val FX_TILES = 34
+const val FX_ZOOM_IN = 35
+const val FX_ZOOM_OUT = 36
+const val FX_QUAKE = 37
+const val FX_HAND = 38
+const val FX_HIT = 39
 val FX_NAMES = listOf(
     "سیاه‌وسفید", "لرزش", "هاله‌ی سیاه", "درخشش", "گلیچ",
     "RGB Split", "بلور شعاعی", "بلور جهت‌دار", "دیسپلیس", "ولاسیتی", "سینمایی",
     "قدیمی", "سرد", "گرم", "درام", "VHS", "فلاش", "موزاییک", "آینه", "دانه فیلم", "نشت نور",
     "اختلال دیجیتال", "نوار VHS", "پیکسل‌سورت", "پرتو نور", "عمق میدان", "خطوط سرعت", "فریم ضربه",
-    "هاله‌ی انرژی", "ماندگاری تصویر", "درخشش لبه", "موشن بلور", "کلون", "رنگ داغ", "کاشی"
+    "هاله‌ی انرژی", "ماندگاری تصویر", "درخشش لبه", "موشن بلور", "کلون", "رنگ داغ", "کاشی",
+    "زوم‌این", "زوم‌اوت", "لرزش زلزله", "لرزش دست", "لرزش ضربه"
 )
 
 /** English names too, so the search finds an effect by either. */
@@ -66,7 +72,8 @@ val FX_ALIASES = mapOf(
     FX_DIGITAL to "digital glitch", FX_TAPE to "vhs tape", FX_SORT to "pixel sorting", FX_RAYS to "god rays",
     FX_DOF to "depth of field dof", FX_LINES to "speed lines", FX_IMPACT to "impact frame", FX_AURA to "aura",
     FX_GHOST to "afterimage", FX_EDGE to "edge glow", FX_MBLUR to "motion blur", FX_COPIES to "clone",
-    FX_HOT to "hot color", FX_TILES to "tiles mirror"
+    FX_HOT to "hot color", FX_TILES to "tiles mirror", FX_ZOOM_IN to "zoom in", FX_ZOOM_OUT to "zoom out",
+    FX_QUAKE to "earthquake shake", FX_HAND to "handheld shake", FX_HIT to "hit shake impact"
 )
 
 /** Colours the person can pick for the aura, the edge glow and the rays. */
@@ -137,7 +144,15 @@ data class FxState(
     val copies: Float = 0f,
     val hot: Float = 0f,
     val tiles: Float = 0f,
-    val tilesMirror: Boolean = false
+    val tilesMirror: Boolean = false,
+    /** How much the picture is zoomed by the two zoom effects (1 = not at all). */
+    val zoomScale: Float = 1f,
+    val quake: Float = 0f,
+    val quakeSpeed: Float = 0.5f,
+    val hand: Float = 0f,
+    val handSpeed: Float = 0.5f,
+    val hit: Float = 0f,
+    val hitSpeed: Float = 0.5f
 ) {
     /** Black and white flashes of the impact frame: a short burst a few times a second. */
     fun impactAt(time: Long): Float = if (impact > 0f && (time / 1000.0 * 3.0) % 1.0 < 0.22) impact else 0f
@@ -258,8 +273,7 @@ data class FxState(
 
     fun radialAt(time: Long): Float = radial + punch(time) * 0.9f
 
-    /** Offset as fractions of the frame, and the small zoom that hides the edges. */
-    fun shakeAt(time: Long): Triple<Float, Float, Float> {
+    private fun plainShake(time: Long): Triple<Float, Float, Float> {
         val punchZoom = 1 + punch(time) * 0.2f
         if (shake <= 0f) return Triple(0f, 0f, punchZoom)
         val amount = shake * 0.04f
@@ -267,6 +281,38 @@ data class FxState(
         return Triple(
             (sin(turns) * amount).toFloat(), (sin(turns * 1.37 + 1.7) * amount).toFloat(), (1 + 2 * amount) * punchZoom
         )
+    }
+
+    /**
+     * Offset as fractions of the frame, and the zoom that hides the edges. Four kinds of shake:
+     * the smooth one, the earthquake (a new random jolt every few milliseconds), the handheld one
+     * (slow and drifting) and the hit (a knock that dies away, over and over).
+     */
+    fun shakeAt(time: Long): Triple<Float, Float, Float> {
+        var (dx, dy, zoom) = plainShake(time)
+        if (quake > 0f) {
+            val amount = quake * 0.05f
+            val random = Random(time / (60 - (quakeSpeed * 40).toLong()))
+            dx += (random.nextFloat() - 0.5f) * 2 * amount
+            dy += (random.nextFloat() - 0.5f) * 2.6f * amount
+            zoom *= 1 + 2.6f * amount
+        }
+        if (hand > 0f) {
+            val amount = hand * 0.02f
+            val turns = time / 1000.0 * (0.4 + handSpeed * 1.6) * 2 * PI
+            dx += (amount * (sin(turns) * 0.6 + sin(turns * 2.3 + 1.0) * 0.4)).toFloat()
+            dy += (amount * (sin(turns * 1.3 + 2.0) * 0.6 + sin(turns * 3.1) * 0.4)).toFloat()
+            zoom *= 1 + 2.2f * amount
+        }
+        if (hit > 0f) {
+            val amount = hit * 0.06f
+            val phase = (time / 1000.0 * (1 + hitSpeed * 3)) % 1.0
+            val fade = kotlin.math.exp(-phase * 7)
+            dx += (amount * fade * cos(phase * 60)).toFloat()
+            dy += (amount * fade * sin(phase * 47 + 0.5)).toFloat()
+            zoom *= 1 + 2f * amount
+        }
+        return Triple(dx, dy, zoom * zoomScale)
     }
 
     /** Sideways jump of eight horizontal strips, as fractions of the width. */
@@ -298,6 +344,14 @@ fun Project.fxAt(time: Long): FxState {
     if (active.isEmpty()) return FxState()
     fun of(kind: Int) = active.filter { it.kind == kind }.maxByOrNull { it.intensityAt(time) }
     fun power(kind: Int) = of(kind)?.intensityAt(time) ?: 0f
+    // The zoom grows the longer the effect has been running (zoom in), or shrinks towards its end (zoom out)
+    fun rate(fx: Fx) = (0.04f + fx.speed * 0.4f) * (0.4f + fx.intensityAt(time) * 1.2f)
+    fun zoomOf(now: Long): Float {
+        var z = 1f
+        of(FX_ZOOM_IN)?.takeIf { it.intensityAt(now) > 0f }?.let { z *= 1 + rate(it) * (now - it.atMs) / 1000f }
+        of(FX_ZOOM_OUT)?.takeIf { it.intensityAt(now) > 0f }?.let { z *= 1 + rate(it) * (it.endMs - now) / 1000f }
+        return z.coerceIn(1f, 8f)
+    }
     return FxState(
         power(FX_GRAY),
         power(FX_SHAKE), of(FX_SHAKE)?.speed ?: 0.5f,
@@ -322,7 +376,11 @@ fun Project.fxAt(time: Long): FxState {
         power(FX_GHOST),
         power(FX_EDGE), of(FX_EDGE)?.option ?: 0,
         power(FX_MBLUR), power(FX_COPIES), power(FX_HOT),
-        power(FX_TILES), (of(FX_TILES)?.option ?: 0) == 1
+        power(FX_TILES), (of(FX_TILES)?.option ?: 0) == 1,
+        zoomScale = zoomOf(time),
+        quake = power(FX_QUAKE), quakeSpeed = of(FX_QUAKE)?.speed ?: 0.5f,
+        hand = power(FX_HAND), handSpeed = of(FX_HAND)?.speed ?: 0.5f,
+        hit = power(FX_HIT), hitSpeed = of(FX_HIT)?.speed ?: 0.5f
     )
 }
 
@@ -400,8 +458,8 @@ uniform vec4 uBandsA, uBandsB;
 varying vec2 vTex;
 
 vec3 pick(vec2 p) {
-  if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0) return vec3(0.0);
-  return texture2D(uTex, p).rgb;
+  // Past the edge the picture goes on mirrored, so a shifted strip never leaves a black gap
+  return texture2D(uTex, 1.0 - abs(1.0 - mod(p, 2.0))).rgb;
 }
 
 vec3 split(vec2 p) {
@@ -530,13 +588,20 @@ void main() {
     c = c * (1.0 - 0.4 * uEdge) + uEdgeCol * e * 1.6 * uEdge;
   }
   if (uGlow > 0.0) {
-    vec3 sum = vec3(0.0);
+    // Bloom: the bright parts spread wide and soft, and the whole picture goes a little dreamy
+    vec3 bloom = vec3(0.0);
+    vec3 soft = vec3(0.0);
     for (int i = 0; i < 12; i++) {
       float a = float(i) * 0.5236;
       vec2 d = vec2(cos(a), sin(a));
-      sum += max(pick(p + d * 0.008) - 0.5, 0.0) + max(pick(p + d * 0.022) - 0.5, 0.0);
+      vec3 s1 = pick(p + d * 0.012);
+      vec3 s2 = pick(p + d * 0.032);
+      vec3 s3 = pick(p + d * 0.065);
+      soft += s1 + s2 + s3;
+      bloom += max(s1 - 0.4, 0.0) + max(s2 - 0.4, 0.0) * 1.2 + max(s3 - 0.4, 0.0) * 1.4;
     }
-    c += sum / 24.0 * 3.0 * uGlow;
+    c = mix(c, soft / 36.0, 0.3 * uGlow);
+    c += bloom / 36.0 * 2.8 * uGlow;
   }
   if (uCinema > 0.0) {
     float l = dot(c, vec3(0.213, 0.715, 0.072));
@@ -815,32 +880,57 @@ class FxLayer(context: Context) : View(context) {
                     val part = Rect(2, maxOf(2, source.height * i / 8), source.width - 2, minOf(source.height - 2, source.height * (i + 1) / 8))
                     if (gray != null) {
                         // Black and white leaves no colours to split
-                        val shift = bands[i] * w
-                        canvas.drawBitmap(source, part, RectF(shift, h * i / 8f, w + shift, h * (i + 1) / 8f), paint)
+                        strip(canvas, source, part, bands[i] * w, h * i / 8f, h * (i + 1) / 8f, w, paint)
                         continue
                     }
                     channelPaints.forEachIndexed { channel, channelPaint ->
                         val shift = (bands[i] + (channel - 1) * state.split) * w
-                        canvas.drawBitmap(
-                            source, part, RectF(shift, h * i / 8f, w + shift, h * (i + 1) / 8f), channelPaint
-                        )
+                        strip(canvas, source, part, shift, h * i / 8f, h * (i + 1) / 8f, w, channelPaint)
                     }
                 }
             }
         }
         if (state.glow > 0f) {
-            glowPaint.alpha = (state.glow * 255).toInt()
-            for (spread in listOf(0f, w * 0.012f, w * 0.025f)) {
-                canvas.drawBitmap(source, inner, RectF(all).apply { inset(-spread, -spread) }, glowPaint)
+            // A blurred copy: laid over softly, and its bright parts added as bloom
+            val sw = maxOf(4, source.width / 6)
+            val sh = maxOf(4, source.height / 6)
+            val small = glowSmall?.takeIf { it.width == sw && it.height == sh }
+                ?: Bitmap.createBitmap(sw, sh, Bitmap.Config.ARGB_8888).also { glowSmall = it }
+            Canvas(small).drawBitmap(source, inner, Rect(0, 0, sw, sh), paint)
+            plain.alpha = (state.glow * 0.3f * 255).toInt()
+            canvas.drawBitmap(small, null, all, plain)
+            plain.alpha = 255
+            bloomPaint.alpha = (state.glow * 255).toInt()
+            canvas.drawBitmap(small, null, all, bloomPaint)
+            for (spread in listOf(w * 0.03f, w * 0.07f)) {
+                bloomPaint.alpha = (state.glow * 140).toInt()
+                canvas.drawBitmap(small, null, RectF(all).apply { inset(-spread, -spread) }, bloomPaint)
             }
         }
         extras(canvas, source, inner, all)
+    }
+
+    /** A strip of the picture shifted sideways; what leaves on one side comes back on the other. */
+    private fun strip(canvas: Canvas, source: Bitmap, part: Rect, shift: Float, top: Float, bottom: Float, w: Float, p: Paint) {
+        canvas.drawBitmap(source, part, RectF(shift, top, w + shift, bottom), p)
+        if (shift > 0f) canvas.drawBitmap(source, part, RectF(shift - w, top, shift, bottom), p)
+        else if (shift < 0f) canvas.drawBitmap(source, part, RectF(w + shift, top, 2 * w + shift, bottom), p)
     }
 
     private val addPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD) }
     private val plain = Paint(Paint.FILTER_BITMAP_FLAG)
     private val difference = Paint(Paint.FILTER_BITMAP_FLAG).apply { blendMode = BlendMode.DIFFERENCE }
     private var blurred: Bitmap? = null
+    private var glowSmall: Bitmap? = null
+    private val bloomPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD)
+        colorFilter = ColorMatrixColorFilter(floatArrayOf(
+            2.2f, 0f, 0f, 0f, -224f,
+            0f, 2.2f, 0f, 0f, -224f,
+            0f, 0f, 2.2f, 0f, -224f,
+            0f, 0f, 0f, 1f, 0f
+        ))
+    }
 
     /** Keeps the bright parts of the picture and paints them in one colour. */
     private fun brightPass(color: Int, gain: Float): ColorMatrixColorFilter {

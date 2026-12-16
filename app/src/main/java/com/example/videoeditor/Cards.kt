@@ -384,6 +384,29 @@ class Card(
                         canvas.drawLine(shift - side * 0.4f, side * i / 8f, shift, side * i / 8f, paint)
                     }
                 }
+                FX_ZOOM_IN -> {
+                    val z = 1f + 0.9f * phase
+                    canvas.save()
+                    canvas.scale(z, z, side / 2, side / 2)
+                    scene(0f, 0f, sky, sun, hill)
+                    canvas.restore()
+                }
+                FX_ZOOM_OUT -> {
+                    val z = 1.9f - 0.9f * phase
+                    canvas.save()
+                    canvas.scale(z, z, side / 2, side / 2)
+                    scene(0f, 0f, sky, sun, hill)
+                    canvas.restore()
+                }
+                FX_QUAKE -> {
+                    val random = kotlin.random.Random((phase * 24).toInt())
+                    scene((random.nextFloat() - 0.5f) * side / 4, (random.nextFloat() - 0.5f) * side / 3, sky, sun, hill)
+                }
+                FX_HAND -> scene(sin(phase * 6.28f) * side / 12, sin(phase * 8.1f + 2f) * side / 16, sky, sun, hill)
+                FX_HIT -> {
+                    val fade = kotlin.math.exp(-((phase * 3f) % 1f) * 7f)
+                    scene(fade * kotlin.math.cos(phase * 120f) * side / 6, fade * sin(phase * 95f) * side / 8, sky, sun, hill)
+                }
                 FX_HOT -> scene(0f, 0f, Color.rgb(230, 90, 40), Color.rgb(255, 235, 90), Color.rgb(150, 30, 30))
                 FX_SORT -> {
                     scene(0f, 0f, sky, sun, hill)

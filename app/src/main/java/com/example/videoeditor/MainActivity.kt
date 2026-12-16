@@ -1102,13 +1102,14 @@ class MainActivity : AppCompatActivity() {
         val groups = listOf(
             "رنگ و نور" to listOf(FX_CINEMA, FX_GRAY, FX_VIGNETTE, FX_GLOW, FX_DRAMA),
             "فیلتر رنگ" to listOf(FX_SEPIA, FX_COLD, FX_WARM, FX_HOT),
+            "زوم" to listOf(FX_ZOOM_IN, FX_ZOOM_OUT),
             "اختلال دیجیتال" to listOf(FX_DIGITAL, FX_TAPE),
             "انرژی و نور" to listOf(FX_RAYS, FX_EDGE, FX_IMPACT, FX_LINES),
             "لنز و حرکت" to listOf(FX_DOF, FX_MBLUR),
-            "چیدمان" to listOf(FX_COPIES, FX_TILES),
+            "چیدمان" to listOf(FX_TILES),
             "نور و فلاش" to listOf(FX_LEAK, FX_STROBE),
             "قدیمی" to listOf(FX_VHS, FX_GRAIN),
-            "حرکت" to listOf(FX_SHAKE, FX_VELOCITY),
+            "لرزش و حرکت" to listOf(FX_SHAKE, FX_QUAKE, FX_HAND, FX_HIT, FX_VELOCITY),
             "تاری" to listOf(FX_RADIAL, FX_DIRECTIONAL),
             "اعوجاج" to listOf(FX_GLITCH, FX_RGB, FX_DISPLACE, FX_MIRROR, FX_PIXEL)
         )
@@ -1511,7 +1512,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
         if (fx.kind == FX_SHAKE || fx.kind == FX_GLITCH || fx.kind == FX_DISPLACE || fx.kind == FX_DIRECTIONAL || fx.kind == FX_VELOCITY ||
-            fx.kind == FX_STROBE || fx.kind == FX_LEAK
+            fx.kind == FX_STROBE || fx.kind == FX_LEAK || fx.kind == FX_ZOOM_IN || fx.kind == FX_ZOOM_OUT ||
+            fx.kind == FX_QUAKE || fx.kind == FX_HAND || fx.kind == FX_HIT
         ) {
             val name = if (fx.kind == FX_DIRECTIONAL) "زاویه" else "سرعت"
             slider(name, 0, 100, (fx.speed * 100).roundToInt()) { v -> edit { it.copy(speed = v / 100f) } }
