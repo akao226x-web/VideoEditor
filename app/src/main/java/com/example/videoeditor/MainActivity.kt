@@ -521,7 +521,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun detach(view: View) {
-        (view.parent as? ViewGroup)?.removeView(view)
+        (view.parent as? android.view.ViewGroup)?.removeView(view)
     }
 
     private fun fillTopBar() {
