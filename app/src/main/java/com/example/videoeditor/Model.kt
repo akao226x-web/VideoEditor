@@ -210,9 +210,7 @@ data class TextLayer(
     val bgRadius: Float = 0.3f,
     override val follow: List<Keyframe> = emptyList(),
     override val followDx: Float = 0f,
-    override val followDy: Float = 0f,
-    /** True for the lines made by the automatic subtitles, so a new style can be given to all of them. */
-    val subtitle: Boolean = false
+    override val followDy: Float = 0f
 ) : Timed {
     override fun withKeys(keys: List<Keyframe>) = copy(keys = keys)
     override val limitMs: Long get() = Long.MAX_VALUE

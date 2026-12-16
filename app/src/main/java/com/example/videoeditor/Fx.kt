@@ -29,10 +29,28 @@ const val FX_DIRECTIONAL = 7
 const val FX_DISPLACE = 8
 const val FX_VELOCITY = 9
 const val FX_CINEMA = 10
+const val FX_SEPIA = 11
+const val FX_COLD = 12
+const val FX_WARM = 13
+const val FX_DRAMA = 14
+const val FX_VHS = 15
+const val FX_STROBE = 16
+const val FX_PIXEL = 17
+const val FX_MIRROR = 18
+const val FX_GRAIN = 19
+const val FX_LEAK = 20
 val FX_NAMES = listOf(
     "سیاه‌وسفید", "لرزش", "هاله‌ی سیاه", "درخشش", "گلیچ",
-    "RGB Split", "بلور شعاعی", "بلور جهت‌دار", "دیسپلیس", "ولاسیتی", "سینمایی"
+    "RGB Split", "بلور شعاعی", "بلور جهت‌دار", "دیسپلیس", "ولاسیتی", "سینمایی",
+    "قدیمی", "سرد", "گرم", "درام", "VHS", "فلاش", "موزاییک", "آینه", "دانه فیلم", "نشت نور"
 )
+
+private val IDENTITY = floatArrayOf(
+    1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f
+)
+
+/** Between "no change" (t = 0) and the given colour matrix (t = 1). */
+private fun lerpMatrix(target: FloatArray, t: Float) = ColorMatrix(FloatArray(20) { IDENTITY[it] + (target[it] - IDENTITY[it]) * t })
 
 /** The strength of every effect at one moment. 0 means off. */
 data class FxState(
@@ -54,8 +72,80 @@ data class FxState(
     val velocity: Float = 0f,
     val velocitySpeed: Float = 0.5f,
     /** Film look: black bars, teal and orange grade and darker corners. */
-    val cinema: Float = 0f
+    val cinema: Float = 0f,
+    val sepia: Float = 0f,
+    val cold: Float = 0f,
+    val warm: Float = 0f,
+    val drama: Float = 0f,
+    val vhs: Float = 0f,
+    val strobe: Float = 0f,
+    val strobeSpeed: Float = 0.5f,
+    val pixel: Float = 0f,
+    val mirror: Float = 0f,
+    val grain: Float = 0f,
+    val leak: Float = 0f,
+    val leakSpeed: Float = 0.5f
 ) {
+    /** The colour filters (old photo, cold, warm, dramatic) as one matrix. */
+    val hasGrade: Boolean get() = sepia > 0f || cold > 0f || warm > 0f || drama > 0f
+
+    fun grade(): ColorMatrix {
+        val m = ColorMatrix()
+        if (sepia > 0f) m.postConcat(lerpMatrix(floatArrayOf(
+            0.393f, 0.769f, 0.189f, 0f, 8f,
+            0.349f, 0.686f, 0.168f, 0f, 0f,
+            0.272f, 0.534f, 0.131f, 0f, 0f,
+            0f, 0f, 0f, 1f, 0f
+        ), sepia))
+        if (cold > 0f) m.postConcat(ColorMatrix(floatArrayOf(
+            1f - 0.14f * cold, 0f, 0f, 0f, 0f,
+            0f, 1f + 0.02f * cold, 0f, 0f, 4f * cold,
+            0f, 0f, 1f + 0.22f * cold, 0f, 8f * cold,
+            0f, 0f, 0f, 1f, 0f
+        )))
+        if (warm > 0f) m.postConcat(ColorMatrix(floatArrayOf(
+            1f + 0.18f * warm, 0f, 0f, 0f, 6f * warm,
+            0f, 1f + 0.04f * warm, 0f, 0f, 0f,
+            0f, 0f, 1f - 0.22f * warm, 0f, 0f,
+            0f, 0f, 0f, 1f, 0f
+        )))
+        if (drama > 0f) {
+            val s = 1f + drama * 0.4f
+            val shift = 128f * (1f - s)
+            m.postConcat(ColorMatrix().apply { setSaturation(1f + drama * 0.5f) })
+            m.postConcat(ColorMatrix(floatArrayOf(
+                s, 0f, 0f, 0f, shift, 0f, s, 0f, 0f, shift, 0f, 0f, s, 0f, shift, 0f, 0f, 0f, 1f, 0f
+            )))
+        }
+        return m
+    }
+
+    /** Three rows and an offset for the shader, the same grade as in the preview. */
+    fun gradeRows(): List<FloatArray> {
+        val a = if (hasGrade) grade().array else IDENTITY
+        return listOf(
+            floatArrayOf(a[0], a[1], a[2]), floatArrayOf(a[5], a[6], a[7]), floatArrayOf(a[10], a[11], a[12]),
+            floatArrayOf(a[4] / 255f, a[9] / 255f, a[14] / 255f)
+        )
+    }
+
+    /** White flash of the strobe: sudden, then fading away. */
+    fun flashAt(time: Long): Float {
+        if (strobe <= 0f) return 0f
+        val phase = (time / 1000.0 * (1.5 + strobeSpeed * 7)) % 1.0
+        return ((1.0 - phase / 0.3).coerceAtLeast(0.0) * 0.8 * strobe).toFloat()
+    }
+
+    /** Where the band of light is, along the picture (about 0 to 1.35). */
+    fun leakAt(time: Long): Float =
+        (-0.1 + 1.55 * (0.5 + 0.5 * sin(time / 1000.0 * (0.4 + leakSpeed * 1.6) * 2 * PI))).toFloat()
+
+    /** The grain moves a little every 40 ms. */
+    fun grainSeed(time: Long): Float = ((time / 40) % 97).toFloat()
+
+    /** Number of blocks across the picture. */
+    val pixelCells: Float get() = 140f - 128f * pixel.coerceIn(0f, 1f)
+
     /** Corners get a little darker with the film look. */
     val vignetteTotal: Float get() = (vignette + cinema * 0.35f).coerceAtMost(1f)
 
@@ -78,6 +168,7 @@ data class FxState(
                 0f, 0f, 0f, 1f, 0f
             )))
         }
+        if (hasGrade) m.postConcat(grade())
         return m
     }
 
@@ -110,7 +201,7 @@ data class FxState(
         }
     }
 
-    val split: Float get() = glitch * 0.02f + rgb * 0.03f
+    val split: Float get() = glitch * 0.02f + rgb * 0.03f + vhs * 0.006f
 
     /** Direction and length of the straight blur, as fractions of the frame. */
     val blurX: Float get() = cos(dirAngle * PI).toFloat() * directional * 0.08f
@@ -119,7 +210,8 @@ data class FxState(
     fun warpPhase(time: Long): Float = (time % 100000) / 1000f * (1 + displaceSpeed * 8)
 
     val needsPicture: Boolean
-        get() = glow > 0f || glitch > 0f || rgb > 0f || radial > 0f || directional > 0f || displace > 0f || velocity > 0f
+        get() = glow > 0f || glitch > 0f || rgb > 0f || radial > 0f || directional > 0f || displace > 0f || velocity > 0f ||
+            vhs > 0f || pixel > 0f || mirror > 0f
 }
 
 fun Project.fxAt(time: Long): FxState {
@@ -138,7 +230,12 @@ fun Project.fxAt(time: Long): FxState {
         power(FX_DIRECTIONAL), of(FX_DIRECTIONAL)?.speed ?: 0f,
         power(FX_DISPLACE), of(FX_DISPLACE)?.speed ?: 0.5f,
         power(FX_VELOCITY), of(FX_VELOCITY)?.speed ?: 0.5f,
-        power(FX_CINEMA)
+        power(FX_CINEMA),
+        power(FX_SEPIA), power(FX_COLD), power(FX_WARM), power(FX_DRAMA),
+        power(FX_VHS),
+        power(FX_STROBE), of(FX_STROBE)?.speed ?: 0.5f,
+        power(FX_PIXEL), power(FX_MIRROR), power(FX_GRAIN),
+        power(FX_LEAK), of(FX_LEAK)?.speed ?: 0.5f
     )
 }
 
@@ -206,6 +303,8 @@ private const val FRAGMENT = """
 precision mediump float;
 uniform sampler2D uTex;
 uniform float uGray, uVignette, uGlow, uDx, uDy, uZoom, uSplit, uRadial, uWarp, uPhase, uCinema, uBar;
+uniform float uVhs, uFlash, uCells, uMirror, uGrain, uSeed, uLeak, uLeakPos, uAspect;
+uniform vec3 uRowR, uRowG, uRowB, uOff;
 uniform vec2 uDir;
 uniform vec4 uBandsA, uBandsB;
 varying vec2 vTex;
@@ -238,6 +337,12 @@ void main() {
       sin(p.y * 23.0 + uPhase) + sin(p.y * 57.0 - uPhase * 1.7) * 0.4,
       cos(p.x * 19.0 + uPhase * 1.3) + cos(p.x * 43.0 - uPhase) * 0.4);
   }
+  if (uCells > 0.0) {
+    vec2 cells = vec2(uCells, uCells / uAspect);
+    p = (floor(p * cells) + 0.5) / cells;
+  }
+  if (uMirror > 0.5 && p.x > 0.5) p.x = 1.0 - p.x;
+  p.x += uVhs * 0.003 * sin(vTex.y * 90.0 + uPhase * 3.0);
   vec3 c = split(p);
   if (uRadial > 0.0 || dot(uDir, uDir) > 0.0) {
     vec3 sum = c;
@@ -263,6 +368,21 @@ void main() {
     c = c * vec3(s * (1.0 + 0.05 * uCinema), s, s * (1.0 - 0.05 * uCinema)) + (1.0 - s) * 0.5;
   }
   c = mix(c, vec3(dot(c, vec3(0.213, 0.715, 0.072))), uGray);
+  c = vec3(dot(uRowR, c), dot(uRowG, c), dot(uRowB, c)) + uOff;
+  if (uVhs > 0.0) {
+    c *= 1.0 - uVhs * 0.22 * (0.5 + 0.5 * sin(vTex.y * 480.0));
+    c = mix(c, vec3(dot(c, vec3(0.213, 0.715, 0.072))), uVhs * 0.2);
+  }
+  if (uGrain > 0.0) {
+    float n = fract(sin(dot(floor(vTex * vec2(320.0, 180.0)), vec2(12.9898, 78.233)) + uSeed) * 43758.5453);
+    c += (n - 0.5) * 0.35 * uGrain;
+  }
+  if (uLeak > 0.0) {
+    float d = abs(vTex.x + (1.0 - vTex.y) * 0.35 - uLeakPos);
+    c += vec3(1.0, 0.5, 0.22) * smoothstep(0.35, 0.0, d) * 0.7 * uLeak
+       + vec3(0.9, 0.1, 0.5) * smoothstep(0.7, 0.0, d) * 0.25 * uLeak;
+  }
+  c = mix(c, vec3(1.0), uFlash);
   c *= 1.0 - uVignette * smoothstep(0.3, 0.72, distance(vTex, vec2(0.5)));
   if (vTex.y < uBar || vTex.y > 1.0 - uBar) c = vec3(0.0);
   gl_FragColor = vec4(c, 1.0);
@@ -318,6 +438,20 @@ class FxEffect(project: Project, timelineStart: Long) : PassEffect(VERTEX, FRAGM
     val state = project.fxAt(time)
     val (dx, dy, zoom) = state.shakeAt(time)
     val bands = state.bandsAt(time)
+    val rows = state.gradeRows()
+    program.setFloatsUniform("uRowR", rows[0])
+    program.setFloatsUniform("uRowG", rows[1])
+    program.setFloatsUniform("uRowB", rows[2])
+    program.setFloatsUniform("uOff", rows[3])
+    program.setFloatUniform("uVhs", state.vhs)
+    program.setFloatUniform("uFlash", state.flashAt(time))
+    program.setFloatUniform("uCells", if (state.pixel > 0f) state.pixelCells else 0f)
+    program.setFloatUniform("uMirror", state.mirror)
+    program.setFloatUniform("uGrain", state.grain)
+    program.setFloatUniform("uSeed", state.grainSeed(time))
+    program.setFloatUniform("uLeak", state.leak)
+    program.setFloatUniform("uLeakPos", state.leakAt(time))
+    program.setFloatUniform("uAspect", aspect)
     program.setFloatUniform("uGray", state.gray)
     program.setFloatUniform("uVignette", state.vignetteTotal)
     program.setFloatUniform("uCinema", state.cinema)
@@ -351,6 +485,8 @@ class FxLayer(context: Context) : View(context) {
     private var gray: ColorFilter? = null
 
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private var tiny: Bitmap? = null
+    private val blocky = Paint()
     private val channelPaints = listOf(0, 1, 2).map { channel ->
         Paint(Paint.FILTER_BITMAP_FLAG).apply {
             val keep = ColorMatrix(FloatArray(20))
@@ -388,6 +524,23 @@ class FxLayer(context: Context) : View(context) {
         val all = RectF(0f, 0f, w, h)
         paint.colorFilter = gray
         when {
+            state.pixel > 0f -> {
+                val across = state.pixelCells.toInt().coerceAtLeast(4)
+                val down = maxOf(2, (across * h / w).toInt())
+                val small = tiny?.takeIf { it.width == across && it.height == down }
+                    ?: Bitmap.createBitmap(across, down, Bitmap.Config.ARGB_8888).also { tiny = it }
+                Canvas(small).drawBitmap(source, null, Rect(0, 0, across, down), paint)
+                canvas.drawBitmap(small, null, all, blocky)
+            }
+            state.mirror > 0f -> {
+                val half = source.width / 2
+                val left = Rect(0, 0, half, source.height)
+                canvas.drawBitmap(source, left, RectF(0f, 0f, w / 2, h), paint)
+                canvas.save()
+                canvas.scale(-1f, 1f, w / 2, 0f)
+                canvas.drawBitmap(source, left, RectF(0f, 0f, w / 2, h), paint)
+                canvas.restore()
+            }
             state.radialAt(time) > 0f || state.directional > 0f -> {
                 canvas.drawColor(Color.BLACK)
                 // Copies with weight 1/(n+1) add up to an average, which is a blur
@@ -415,7 +568,7 @@ class FxLayer(context: Context) : View(context) {
                 }
                 canvas.drawBitmapMesh(source, n, n, verts, 0, null, 0, paint)
             }
-            state.glitch > 0f || state.rgb > 0f -> {
+            state.glitch > 0f || state.rgb > 0f || state.vhs > 0f -> {
                 canvas.drawColor(Color.BLACK)
                 val bands = state.bandsAt(time)
                 for (i in 0 until 8) {
@@ -444,37 +597,98 @@ class FxLayer(context: Context) : View(context) {
     }
 }
 
-/** Dark corners, the same shape as in the export. */
+/** What lies over the picture in the preview: dark corners, black bars, flash, grain, scan lines and light. */
 class VignetteView(context: Context) : View(context) {
     var strength = 0f
-        set(value) {
-            if (field == value) return
-            field = value
-            invalidate()
-        }
+        set(value) { if (field != value) { field = value; invalidate() } }
     /** Strength of the film look; it adds the black bars at the top and bottom. */
     var cinema = 0f
-        set(value) {
-            if (field == value) return
-            field = value
-            invalidate()
-        }
+        set(value) { if (field != value) { field = value; invalidate() } }
+    var flash = 0f
+        set(value) { if (field != value) { field = value; invalidate() } }
+    var grain = 0f
+        set(value) { if (field != value) { field = value; invalidate() } }
+    var grainSeed = 0f
+        set(value) { if (field != value) { field = value; if (grain > 0f) invalidate() } }
+    var lines = 0f
+        set(value) { if (field != value) { field = value; invalidate() } }
+    var leak = 0f
+        set(value) { if (field != value) { field = value; invalidate() } }
+    var leakPos = 0f
+        set(value) { if (field != value) { field = value; if (leak > 0f) invalidate() } }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val noise: BitmapShader by lazy {
+        val random = Random(7)
+        val pixels = IntArray(128 * 128) {
+            val shade = if (random.nextBoolean()) 255 else 0
+            Color.argb(random.nextInt(256), shade, shade, shade)
+        }
+        BitmapShader(
+            Bitmap.createBitmap(pixels, 128, 128, Bitmap.Config.ARGB_8888),
+            Shader.TileMode.REPEAT, Shader.TileMode.REPEAT
+        )
+    }
+    private val additive = PorterDuffXfermode(PorterDuff.Mode.ADD)
 
     override fun onDraw(canvas: Canvas) {
-        if (cinema > 0f && height > 0) {
-            val bar = FxState(cinema = cinema).barFraction(width.toFloat() / height) * height
+        val w = width.toFloat()
+        val h = height.toFloat()
+        if (h <= 0f) return
+        if (cinema > 0f) {
+            val bar = FxState(cinema = cinema).barFraction(w / h) * h
             paint.shader = null
             paint.color = Color.BLACK
-            canvas.drawRect(0f, 0f, width.toFloat(), bar, paint)
-            canvas.drawRect(0f, height - bar, width.toFloat(), height.toFloat(), paint)
+            canvas.drawRect(0f, 0f, w, bar, paint)
+            canvas.drawRect(0f, h - bar, w, h, paint)
+        }
+        if (leak > 0f) {
+            // A band of warm light, tilted like the one in the export (position = x + (1 - y) * 0.35)
+            val nx = 1f / w
+            val ny = -0.35f / h
+            val norm = nx * nx + ny * ny
+            val x0 = (leakPos - 0.7f) * w
+            val warm = Color.argb((leak * 190).toInt(), 255, 128, 56)
+            val pink = Color.argb((leak * 70).toInt(), 230, 26, 128)
+            paint.shader = LinearGradient(
+                x0, 0f, x0 + nx / norm, ny / norm,
+                intArrayOf(0, pink, warm, pink, 0), floatArrayOf(0f, 0.25f, 0.5f, 0.75f, 1f), Shader.TileMode.CLAMP
+            )
+            paint.xfermode = additive
+            canvas.drawRect(0f, 0f, w, h, paint)
+            paint.xfermode = null
+        }
+        if (lines > 0f) {
+            paint.shader = null
+            paint.color = Color.argb((lines * 0.22f * 255).toInt(), 0, 0, 0)
+            val step = h / 76f
+            var y = step * 0.5f
+            while (y < h) {
+                canvas.drawRect(0f, y, w, y + step * 0.45f, paint)
+                y += step
+            }
+        }
+        if (grain > 0f) {
+            val seed = grainSeed.toInt()
+            canvas.save()
+            canvas.translate((seed * 37 % 128).toFloat(), (seed * 91 % 128).toFloat())
+            paint.shader = noise
+            paint.alpha = (grain * 0.35f * 255).toInt()
+            canvas.drawRect(-128f, -128f, w + 128f, h + 128f, paint)
+            canvas.restore()
+            paint.alpha = 255
+        }
+        if (flash > 0f) {
+            paint.shader = null
+            paint.color = Color.argb((flash * 255).toInt().coerceIn(0, 255), 255, 255, 255)
+            canvas.drawRect(0f, 0f, w, h, paint)
         }
         if (strength <= 0f) return
         val dark = Color.argb((strength * 255).toInt(), 0, 0, 0)
         paint.shader = RadialGradient(
             0.5f, 0.5f, 0.72f, intArrayOf(0, 0, dark), floatArrayOf(0f, 0.42f, 1f), Shader.TileMode.CLAMP
         )
-        canvas.scale(width.toFloat(), height.toFloat())
+        canvas.scale(w, h)
         canvas.drawRect(0f, 0f, 1f, 1f, paint)
+        paint.shader = null
     }
 }

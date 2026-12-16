@@ -71,7 +71,33 @@ class Card(
         /** Two pictures pushing each other. */
         fun transition(kind: Int): (Canvas, Float, Float, Paint) -> Unit = { canvas, side, phase, paint ->
             if (kind == 0) nothing(canvas, side, paint)
-            else if (kind >= 5) {
+            else if (kind >= 9) {
+                val look = Transitions.look(kind, phase.coerceIn(0f, 1f))
+                fun square(color: Int, letter: String, sx: Float, sy: Float, turn: Float, dx: Float, dy: Float, alpha: Float) {
+                    canvas.save()
+                    canvas.translate(dx * side, dy * side)
+                    canvas.scale(sx, sy, side / 2, side / 2)
+                    canvas.rotate(turn, side / 2, side / 2)
+                    paint.color = color
+                    paint.alpha = (alpha * 255).toInt()
+                    canvas.drawRect(0f, 0f, side, side, paint)
+                    paint.color = Color.WHITE
+                    paint.alpha = (alpha * 255).toInt()
+                    paint.textSize = side / 3
+                    paint.textAlign = Paint.Align.CENTER
+                    canvas.drawText(letter, side / 2, side * 0.62f, paint)
+                    canvas.restore()
+                }
+                square(Color.rgb(214, 48, 92), "۲", look.newScaleX, look.newScaleY, look.newRotation, look.newDx, look.newDy, 1f)
+                if (look.oldAlpha > 0.01f) {
+                    square(DEEP, "۱", look.oldScaleX, look.oldScaleY, look.oldRotation, look.oldDx, look.oldDy, look.oldAlpha)
+                }
+                if (look.cover > 0f) {
+                    paint.color = if (look.coverWhite) Color.WHITE else Color.BLACK
+                    paint.alpha = (look.cover * 255).toInt()
+                    canvas.drawRect(0f, 0f, side, side, paint)
+                }
+            } else if (kind >= 5) {
                 val bump = sin(phase.coerceAtMost(1f) * 3.14159f)
                 val newer = phase >= 0.5f
                 canvas.save()
@@ -137,30 +163,22 @@ class Card(
         }
 
         fun textMotion(kind: Int): (Canvas, Float, Float, Paint) -> Unit = { canvas, side, phase, paint ->
-            val t = phase * 6.28f
-            var x = side / 2
-            var y = side / 2 + side * 0.1f
-            var scale = 1f
-            var alpha = 255
-            var text = "متن نمونه"
-            when (kind) {
-                1 -> text = text.take(1 + (phase * 8).toInt())
-                2 -> scale = 1 + 0.25f * (0.5f + 0.5f * sin(t))
-                3 -> y += sin(t) * side * 0.08f
-                4 -> {
-                    x += sin(t * 7) * side * 0.04f
-                    y += kotlin.math.cos(t * 9) * side * 0.04f
-                }
-                else -> alpha = (90 + 165 * (0.5f + 0.5f * sin(t * 2))).toInt()
-            }
+            val layer = TextLayer(
+                "متن نمونه", 0, 0, 100000, x = 0.5f, y = 0.5f, motion = kind, motionPower = 0.8f, motionSpeed = 0.5f
+            )
+            val time = (phase * 1000).toLong()
+            val pose = TextMotion.apply(layer, time, Pose(0.5f, 0.5f, 1f))
+            val x = side * (0.5f + (pose.x - 0.5f) * 3)
+            val y = side * (0.58f + (pose.y - 0.5f) * 3)
             paint.color = BLUE
-            paint.alpha = alpha
-            paint.textSize = side * 0.28f
+            paint.alpha = (pose.alpha * 255).toInt()
+            paint.textSize = side * 0.26f
             paint.textAlign = Paint.Align.CENTER
             paint.isFakeBoldText = true
             canvas.save()
-            canvas.scale(scale, scale, x, y)
-            canvas.drawText(text, x, y, paint)
+            canvas.rotate(pose.rotation, x, y)
+            canvas.scale(pose.zoom * pose.stretch, pose.zoom, x, y)
+            canvas.drawText(TextMotion.shown(layer, time), x, y, paint)
             canvas.restore()
         }
 
@@ -186,7 +204,8 @@ class Card(
                     // Movement is exaggerated so it can be seen at this size
                     val x = side * (0.5f + (pose.x - 0.5f) * 2)
                     val y = side * (0.5f + (pose.y - 0.5f) * 2)
-                    canvas.scale(pose.zoom, pose.zoom, x, y)
+                    canvas.rotate(pose.rotation, x, y)
+                    canvas.scale(pose.zoom * pose.stretch, pose.zoom, x, y)
                     paint.color = BLUE
                     paint.alpha = (pose.alpha * 255).toInt()
                     paint.textSize = side * 0.42f
@@ -240,6 +259,90 @@ class Card(
                     paint.color = Color.BLACK
                     canvas.drawRect(0f, 0f, side, side * 0.16f, paint)
                     canvas.drawRect(0f, side * 0.84f, side, side, paint)
+                }
+                FX_SEPIA -> scene(0f, 0f, Color.rgb(150, 115, 75), Color.rgb(235, 205, 150), Color.rgb(85, 60, 40))
+                FX_COLD -> scene(0f, 0f, Color.rgb(55, 100, 190), Color.rgb(215, 240, 255), Color.rgb(25, 85, 125))
+                FX_WARM -> scene(0f, 0f, Color.rgb(225, 130, 70), Color.rgb(255, 232, 130), Color.rgb(125, 80, 40))
+                FX_DRAMA -> {
+                    scene(0f, 0f, Color.rgb(15, 55, 150), Color.rgb(255, 235, 50), Color.rgb(0, 95, 50))
+                    paint.shader = RadialGradient(
+                        side / 2, side / 2, side * 0.75f, intArrayOf(0, 0, Color.argb(190, 0, 0, 0)),
+                        floatArrayOf(0f, 0.45f, 1f), Shader.TileMode.CLAMP
+                    )
+                    canvas.drawRect(0f, 0f, side, side, paint)
+                    paint.shader = null
+                }
+                FX_VHS -> {
+                    scene(0f, 0f, sky, sun, hill)
+                    paint.color = Color.argb(150, 255, 0, 60)
+                    canvas.drawCircle(side * 0.68f - side * 0.04f, side * 0.32f, side * 0.13f, paint)
+                    paint.color = Color.argb(150, 0, 220, 255)
+                    canvas.drawCircle(side * 0.68f + side * 0.04f, side * 0.32f, side * 0.13f, paint)
+                    paint.color = Color.argb(70, 0, 0, 0)
+                    var y = 0f
+                    while (y < side) {
+                        canvas.drawRect(0f, y, side, y + side / 40, paint)
+                        y += side / 20
+                    }
+                    paint.color = Color.argb(110, 255, 255, 255)
+                    val band = side * ((phase * 1.2f) % 1f)
+                    canvas.drawRect(0f, band, side, band + side / 14, paint)
+                }
+                FX_STROBE -> {
+                    scene(0f, 0f, sky, sun, hill)
+                    paint.color = Color.argb((255 * (1 - (phase * 3.3f).coerceAtMost(1f)) * 0.9f).toInt(), 255, 255, 255)
+                    canvas.drawRect(0f, 0f, side, side, paint)
+                }
+                FX_PIXEL -> {
+                    val n = 7
+                    val cell = side / n
+                    for (gy in 0 until n) for (gx in 0 until n) {
+                        val x = (gx + 0.5f) / n
+                        val y = (gy + 0.5f) / n
+                        val dx = x - 0.68f
+                        val dy = y - 0.32f
+                        paint.color = when {
+                            dx * dx + dy * dy < 0.02f -> sun
+                            y > 0.78f - kotlin.math.abs(x - 0.5f) * 0.9f && y > 0.5f -> hill
+                            else -> sky
+                        }
+                        canvas.drawRect(gx * cell, gy * cell, (gx + 1) * cell - 1f, (gy + 1) * cell - 1f, paint)
+                    }
+                }
+                FX_MIRROR -> {
+                    canvas.save()
+                    canvas.clipRect(0f, 0f, side / 2, side)
+                    scene(0f, 0f, sky, sun, hill)
+                    canvas.restore()
+                    canvas.save()
+                    canvas.scale(-1f, 1f, side / 2, 0f)
+                    canvas.clipRect(0f, 0f, side / 2, side)
+                    scene(0f, 0f, sky, sun, hill)
+                    canvas.restore()
+                    paint.color = Color.argb(200, 255, 255, 255)
+                    canvas.drawRect(side / 2 - 1f, 0f, side / 2 + 1f, side, paint)
+                }
+                FX_GRAIN -> {
+                    scene(0f, 0f, sky, sun, hill)
+                    val random = kotlin.random.Random((phase * 14).toInt())
+                    for (i in 0 until 160) {
+                        paint.color = if (random.nextBoolean()) Color.argb(120, 255, 255, 255) else Color.argb(120, 0, 0, 0)
+                        val x = random.nextFloat() * side
+                        val y = random.nextFloat() * side
+                        canvas.drawRect(x, y, x + side / 28, y + side / 28, paint)
+                    }
+                }
+                FX_LEAK -> {
+                    scene(0f, 0f, sky, sun, hill)
+                    val x = side * (-0.3f + 1.6f * phase)
+                    paint.shader = LinearGradient(
+                        x - side * 0.4f, 0f, x + side * 0.4f, side * 0.3f,
+                        intArrayOf(0, Color.argb(200, 255, 130, 60), 0), floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
+                    )
+                    paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD)
+                    canvas.drawRect(0f, 0f, side, side, paint)
+                    paint.xfermode = null
+                    paint.shader = null
                 }
                 FX_RGB -> {
                     scene(0f, 0f, Color.rgb(50, 60, 90), Color.WHITE, Color.rgb(30, 60, 90))

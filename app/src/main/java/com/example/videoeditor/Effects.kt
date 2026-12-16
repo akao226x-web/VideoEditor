@@ -4,19 +4,32 @@ import android.content.Context
 import android.graphics.*
 import android.media.MediaMetadataRetriever
 import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.pow
 import kotlin.math.sin
 
 /** Where a text or overlay is drawn at one moment. */
-data class Pose(val x: Float, val y: Float, val zoom: Float, val alpha: Float = 1f)
+data class Pose(
+    val x: Float, val y: Float, val zoom: Float, val alpha: Float = 1f,
+    /** Clockwise degrees. */
+    val rotation: Float = 0f,
+    /** Extra width compared with the height (1 is none). */
+    val stretch: Float = 1f
+)
 
 /** Entrance and exit animations of texts. Preview and export both use this. */
 object Animations {
-    val inNames = listOf("بدون", "محو", "از پایین", "از بالا", "از چپ", "از راست", "بزرگ‌شدن", "پرش")
-    val outNames = listOf("بدون", "محو", "به پایین", "به بالا", "به چپ", "به راست", "کوچک‌شدن", "پرش")
+    private val more = listOf(
+        "چرخش", "زوم شدید", "ورق‌خوردن", "فنری", "کشیده", "سقوط", "لغزش‌چرخان", "تاب‌خوردن", "لرزش", "چشمک"
+    )
+    val inNames = listOf("بدون", "محو", "از پایین", "از بالا", "از چپ", "از راست", "بزرگ‌شدن", "پرش") + more
+    val outNames = listOf("بدون", "محو", "به پایین", "به بالا", "به چپ", "به راست", "کوچک‌شدن", "پرش") + more
     /** The animations as shown on the animation page, grouped by kind. */
     val categories = listOf(
-        "بدون" to listOf(0), "محو" to listOf(1), "حرکت" to listOf(2, 3, 4, 5), "مقیاس" to listOf(6, 7)
+        "بدون" to listOf(0), "محو" to listOf(1), "حرکت" to listOf(2, 3, 4, 5, 14),
+        "مقیاس" to listOf(6, 7, 9, 11), "چرخش" to listOf(8, 15),
+        "کشش و ورق" to listOf(10, 12), "فیزیکی و جلوه" to listOf(13, 16, 17)
     )
     /** The position set by the user, without any animation. */
     fun rest(item: Timed, time: Long): Pose {
@@ -61,7 +74,45 @@ object Animations {
                 val bounce = 1 + (1 + 4 * power) * 1.7f * back * back * back + (1 + 4 * power) * back * back
                 pose.copy(zoom = pose.zoom * bounce.coerceAtLeast(0.05f), alpha = pose.alpha * minOf(1f, p * 4))
             }
+            8 -> faded.copy(
+                rotation = pose.rotation - (1 - eased) * (180f + 540f * power),
+                zoom = pose.zoom * (0.3f + 0.7f * eased)
+            )
+            9 -> pose.copy(zoom = pose.zoom * (1 + (1 - eased) * (1.5f + 3f * power)), alpha = pose.alpha * eased)
+            10 -> pose.copy(stretch = eased.coerceAtLeast(0.02f), alpha = pose.alpha * minOf(1f, p * 3))
+            11 -> {
+                val spring = 1 - exp(-6f * p) * cos(14f * p * (0.6f + power))
+                pose.copy(zoom = pose.zoom * spring.coerceAtLeast(0.02f), alpha = pose.alpha * minOf(1f, p * 6))
+            }
+            12 -> faded.copy(stretch = 1 + (1 - eased) * (2f + 4f * power))
+            13 -> pose.copy(
+                y = pose.y - (1 - bounceOut(p)) * (0.25f + 0.4f * power), alpha = pose.alpha * minOf(1f, p * 6)
+            )
+            14 -> faded.copy(x = pose.x - away * 2f, rotation = pose.rotation - (1 - eased) * 25f)
+            15 -> pose.copy(
+                rotation = pose.rotation + (1 - p) * (30f + 60f * power) * cos(p * 12f),
+                alpha = pose.alpha * minOf(1f, p * 4)
+            )
+            16 -> pose.copy(
+                x = pose.x + sin(p * 60f) * (1 - p) * (0.01f + 0.05f * power), alpha = pose.alpha * minOf(1f, p * 5)
+            )
+            17 -> {
+                val step = (p * 16).toInt()
+                val blink = if (p > 0.85f) 1f else if (step % 3 != 0) 0.1f + 0.9f * p else 0.05f
+                pose.copy(alpha = pose.alpha * blink)
+            }
             else -> faded.copy(zoom = pose.zoom * (1 - (0.2f + 0.8f * power) * (1 - eased)).coerceAtLeast(0.05f))
+        }
+    }
+
+    private fun bounceOut(t: Float): Float {
+        val n = 7.5625f
+        val d = 2.75f
+        return when {
+            t < 1 / d -> n * t * t
+            t < 2 / d -> (t - 1.5f / d).let { n * it * it + 0.75f }
+            t < 2.5f / d -> (t - 2.25f / d).let { n * it * it + 0.9375f }
+            else -> (t - 2.625f / d).let { n * it * it + 0.984375f }
         }
     }
 }
@@ -82,10 +133,18 @@ object Follow {
 
 /** Looping motions of a text. Preview and export both use this. */
 object TextMotion {
-    val names = listOf("بدون", "تایپ", "ضربان", "موج", "لرزش", "چشمک")
+    val names = listOf(
+        "بدون", "تایپ", "ضربان", "موج", "لرزش", "چشمک",
+        "تاب", "چرخان", "پرش", "لرزش زاویه", "قلب", "کشسان", "مدار", "فلاشر", "کلمه‌کلمه", "گلیچ"
+    )
 
-    /** The part of the text that is visible; the typing motion shows it letter by letter. */
+    /** The part of the text that is visible; the typing motions show it letter by letter or word by word. */
     fun shown(layer: TextLayer, time: Long): String {
+        if (layer.motion == 14) {
+            val words = layer.content.split(" ")
+            val count = ((time - layer.atMs) / 1000f * (1 + layer.motionSpeed * 5)).toInt() + 1
+            return words.take(count.coerceIn(1, words.size)).joinToString(" ")
+        }
         if (layer.motion != 1) return layer.content
         val count = ((time - layer.atMs) / 1000f * (3 + layer.motionSpeed * 20)).toInt() + 1
         return layer.content.take(count.coerceAtLeast(1))
@@ -102,7 +161,30 @@ object TextMotion {
                 x = pose.x + sin(t * 7) * power * 0.012f,
                 y = pose.y + kotlin.math.cos(t * 9 + 1) * power * 0.012f
             )
-            else -> pose.copy(alpha = pose.alpha * (0.35f + 0.65f * (0.5f + 0.5f * sin(t * 2))))
+            5 -> pose.copy(alpha = pose.alpha * (0.35f + 0.65f * (0.5f + 0.5f * sin(t * 2))))
+            6 -> pose.copy(rotation = pose.rotation + sin(t) * power * 18f)
+            7 -> pose.copy(rotation = pose.rotation + (time - layer.atMs) / 1000f * (40f + 320f * layer.motionSpeed) * power)
+            8 -> pose.copy(y = pose.y - kotlin.math.abs(sin(t * 0.5f)) * power * 0.08f)
+            9 -> pose.copy(rotation = pose.rotation + sin(t * 3) * power * 8f)
+            10 -> {
+                val a = sin(t).coerceAtLeast(0f)
+                val b = sin(t + 0.8f).coerceAtLeast(0f)
+                val beat = (a * a * a * a * a * a * a * a + b * b * b * b * b * b * b * b) * 0.7f
+                pose.copy(zoom = pose.zoom * (1 + power * 0.3f * beat))
+            }
+            11 -> pose.copy(
+                stretch = 1 + sin(t) * power * 0.35f, zoom = pose.zoom * (1 - sin(t) * power * 0.12f)
+            )
+            12 -> pose.copy(x = pose.x + kotlin.math.cos(t * 0.5f) * power * 0.04f, y = pose.y + sin(t * 0.5f) * power * 0.04f)
+            13 -> pose.copy(alpha = pose.alpha * (if (sin(t * 2) > 0f) 1f else 0.1f))
+            15 -> {
+                val random = kotlin.random.Random((time - layer.atMs) / 60)
+                if (random.nextFloat() < 0.35f) pose.copy(
+                    x = pose.x + (random.nextFloat() - 0.5f) * 0.05f * power,
+                    alpha = pose.alpha * (if (random.nextFloat() < 0.3f) 0.3f else 1f)
+                ) else pose
+            }
+            else -> pose
         }
     }
 }
@@ -134,8 +216,59 @@ object Velocity {
 object Transitions {
     val names = listOf(
         "بدون", "کشیدن به بالا", "کشیدن به پایین", "کشیدن به چپ", "کشیدن به راست",
-        "بلور سوایپ", "لرزش", "چرخش", "گلیچ"
+        "بلور سوایپ", "لرزش", "چرخش", "گلیچ",
+        "محو", "زوم‌این", "زوم‌اوت", "فلش سفید", "چرخش‌محو", "پاپ", "ورق‌زدن", "مارپیچ", "مورب", "سیاه‌شدن"
     )
+
+    /** How both pictures of a cut look at one moment, for the cuts from kind 9 on. Rotation is clockwise degrees. */
+    class Look(
+        val newScaleX: Float = 1f, val newScaleY: Float = 1f, val newRotation: Float = 0f,
+        val newDx: Float = 0f, val newDy: Float = 0f,
+        val oldScaleX: Float = 1f, val oldScaleY: Float = 1f, val oldRotation: Float = 0f,
+        val oldDx: Float = 0f, val oldDy: Float = 0f, val oldAlpha: Float = 1f,
+        /** A black or white sheet over everything, 0..1. */
+        val cover: Float = 0f, val coverWhite: Boolean = false
+    )
+
+    /** p is the progress of the cut (0 to 1). The old picture lies over the new one. */
+    fun look(kind: Int, p: Float): Look {
+        val back = p - 1
+        return when (kind) {
+            9 -> Look(oldAlpha = 1 - p)
+            10 -> Look(
+                newScaleX = 0.85f + 0.15f * p, newScaleY = 0.85f + 0.15f * p,
+                oldScaleX = 1 + 1.6f * p, oldScaleY = 1 + 1.6f * p, oldAlpha = 1 - p
+            )
+            11 -> Look(
+                newScaleX = 1.25f - 0.25f * p, newScaleY = 1.25f - 0.25f * p,
+                oldScaleX = 1 - 0.5f * p, oldScaleY = 1 - 0.5f * p, oldAlpha = 1 - p
+            )
+            12, 18 -> Look(
+                oldAlpha = if (p < 0.5f) 1f else 0f,
+                cover = if (p < 0.5f) 2 * p else 2 - 2 * p, coverWhite = kind == 12
+            )
+            13 -> Look(
+                newScaleX = 1 + 0.3f * (1 - p), newScaleY = 1 + 0.3f * (1 - p), newRotation = 20 * (1 - p),
+                oldScaleX = 1 + 0.6f * p, oldScaleY = 1 + 0.6f * p, oldRotation = -30 * p, oldAlpha = 1 - p
+            )
+            14 -> {
+                // The new picture pops in a little too big and settles
+                val pop = (1 + 2.70158f * back * back * back + 1.70158f * back * back).coerceAtLeast(0.02f)
+                Look(newScaleX = pop, newScaleY = pop, oldAlpha = (1 - p * 3f).coerceAtLeast(0f))
+            }
+            15 -> if (p < 0.5f) Look(newScaleX = 0.001f, oldScaleX = (1 - 2 * p).coerceAtLeast(0.001f))
+            else Look(newScaleX = (2 * p - 1).coerceAtLeast(0.001f), oldAlpha = 0f)
+            16 -> Look(
+                oldScaleX = (1 - p).coerceAtLeast(0.01f), oldScaleY = (1 - p).coerceAtLeast(0.01f),
+                oldRotation = 270 * p, oldAlpha = if (p >= 0.99f) 0f else 1f
+            )
+            17 -> Look(
+                newDx = 0.25f * (1 - p), newDy = 0.25f * (1 - p),
+                oldDx = -p, oldDy = -p, oldAlpha = 1 - 0.4f * p
+            )
+            else -> Look()
+        }
+    }
     /** Movement of the old picture, as fractions of the frame (y grows downwards). */
     fun direction(kind: Int): Pair<Float, Float> = when (kind) {
         1 -> 0f to -1f

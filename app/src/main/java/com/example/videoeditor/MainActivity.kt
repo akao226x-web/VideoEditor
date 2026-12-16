@@ -47,7 +47,9 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
@@ -93,6 +95,7 @@ class MainActivity : AppCompatActivity() {
     /** When previewing a cut, playback stops here. */
     private var stopAt: Long? = null
     private lateinit var swipeView: ImageView
+    private lateinit var cover: View
     private lateinit var videoGroup: FrameLayout
     private lateinit var fxLayer: FxLayer
     private lateinit var vignette: VignetteView
@@ -100,14 +103,21 @@ class MainActivity : AppCompatActivity() {
     private var fxPicture: Bitmap? = null
     /** Last pictures of clips, prepared ahead so a swipe starts without a pause. */
     private val swipePictures = HashMap<List<Any>, Bitmap?>()
-    private var grayAmount = -1f
-    private var cinemaAmount = -1f
+    private var gradeKey: List<Float>? = null
     private var grayFilter: ColorMatrixColorFilter? = null
     private val editBorder by lazy { GradientDrawable().apply { setStroke(dp(1), ACCENT) } }
 
     /** Neighbouring pieces of the same file play as one, so cuts do not make the player stop. */
     private class Segment(val uri: Uri, val from: Long, val to: Long, val speed: Float, val atMs: Long, val clip: Clip)
     private var segments = emptyList<Segment>()
+    private var loadedPieces: List<Triple<Uri, Long, Long>> = emptyList()
+    /** The preview keeps drawing effects for a moment after a change, then rests while paused. */
+    private var settleUntil = 0L
+    /** Scrubbing jumps to the nearest key picture, which is fast; a moment later the exact one is shown. */
+    private val exactSeek = Runnable {
+        player.setSeekParameters(SeekParameters.EXACT)
+        if (!playing && project.clips.isNotEmpty()) seekVideo()
+    }
 
     private lateinit var player: ExoPlayer
     /** One small player for the sound of every song and overlay video. */
@@ -164,14 +174,16 @@ class MainActivity : AppCompatActivity() {
     /** Runs once for every screen refresh, which keeps movement smooth. */
     private val ticker = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
-            tick()
+            if (home.visibility != View.VISIBLE) tick()
             Choreographer.getInstance().postFrameCallback(this)
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        player = ExoPlayer.Builder(this).build()
+        player = ExoPlayer.Builder(this)
+            .setRenderersFactory(DefaultRenderersFactory(this).setEnableDecoderFallback(true))
+            .build()
         // The app opens on the menu; no project is being edited until one is chosen
         Store.close(this)
         project = Project()
@@ -268,37 +280,49 @@ class MainActivity : AppCompatActivity() {
         buildStage()
         column.addView(stage, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
 
-        // Under the frame: undo and keyframe on the left, add layer on the right
+        // Under the frame, one row: undo, forward and keyframe | play and time | add layer and frame size
         val under = FrameLayout(this).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR }
-        val left = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val steps = LinearLayout(this)
-        steps.addView(roundButton(R.drawable.ic_undo) { undo() }, dp(36), dp(36))
+        val left = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        fun small(button: View, first: Boolean = false) = left.addView(
+            button, LinearLayout.LayoutParams(dp(36), dp(36)).apply { if (!first) leftMargin = dp(5) }
+        )
+        small(roundButton(R.drawable.ic_undo) { undo() }, true)
         // Goes forward again after going back
-        steps.addView(
-            roundButton(R.drawable.ic_redo) { redo() },
-            LinearLayout.LayoutParams(dp(36), dp(36)).apply { leftMargin = dp(6) }
-        )
-        left.addView(steps)
-        left.addView(
-            roundButton(R.drawable.ic_key, closes = false) { toggleKeyframe() },
-            LinearLayout.LayoutParams(dp(36), dp(36)).apply { topMargin = dp(4) }
-        )
-        under.addView(left, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.LEFT))
+        small(roundButton(R.drawable.ic_redo) { redo() })
+        small(roundButton(R.drawable.ic_key, closes = false) { toggleKeyframe() })
+        under.addView(left, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.LEFT or Gravity.CENTER_VERTICAL))
+
+        val middle = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        playButton = ImageView(this).apply {
+            setImageResource(R.drawable.ic_play)
+            setColorFilter(Color.WHITE)
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                colors = intArrayOf(VIOLET, 0xFFB43C9E.toInt())
+                orientation = GradientDrawable.Orientation.TL_BR
+            }
+            setPadding(dp(10), dp(10), dp(10), dp(10))
+            setOnClickListener { togglePlay() }
+        }
+        middle.addView(playButton, dp(44), dp(44))
         timeLabel = TextView(this).apply {
             setTextColor(Color.WHITE)
-            textSize = 14f
+            textSize = 12f
             textDirection = View.TEXT_DIRECTION_LTR
+            setPadding(dp(8), 0, 0, 0)
         }
-        under.addView(timeLabel, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
-        val right = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        right.addView(roundButton(R.drawable.ic_layer) { chooseLayer() }, dp(38), dp(38))
+        middle.addView(timeLabel)
+        under.addView(middle, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+
+        val right = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        right.addView(roundButton(R.drawable.ic_resize) { aspectPanel() }, dp(36), dp(36))
         right.addView(
-            roundButton(R.drawable.ic_resize) { aspectPanel() },
-            LinearLayout.LayoutParams(dp(38), dp(38)).apply { topMargin = dp(4) }
+            roundButton(R.drawable.ic_layer) { chooseLayer() },
+            LinearLayout.LayoutParams(dp(36), dp(36)).apply { leftMargin = dp(5) }
         )
-        under.addView(right, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.RIGHT or Gravity.TOP))
+        under.addView(right, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.RIGHT or Gravity.CENTER_VERTICAL))
         column.addView(under, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-            setMargins(dp(12), dp(2), dp(12), dp(4))
+            setMargins(dp(10), dp(2), dp(10), dp(4))
         })
 
         // Shown while a subject is chosen or a shape is drawn
@@ -327,6 +351,9 @@ class MainActivity : AppCompatActivity() {
             override fun onScrub(time: Long) {
                 pause()
                 closePanel()
+                player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                handler.removeCallbacks(exactSeek)
+                handler.postDelayed(exactSeek, 250)
                 seek(time)
             }
 
@@ -436,7 +463,14 @@ class MainActivity : AppCompatActivity() {
             textSize = 28f
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dp(14))
+            setPadding(0, 0, 0, dp(2))
+        })
+        column.addView(TextView(this).apply {
+            text = "نسخه ۱۳"
+            setTextColor(0xFF9C93B3.toInt())
+            textSize = 11f
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(12))
         })
         val buttons = LinearLayout(this)
         fun big(title: String, note: String?, accent: Int, action: () -> Unit) {
@@ -645,6 +679,9 @@ class MainActivity : AppCompatActivity() {
             visibility = View.GONE
         }
         videoGroup.addView(swipeView, MATCH_PARENT, MATCH_PARENT)
+        // A black or white sheet for the cuts that dip to a colour
+        cover = View(this).apply { visibility = View.GONE }
+        videoGroup.addView(cover, MATCH_PARENT, MATCH_PARENT)
         maskFrame = MaskFrame(this)
         maskFrame.addView(videoGroup, MATCH_PARENT, MATCH_PARENT)
         screen.addView(maskFrame, MATCH_PARENT, MATCH_PARENT)
@@ -659,13 +696,6 @@ class MainActivity : AppCompatActivity() {
         screen.addView(layers, MATCH_PARENT, MATCH_PARENT)
         stage.addView(screen, FrameLayout.LayoutParams(0, 0, Gravity.CENTER))
 
-        playButton = ImageView(this).apply {
-            setImageResource(R.drawable.ic_play)
-            background = rounded(0xAA05080C.toInt(), 32)
-            setPadding(dp(9), dp(9), dp(9), dp(9))
-            setOnClickListener { togglePlay() }
-        }
-        stage.addView(playButton, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER))
         editChip = button("", primary = true) {
             when (val item = selected?.let { project.find(it) }) {
                 is TextLayer -> textPanel(item.id)
@@ -738,7 +768,6 @@ class MainActivity : AppCompatActivity() {
         tool(R.drawable.ic_cut, "برش") { split() }
         tool(R.drawable.ic_delete, "حذف") { delete() }
         tool(R.drawable.ic_text, "متن") { if (currentIndex() != null) textDialog(null) }
-        tool(R.drawable.ic_subtitle, "زیرنویس") { if (currentIndex() != null) subtitleMenu() }
         tool(R.drawable.ic_music, "آهنگ") { if (currentIndex() != null) musicPicker.launch(arrayOf("audio/*")) }
         tool(R.drawable.ic_volume, "صدا") { volumePanel() }
         tool(R.drawable.ic_effect, "افکت") { openEffects() }
@@ -785,10 +814,13 @@ class MainActivity : AppCompatActivity() {
             })
         }
         fun fx(kind: Int) = Card(this, FX_NAMES[kind], Card.effect(kind)).apply { setOnClickListener { addFx(kind) } }
-        category("رنگ و نور", listOf(fx(FX_CINEMA), fx(FX_GRAY), fx(FX_VIGNETTE), fx(FX_GLOW)))
+        category("رنگ و نور", listOf(fx(FX_CINEMA), fx(FX_GRAY), fx(FX_VIGNETTE), fx(FX_GLOW), fx(FX_DRAMA)))
+        category("فیلتر رنگ", listOf(fx(FX_SEPIA), fx(FX_COLD), fx(FX_WARM)))
+        category("نور و فلاش", listOf(fx(FX_LEAK), fx(FX_STROBE)))
+        category("قدیمی", listOf(fx(FX_VHS), fx(FX_GRAIN)))
         category("حرکت", listOf(fx(FX_SHAKE), fx(FX_VELOCITY)))
         category("تاری", listOf(fx(FX_RADIAL), fx(FX_DIRECTIONAL)))
-        category("اعوجاج", listOf(fx(FX_GLITCH), fx(FX_RGB), fx(FX_DISPLACE)))
+        category("اعوجاج", listOf(fx(FX_GLITCH), fx(FX_RGB), fx(FX_DISPLACE), fx(FX_MIRROR), fx(FX_PIXEL)))
         effectsSheet.addView(ScrollView(this).apply { addView(rows) }, MATCH_PARENT, MATCH_PARENT)
     }
 
@@ -956,7 +988,9 @@ class MainActivity : AppCompatActivity() {
                 else it.keyed(Keyframe(0, zoom = v / 100f), positionMs) as Fx
             }
         }
-        if (fx.kind == FX_SHAKE || fx.kind == FX_GLITCH || fx.kind == FX_DISPLACE || fx.kind == FX_DIRECTIONAL || fx.kind == FX_VELOCITY) {
+        if (fx.kind == FX_SHAKE || fx.kind == FX_GLITCH || fx.kind == FX_DISPLACE || fx.kind == FX_DIRECTIONAL || fx.kind == FX_VELOCITY ||
+            fx.kind == FX_STROBE || fx.kind == FX_LEAK
+        ) {
             val name = if (fx.kind == FX_DIRECTIONAL) "زاویه" else "سرعت"
             slider(name, 0, 100, (fx.speed * 100).roundToInt()) { v -> edit { it.copy(speed = v / 100f) } }
         }
@@ -976,6 +1010,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun playRange(from: Long, to: Long) {
         pause()
+        handler.removeCallbacks(exactSeek)
+        player.setSeekParameters(SeekParameters.EXACT)
         seek(from)
         stopAt = to.coerceAtMost(project.lengthMs)
         playing = true
@@ -1344,128 +1380,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Three seconds from the playhead, kept inside the video where possible. */
-    private fun subtitleMenu() {
-        AlertDialog.Builder(this)
-            .setTitle("زیرنویس")
-            .setItems(arrayOf("ساخت زیرنویس خودکار (فارسی)", "تغییر استایل زیرنویس‌ها", "کلید API")) { _, which ->
-                when (which) {
-                    0 -> if (apiKey().isEmpty()) askApiKey { pickSubtitleStyle { runSubtitles(it) } }
-                    else pickSubtitleStyle { runSubtitles(it) }
-                    1 -> if (project.texts.none { it.subtitle }) toast("هنوز زیرنویسی ساخته نشده")
-                    else pickSubtitleStyle { style ->
-                        change(project.copy(texts = project.texts.map { if (it.subtitle) SubtitleStyles.apply(style, it) else it }))
-                        Store.save(this, project)
-                    }
-                    else -> askApiKey {}
-                }
-            }
-            .show()
-    }
-
-    private fun apiKey() = getSharedPreferences("settings", MODE_PRIVATE).getString("openai_key", "").orEmpty()
-
-    private fun askApiKey(then: () -> Unit) {
-        val input = EditText(this).apply {
-            setText(apiKey())
-            hint = "sk-..."
-            setSingleLine()
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            background = rounded(0x22C9A6FF, 14).apply { setStroke(dp(1), 0x66C9A6FF) }
-        }
-        val box = FrameLayout(this).apply { setPadding(dp(20), dp(8), dp(20), 0) }
-        box.addView(input, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        AlertDialog.Builder(this)
-            .setTitle("کلید API (OpenAI)")
-            .setMessage("برای تشخیص گفتار و ترجمه لازم است. کلید فقط روی همین گوشی ذخیره می‌شود.")
-            .setView(box)
-            .setPositiveButton("ذخیره") { _, _ ->
-                val key = input.text.toString().trim()
-                if (key.isEmpty()) return@setPositiveButton
-                getSharedPreferences("settings", MODE_PRIVATE).edit().putString("openai_key", key).apply()
-                then()
-            }
-            .setNegativeButton("انصراف", null)
-            .show()
-    }
-
-    private fun pickSubtitleStyle(then: (Int) -> Unit) {
-        AlertDialog.Builder(this)
-            .setTitle("استایل زیرنویس")
-            .setItems(SubtitleStyles.names.toTypedArray()) { _, which -> then(which) }
-            .show()
-    }
-
-    /** Takes the speech of every video piece, writes it in Persian and puts it on the timeline as texts. */
-    private fun runSubtitles(style: Int) {
-        val key = apiKey()
-        val snapshot = project
-        if (snapshot.clips.isEmpty()) return
-        pause()
-        val message = TextView(this).apply { textSize = 14f; setPadding(dp(16), 0, 0, 0) }
-        val row = LinearLayout(this).apply {
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(24), dp(20), dp(24), dp(8))
-            addView(ProgressBar(this@MainActivity), dp(40), dp(40))
-            addView(message)
-        }
-        var cancelled = false
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("زیرنویس خودکار")
-            .setView(row)
-            .setCancelable(false)
-            .setNegativeButton("انصراف") { _, _ -> cancelled = true }
-            .show()
-        fun say(text: String) = runOnUiThread { message.text = text }
-        fun onUi(action: () -> Unit) = runOnUiThread {
-            if (dialog.isShowing) dialog.dismiss()
-            if (!isFinishing && !isDestroyed) action()
-        }
-        thread {
-            try {
-                val lines = ArrayList<SpokenLine>()
-                snapshot.clips.forEachIndexed { i, clip ->
-                    if (cancelled) return@thread
-                    say("استخراج صدا (${i + 1} از ${snapshot.clips.size})…")
-                    val file = File(cacheDir, "subtitle_$i.m4a").also { it.delete() }
-                    Subtitles.extractAudio(this, clip.uri, clip.startMs, clip.endMs, file)
-                    if (cancelled) return@thread
-                    say("تشخیص گفتار (${i + 1} از ${snapshot.clips.size})…")
-                    val heard = Subtitles.transcribe(file, key)
-                    file.delete()
-                    val begin = snapshot.startOf(i)
-                    val limit = begin + clip.lengthMs
-                    for (line in heard) {
-                        val at = begin + (line.startMs / clip.speed).toLong()
-                        val end = minOf(limit, begin + (line.endMs / clip.speed).toLong())
-                        if (at < limit && end > at) lines += line.copy(startMs = at, endMs = end)
-                    }
-                }
-                if (cancelled) return@thread
-                if (lines.isEmpty()) {
-                    onUi { toast("صحبتی پیدا نشد") }
-                    return@thread
-                }
-                say("ترجمه به فارسی…")
-                val persian = Subtitles.toPersian(lines, key).flatMap { Subtitles.split(it) }
-                if (cancelled) return@thread
-                onUi {
-                    val made = persian.filter { it.endMs - it.startMs >= 200 && it.text.isNotBlank() }.map {
-                        SubtitleStyles.apply(style, TextLayer(it.text, newId(), it.startMs, it.endMs, subtitle = true))
-                    }
-                    change(project.copy(texts = project.texts.filter { !it.subtitle } + made))
-                    Store.save(this, project)
-                    toast("${made.size} زیرنویس ساخته شد")
-                }
-            } catch (e: Subtitles.Failure) {
-                onUi { toast(e.message ?: "خطا") }
-            } catch (e: java.net.UnknownHostException) {
-                onUi { toast("اینترنت وصل نیست") }
-            } catch (e: Exception) {
-                onUi { toast("خطا: ${e.message}") }
-            }
-        }
-    }
-
     private fun newSpan(longest: Long = 3000): Pair<Long, Long> {
         val at = if (positionMs > project.videoMs - 500) maxOf(0, project.videoMs - longest) else positionMs
         return at to minOf(at + longest, maxOf(project.videoMs, at + 500))
@@ -2115,7 +2029,11 @@ class MainActivity : AppCompatActivity() {
             val id = "${cut.maskId}|${source / Segmenter.STEP}|${key.zoom}|${key.x}|${key.y}|${key.angle}|$width"
             if (id != maskShown) {
                 maskShown = id
-                maskImage.setImageBitmap(MaskRender.inverse(this, clip, key, source, width, height))
+                // Drawn away from the main thread; the last picture stays until the new one is ready
+                frameLoader.execute {
+                    val picture = MaskRender.inverse(this, clip, key, source, width, height)
+                    handler.post { if (maskShown == id && picture != null) maskImage.setImageBitmap(picture) }
+                }
             }
             maskImage.visibility = View.VISIBLE
             return
@@ -2155,8 +2073,13 @@ class MainActivity : AppCompatActivity() {
         Store.save(this, project)
         loadWaveforms()
         segments = buildSegments()
-        player.setMediaItems(segments.map { clipped(it.uri, it.from, it.to) })
-        player.prepare()
+        // Texts, effects and volumes do not change the video itself, so the player is left alone
+        val wanted = segments.map { Triple(it.uri, it.from, it.to) }
+        if (wanted != loadedPieces || player.playbackState == Player.STATE_IDLE) {
+            loadedPieces = wanted
+            player.setMediaItems(segments.map { clipped(it.uri, it.from, it.to) })
+            player.prepare()
+        }
 
         val sources = project.sounds.associate { it.id to it.uri } +
             project.overlays.filter { it.isVideo && it.hasSound }.associate { it.id to it.uri }
@@ -2210,6 +2133,8 @@ class MainActivity : AppCompatActivity() {
         if (project.clips.isEmpty()) return toast("اول یک ویدیو اضافه کن")
         closePanel()
         select(null)
+        handler.removeCallbacks(exactSeek)
+        player.setSeekParameters(SeekParameters.EXACT)
         if (positionMs >= project.lengthMs - 100) seek(0)
         playing = true
         lastTick = SystemClock.elapsedRealtime()
@@ -2217,12 +2142,22 @@ class MainActivity : AppCompatActivity() {
         updatePreview()
     }
 
+    private var iconPlaying: Boolean? = null
+
+    private fun showPlayIcon() {
+        if (iconPlaying != playing) {
+            iconPlaying = playing
+            playButton.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+        }
+        playButton.alpha = if (project.clips.isEmpty() || pickMode != 0) 0.35f else 1f
+    }
+
     private fun pause() {
         stopAt = null
         playing = false
         player.pause()
         audioPlayers.values.forEach { it.pause() }
-        playButton.visibility = View.VISIBLE
+        showPlayIcon()
     }
 
     private fun tick() {
@@ -2242,8 +2177,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
         if (!playing) {
-            // Keep glow and glitch in step with the frame that is on screen
-            if (project.effects.isNotEmpty()) updateEffects()
+            // Keep glow and glitch in step with the frame that is on screen, only while it is still arriving
+            if (project.effects.isNotEmpty() && now < settleUntil) updateEffects()
             return
         }
 
@@ -2286,11 +2221,12 @@ class MainActivity : AppCompatActivity() {
 
     /** Lays out the preview the same way the exported video will look. */
     private fun updatePreview() {
+        if (!playing) settleUntil = SystemClock.elapsedRealtime() + 900
         if (timeline.project !== project) timeline.project = project
         if (timeline.positionMs != positionMs) timeline.positionMs = positionMs
         val time = "${clock(positionMs)}  /  ${clock(project.lengthMs)}"
         if (timeLabel.text.toString() != time) timeLabel.text = time
-        playButton.visibility = if (playing || project.clips.isEmpty() || pickMode != 0) View.GONE else View.VISIBLE
+        showPlayIcon()
         screen.visibility = if (project.clips.isEmpty()) View.INVISIBLE else View.VISIBLE
         if (project.clips.isEmpty() || stage.width == 0) return
 
@@ -2337,7 +2273,7 @@ class MainActivity : AppCompatActivity() {
         var alpha = 1f
         val index = project.indexAt(positionMs)
         val clip = project.clips[index]
-        val p = if (index > 0 && clip.transition >= 6 && positionMs <= project.videoMs) {
+        val p = if (index > 0 && clip.transition in 6..8 && positionMs <= project.videoMs) {
             Transitions.progress(clip, positionMs - project.startOf(index))
         } else null
         if (p != null) {
@@ -2370,25 +2306,32 @@ class MainActivity : AppCompatActivity() {
     private fun updateEffects() {
         if (project.clips.isEmpty() || screen.width == 0) return
         val state = project.fxAt(positionMs)
-        if (state.gray != grayAmount || state.cinema != cinemaAmount) {
-            grayAmount = state.gray
-            cinemaAmount = state.cinema
-            grayFilter = if (state.gray <= 0f && state.cinema <= 0f) null
+        val key = listOf(state.gray, state.cinema, state.sepia, state.cold, state.warm, state.drama)
+        if (key != gradeKey) {
+            gradeKey = key
+            grayFilter = if (key.all { it <= 0f }) null
             else ColorMatrixColorFilter(state.colorMatrix())
             texture.setLayerPaint(grayFilter?.let { Paint().apply { colorFilter = it } })
         }
         vignette.strength = state.vignetteTotal
         vignette.cinema = state.cinema
+        vignette.flash = state.flashAt(positionMs)
+        vignette.grain = state.grain
+        vignette.grainSeed = state.grainSeed(positionMs)
+        vignette.lines = state.vhs
+        vignette.leak = state.leak
+        vignette.leakPos = state.leakAt(positionMs)
 
         val clip = project.clips[project.indexAt(positionMs)]
-        val key = clip.transformAt(sourceTime(project.indexAt(positionMs)))
+        val move = clip.transformAt(sourceTime(project.indexAt(positionMs)))
         val (dx, dy, zoom) = state.shakeAt(positionMs)
         val swipe = swipeOffset()
-        mover.scaleX = key.zoom * zoom
-        mover.scaleY = key.zoom * zoom
-        mover.rotation = key.angle
-        mover.translationX = (key.x + dx + swipe.first) * screen.width
-        mover.translationY = (key.y + dy + swipe.second) * screen.height
+        val look = cutLook()
+        mover.scaleX = move.zoom * zoom * (look?.newScaleX ?: 1f)
+        mover.scaleY = move.zoom * zoom * (look?.newScaleY ?: 1f)
+        mover.rotation = move.angle + (look?.newRotation ?: 0f)
+        mover.translationX = (move.x + dx + swipe.first + (look?.newDx ?: 0f)) * screen.width
+        mover.translationY = (move.y + dy + swipe.second + (look?.newDy ?: 0f)) * screen.height
 
         val size = texture.layoutParams
         resize(fxLayer, size.width, size.height)
@@ -2402,6 +2345,15 @@ class MainActivity : AppCompatActivity() {
             picture = texture.getBitmap(reuse)
         }
         fxLayer.show(picture, state, positionMs, grayFilter)
+    }
+
+    /** The look of the cut that is running now, if it is one of the newer kinds. */
+    private fun cutLook(): Transitions.Look? {
+        val index = project.indexAt(positionMs)
+        val clip = project.clips[index]
+        if (index == 0 || clip.transition < 9 || positionMs > project.videoMs) return null
+        val p = Transitions.progress(clip, positionMs - project.startOf(index)) ?: return null
+        return Transitions.look(clip.transition, p)
     }
 
     /** Where the incoming picture is during a swipe, as fractions of the frame. */
@@ -2434,7 +2386,16 @@ class MainActivity : AppCompatActivity() {
         val clip = project.clips[index]
         val previous = project.clips.getOrNull(index - 1)
         val p = if (previous == null) null else Transitions.progress(clip, positionMs - project.startOf(index))
-        if (previous == null || p == null || (clip.transition >= 6 && p >= 0.5f)) {
+        val look = if (previous != null && p != null && clip.transition >= 9) Transitions.look(clip.transition, p) else null
+        if (look == null || look.cover <= 0f) cover.visibility = View.GONE
+        else {
+            cover.setBackgroundColor(if (look.coverWhite) Color.WHITE else Color.BLACK)
+            cover.alpha = look.cover
+            cover.visibility = View.VISIBLE
+        }
+        if (previous == null || p == null || (clip.transition in 6..8 && p >= 0.5f) ||
+            (look != null && look.oldAlpha <= 0.003f)
+        ) {
             swipeView.visibility = View.GONE
             return
         }
@@ -2443,8 +2404,12 @@ class MainActivity : AppCompatActivity() {
         if ((swipeView.drawable as? BitmapDrawable)?.bitmap !== picture) swipeView.setImageBitmap(picture)
         val (dx, dy) = Transitions.direction(clip.transition)
         swipeView.visibility = View.VISIBLE
-        swipeView.translationX = dx * p * width
-        swipeView.translationY = dy * p * height
+        swipeView.translationX = (dx * p + (look?.oldDx ?: 0f)) * width
+        swipeView.translationY = (dy * p + (look?.oldDy ?: 0f)) * height
+        swipeView.scaleX = look?.oldScaleX ?: 1f
+        swipeView.scaleY = look?.oldScaleY ?: 1f
+        swipeView.rotation = look?.oldRotation ?: 0f
+        swipeView.alpha = look?.oldAlpha ?: 1f
     }
 
     private fun updateLayers(outWidth: Int, width: Int, height: Int, scale: Float) {
@@ -2492,8 +2457,9 @@ class MainActivity : AppCompatActivity() {
                 if (view.visibility == View.VISIBLE) loadPicture(overlay, holder)
             }
             resize(view, w, h)
-            view.scaleX = pose.zoom
+            view.scaleX = pose.zoom * pose.stretch
             view.scaleY = pose.zoom
+            view.rotation = pose.rotation
             view.alpha = pose.alpha
             view.translationX = pose.x * width - w / 2f
             view.translationY = pose.y * height - h / 2f

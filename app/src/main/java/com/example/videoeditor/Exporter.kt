@@ -137,10 +137,14 @@ class Exporter(private val context: Context, private val project: Project) {
         effects += Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT)
         if (clip.isTransformed) effects += keyframes(clip, width.toFloat() / height)
         var swipe: BitmapOverlay? = null
-        if (previous != null && clip.transition != 0) {
+        if (previous != null && clip.transition >= 9) {
+            effects += lookIn(clip)
+            val old = Transitions.lastFrame(context, previous, width, height, project.fxAt(at - 1).gray)
+            effects += OverlayEffect(listOf(lookOut(clip, old), lookCover(clip)))
+        } else if (previous != null && clip.transition != 0) {
             effects += swipeIn(clip)
             val old = swipeOut(clip, Transitions.lastFrame(context, previous, width, height, project.fxAt(at - 1).gray))
-            if (clip.transition >= 5) {
+            if (clip.transition in 5..8) {
                 // These cuts lay the old picture over the new one, then a shader treats both together
                 effects += OverlayEffect(listOf(old))
                 effects += TransitionEffect(clip)
@@ -189,6 +193,73 @@ class Exporter(private val context: Context, private val project: Project) {
                 postRotate(-key.angle)
                 postScale(1f / aspect, 1f)
                 postTranslate(key.x * 2, -key.y * 2)
+            }
+        }
+    }
+
+    /** The new picture of the newer cuts: it grows, turns or moves while the old one leaves. */
+    private fun lookIn(clip: Clip): MatrixTransformation {
+        val aspect = width.toFloat() / height
+        var firstUs = C.TIME_UNSET
+        return MatrixTransformation { timeUs ->
+            if (firstUs == C.TIME_UNSET) firstUs = timeUs
+            val p = Transitions.progress(clip, (timeUs - firstUs) / 1000)
+            Matrix().apply {
+                if (p != null) {
+                    val look = Transitions.look(clip.transition, p)
+                    postScale(look.newScaleX * aspect, look.newScaleY)
+                    postRotate(-look.newRotation)
+                    postScale(1f / aspect, 1f)
+                    postTranslate(look.newDx * 2, -look.newDy * 2)
+                }
+            }
+        }
+    }
+
+    /** The old picture of the newer cuts, laid over the new one. */
+    private fun lookOut(clip: Clip, picture: Bitmap): BitmapOverlay {
+        val hidden = StaticOverlaySettings.Builder().setAlphaScale(0f).build()
+        return object : BitmapOverlay() {
+            private var firstUs = C.TIME_UNSET
+
+            override fun getBitmap(presentationTimeUs: Long): Bitmap = picture
+
+            override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
+                if (firstUs == C.TIME_UNSET) firstUs = presentationTimeUs
+                val p = Transitions.progress(clip, (presentationTimeUs - firstUs) / 1000) ?: return hidden
+                val look = Transitions.look(clip.transition, p)
+                if (look.oldAlpha <= 0.003f) return hidden
+                return StaticOverlaySettings.Builder()
+                    .setAlphaScale(look.oldAlpha)
+                    .setScale(look.oldScaleX.coerceAtLeast(0.001f), look.oldScaleY.coerceAtLeast(0.001f))
+                    .setRotationDegrees(-look.oldRotation)
+                    .setBackgroundFrameAnchor(look.oldDx * 2, -look.oldDy * 2)
+                    .build()
+            }
+        }
+    }
+
+    /** The black or white sheet of the cuts that dip to a colour. */
+    private fun lookCover(clip: Clip): BitmapOverlay {
+        val hidden = StaticOverlaySettings.Builder().setAlphaScale(0f).build()
+        val black = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { it.eraseColor(android.graphics.Color.BLACK) }
+        val white = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { it.eraseColor(android.graphics.Color.WHITE) }
+        return object : BitmapOverlay() {
+            private var firstUs = C.TIME_UNSET
+
+            private fun look(timeUs: Long): Transitions.Look? {
+                if (firstUs == C.TIME_UNSET) firstUs = timeUs
+                val p = Transitions.progress(clip, (timeUs - firstUs) / 1000) ?: return null
+                return Transitions.look(clip.transition, p)
+            }
+
+            override fun getBitmap(presentationTimeUs: Long): Bitmap =
+                if (look(presentationTimeUs)?.coverWhite == true) white else black
+
+            override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
+                val look = look(presentationTimeUs) ?: return hidden
+                if (look.cover <= 0.003f) return hidden
+                return StaticOverlaySettings.Builder().setAlphaScale(look.cover).build()
             }
         }
     }
@@ -326,7 +397,8 @@ class Exporter(private val context: Context, private val project: Project) {
                     .setBackgroundFrameAnchor(
                         (pose.x * 2 - 1).coerceIn(-1f, 1f), (1 - pose.y * 2).coerceIn(-1f, 1f)
                     )
-                    .setScale(pose.zoom, pose.zoom)
+                    .setScale(pose.zoom * pose.stretch, pose.zoom)
+                    .setRotationDegrees(-pose.rotation)
                     .setAlphaScale(pose.alpha)
                     .build()
             }
