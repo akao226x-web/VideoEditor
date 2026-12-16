@@ -135,7 +135,7 @@ class MainActivity : AppCompatActivity() {
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     private fun fxFactory(fx: AudioFx): DefaultRenderersFactory = object : DefaultRenderersFactory(this) {
         override fun buildAudioSink(
-            context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean
+            context: android.content.Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean
         ): androidx.media3.exoplayer.audio.AudioSink =
             androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
                 .setEnableFloatOutput(false)
