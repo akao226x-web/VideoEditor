@@ -10,6 +10,13 @@ if (System.getenv("GITHUB_ACTIONS") == "true") {
     val listener = org.gradle.api.logging.StandardOutputListener { captured.append(it) }
     logging.addStandardOutputListener(listener)
     logging.addStandardErrorListener(listener)
+    // The compiler writes its messages while its own task runs, so every task of the app is listened to
+    subprojects {
+        tasks.configureEach {
+            logging.addStandardOutputListener(listener)
+            logging.addStandardErrorListener(listener)
+        }
+    }
     gradle.buildFinished {
         if (failure != null) {
             runCatching {
