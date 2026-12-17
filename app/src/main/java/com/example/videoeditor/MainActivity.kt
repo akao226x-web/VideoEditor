@@ -821,7 +821,7 @@ class MainActivity : AppCompatActivity() {
         tile("آرت‌ساز", R.drawable.ic_effect, 76, 11f, small, 1f, action = soon)
         tile("ادیت صدا", R.drawable.ic_music, 76, 11f, small, 1f, action = soon)
         tile("انیمیت", R.drawable.ic_key, 76, 11f, small, 1f, action = soon)
-        tile("ویدیو عمودی", R.drawable.ic_resize, 76, 11f, small, 1f, "نمای افقی") { startProject(true) }
+        tile("ویدیو عمودی", R.drawable.ic_resize, 76, 11f, small, 1f, "") { startProject(true) }
         column.addView(small, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
         column.addView(TextView(this).apply {
             text = "پروژه‌های من"
@@ -1221,6 +1221,7 @@ class MainActivity : AppCompatActivity() {
         tool(R.drawable.ic_delete, "حذف") { delete() }
         tool(R.drawable.ic_copy, "کپی") { copyItem() }
         tool(R.drawable.ic_layers, "لایه") { layerPanel() }
+        tool(R.drawable.ic_swap, "انتقال") { moveVideoLane() }
         tool(R.drawable.ic_text, "متن") { if (currentIndex() != null) textDialog(null) }
         tool(R.drawable.ic_music, "آهنگ") { if (currentIndex() != null) musicPicker.launch(arrayOf("audio/*")) }
         tool(R.drawable.ic_volume, "صدا", true) { volumePanel() }
@@ -2864,6 +2865,61 @@ class MainActivity : AppCompatActivity() {
         remember()
         replaceClip(index, edit(project.clips[index]))
         refresh()
+    }
+
+    /**
+     * One button, two directions: a video bar of the main timeline goes down to a layer row and becomes an
+     * added video; an added video that is chosen goes back to the main timeline.
+     */
+    private fun moveVideoLane() {
+        val item = selected?.let { project.find(it) }
+        if (item is Overlay) {
+            if (!item.isVideo) return toast("فقط ویدیو به نوار اصلی می‌رود، عکس نمی‌رود")
+            if (lockedItem(item)) return
+            return overlayToMain(item)
+        }
+        clipToOverlay()
+    }
+
+    private fun clipToOverlay() {
+        val index = currentIndex() ?: return
+        val clip = project.clips[index]
+        if (project.clips.size < 2) return toast("حداقل یک ویدیو باید روی نوار اصلی بماند")
+        if (clip.speed != 1f || clip.velocity != 0) return toast("سرعت این ویدیو تغییر کرده؛ اول سرعتش را عادی کن")
+        val turned = clip.rotation % 180 != 0
+        val width = if (turned) clip.height else clip.width
+        val height = if (turned) clip.width else clip.height
+        val (canvasWidth, canvasHeight) = project.canvasSize()
+        val at = project.startOf(index)
+        val overlay = Overlay(
+            newId(), clip.uri, true, true, width, height, clip.sourceDurationMs, at, at + clip.lengthMs, clip.startMs,
+            0.5f, 0.5f, minOf(1f, canvasHeight.toFloat() * width / (canvasWidth.toFloat() * height)), clip.volume
+        )
+        change(project.copy(clips = project.clips.filterIndexed { i, _ -> i != index }, overlays = project.overlays + overlay))
+        select(overlay.id, jump = false)
+        toast("ویدیو به لایه‌ی پایین رفت؛ برای برگرداندن، آن را انتخاب کن و دوباره «انتقال» را بزن")
+    }
+
+    private fun overlayToMain(overlay: Overlay) {
+        val length = overlay.endMs - overlay.atMs
+        val clip = Clip(
+            overlay.uri, overlay.limitMs, overlay.width, overlay.height, overlay.fromMs,
+            (overlay.fromMs + length).coerceAtMost(overlay.limitMs), volume = overlay.volume
+        )
+        // It goes in at the join of the main videos that is nearest to where it started
+        var at = project.clips.size
+        var gap = Long.MAX_VALUE
+        for (i in 0..project.clips.size) {
+            val distance = abs(project.startOf(i) - overlay.atMs)
+            if (distance < gap) {
+                gap = distance
+                at = i
+            }
+        }
+        select(null)
+        change(project.remove(overlay.id).copy(clips = project.clips.toMutableList().also { it.add(at, clip) }))
+        seek(project.startOf(at))
+        toast("ویدیو به نوار اصلی برگشت")
     }
 
     private fun split() {
