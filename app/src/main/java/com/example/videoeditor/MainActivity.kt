@@ -560,7 +560,7 @@ class MainActivity : AppCompatActivity() {
 
     /** The wide layout lies the phone on its side: tools on the left, settings on the right, timeline below. */
     private fun applyMode(wide: Boolean) {
-        setImmersive(wide)
+        hideBars(wide)
         requestedOrientation = if (wide) android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         if (wide == landscape) return
@@ -1617,7 +1617,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** The wide layout hides the status and navigation bars (a swipe from the edge shows them), so the video gets all the height. */
-    private fun setImmersive(on: Boolean) {
+    private fun hideBars(on: Boolean) {
         androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)?.apply {
             if (on) {
                 systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -1630,7 +1630,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && landscape) setImmersive(true)
+        if (hasFocus && landscape) hideBars(true)
     }
 
     private fun slider(
