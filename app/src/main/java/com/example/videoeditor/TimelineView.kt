@@ -171,23 +171,46 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
     private fun xOf(time: Long) = width / 2f + (time - positionMs) * pxPerMs
     private fun timeAt(x: Float) = positionMs + ((x - width / 2f) / pxPerMs).toLong()
 
-    /** Songs first, then overlays, then texts; bars that do not overlap share a row. */
+    /** The row each bar is drawn on, from the last layout. */
+    private val rowOf = HashMap<Long, Int>()
+    private var downRow = 0
+
+    /**
+     * Every bar sits on a row. A bar the person moved up or down keeps its row (a busy row pushes it down);
+     * the others go effects, songs, overlays, texts, and bars that do not overlap share a row.
+     */
     private fun layoutRows(): List<Pair<Timed, RectF>> {
-        val result = mutableListOf<Pair<Timed, RectF>>()
-        var top = videoBottom + 6 * dp - scroll
-        for (group in listOf(project.effects, project.sounds, project.overlays, project.texts)) {
-            val ends = mutableListOf<Long>()
-            val height = if (group.firstOrNull() is Sound) 36 * dp else 24 * dp
-            for (item in group.sortedBy { it.atMs }) {
-                var row = ends.indexOfFirst { it <= item.atMs }
-                if (row < 0) { row = ends.size; ends.add(0) }
-                ends[row] = item.endMs
-                val y = top + row * (height + 4 * dp)
-                result += item to RectF(xOf(item.atMs), y, xOf(item.endMs), y + height)
-            }
-            top += ends.size * (height + 4 * dp)
+        val rowHeight = 30 * dp
+        val step = rowHeight + 4 * dp
+        val top = videoBottom + 6 * dp - scroll
+        val busy = ArrayList<MutableList<Timed>>()
+        fun free(row: Int, item: Timed): Boolean {
+            while (busy.size <= row) busy.add(mutableListOf())
+            return busy[row].none { it.atMs < item.endMs && it.endMs > item.atMs }
         }
-        return result
+        rowOf.clear()
+        for (item in project.items.filter { it.meta.lane >= 0 }.sortedWith(compareBy({ it.meta.lane }, { it.atMs }))) {
+            var row = item.meta.lane
+            while (!free(row, item)) row++
+            busy[row].add(item)
+            rowOf[item.id] = row
+        }
+        var start = 0
+        for (group in listOf(project.effects, project.sounds, project.overlays, project.texts)) {
+            var last = start - 1
+            for (item in group.filter { it.meta.lane < 0 }.sortedBy { it.atMs }) {
+                var row = start
+                while (!free(row, item)) row++
+                busy[row].add(item)
+                rowOf[item.id] = row
+                last = maxOf(last, row)
+            }
+            start = last + 1
+        }
+        return project.items.map { item ->
+            val y = top + (rowOf[item.id] ?: 0) * step
+            item to RectF(xOf(item.atMs), y, xOf(item.endMs), y + rowHeight)
+        }
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -232,6 +255,7 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
                             else -> Mode.SCROLL
                         }
                         if (mode != Mode.SCROLL) target = item
+                        downRow = rowOf[item.id] ?: 0
                     }
                 }
                 cancelHold()
@@ -259,7 +283,15 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
                     listener.onScrub((downPosition - (dx / pxPerMs).toLong()).coerceIn(0, project.lengthMs))
                     invalidate()
                 } else {
-                    listener.onEdit(adjust(item, (dx / pxPerMs).toLong()))
+                    var edited = adjust(item, (dx / pxPerMs).toLong())
+                    if (mode == Mode.MOVE) {
+                        // Dragging up or down puts the bar on another row
+                        val lane = (downRow + Math.round(dy / (34 * dp))).coerceIn(0, 39)
+                        if ((lane != downRow || item.meta.lane >= 0) && lane != edited.meta.lane) {
+                            edited = edited.withMeta(edited.meta.copy(lane = lane))
+                        }
+                    }
+                    listener.onEdit(edited)
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -562,7 +594,7 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
             val bucket = ((sound.fromMs + (x - rect.left) / pxPerMs) / Media.BUCKET_MS).toInt()
             var peak = 0f
             for (i in bucket until minOf(bucket + count, peaks.size)) peak = maxOf(peak, peaks[i])
-            val volume = sound.volumeAt(sound.atMs + ((x - rect.left) / pxPerMs).toLong())
+            val volume = sound.gainAt(sound.atMs + ((x - rect.left) / pxPerMs).toLong())
             val half = maxOf(dp / 2, peak * volume * rect.height() / 2)
             canvas.drawRect(x, rect.centerY() - half, x + 2 * dp, rect.centerY() + half, paint)
             x += step

@@ -199,7 +199,9 @@ data class Meta(
     val locked: Boolean = false,
     val hidden: Boolean = false,
     /** Bars with the same non-zero group move together. */
-    val group: Long = 0
+    val group: Long = 0,
+    /** The row of the timeline the person put the bar on; -1 lets the timeline choose. */
+    val lane: Int = -1
 )
 
 sealed interface Timed {

@@ -373,7 +373,11 @@ class MainActivity : AppCompatActivity() {
         // Zoom of the timeline, on the right of the same row
         val right = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         underRight = right
-        right.addView(roundButton(R.drawable.ic_zoom_out, closes = false) { timeline.zoomStep(false) }, dp(36), dp(36))
+        right.addView(roundButton(R.drawable.ic_expand, closes = false) { toggleTimelineSize() }, dp(36), dp(36))
+        right.addView(
+            roundButton(R.drawable.ic_zoom_out, closes = false) { timeline.zoomStep(false) },
+            LinearLayout.LayoutParams(dp(36), dp(36)).apply { leftMargin = dp(5) }
+        )
         right.addView(
             roundButton(R.drawable.ic_zoom_in, closes = false) { timeline.zoomStep(true) },
             LinearLayout.LayoutParams(dp(36), dp(36)).apply { leftMargin = dp(5) }
@@ -433,7 +437,10 @@ class MainActivity : AppCompatActivity() {
 
             override fun onEdit(item: Timed) {
                 val current = project.find(item.id) ?: return
-                var next = project.replace(current.retimed(item.atMs, item.endMs, item.fromMs))
+                val moved = current.retimed(item.atMs, item.endMs, item.fromMs)
+                var next = project.replace(
+                    if (item.meta.lane != current.meta.lane) moved.withMeta(moved.meta.copy(lane = item.meta.lane)) else moved
+                )
                 val origin = dragOrigin[item.id]
                 // A bar that is only moved takes its group and the other chosen bars along
                 if (origin != null && item.atMs != origin.atMs && item.endMs - item.atMs == origin.endMs - origin.atMs &&
@@ -484,7 +491,7 @@ class MainActivity : AppCompatActivity() {
             override fun onEditEnd() = refresh()
         })
         timeline.layoutDirection = View.LAYOUT_DIRECTION_LTR
-        column.addView(timeline, MATCH_PARENT, dp(176))
+        column.addView(timeline, MATCH_PARENT, idleTimelineHeight())
 
         panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -574,7 +581,7 @@ class MainActivity : AppCompatActivity() {
                 setMargins(dp(10), dp(2), dp(10), dp(4))
             })
             uiColumn.addView(pickBarView, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            uiColumn.addView(timeline, MATCH_PARENT, dp(176))
+            uiColumn.addView(timeline, MATCH_PARENT, idleTimelineHeight())
             uiColumn.addView(panelScroll, MATCH_PARENT, WRAP_CONTENT)
             uiColumn.addView(toolbar)
             uiRoot.addView(uiColumn, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
@@ -626,7 +633,7 @@ class MainActivity : AppCompatActivity() {
             layoutDirection = View.LAYOUT_DIRECTION_LTR
         }
         whole.addView(middle, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-        whole.addView(timeline, MATCH_PARENT, dp(WIDE_TIMELINE))
+        whole.addView(timeline, MATCH_PARENT, idleTimelineHeight())
         wideRoot = whole
         uiRoot.addView(whole, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         // Panels float over the left side, above the timeline, so the video does not jump when one opens
@@ -1521,10 +1528,23 @@ class MainActivity : AppCompatActivity() {
         panelScroll.layoutParams = panelScroll.layoutParams.also {
             it.height = if (height == WRAP_CONTENT || landscape) WRAP_CONTENT else minOf(height, cap)
         }
-        setTimelineHeight(dp(if (landscape) WIDE_TIMELINE else 128))
+        setTimelineHeight(if (landscape) idleTimelineHeight() else dp(128))
         panelScroll.scrollTo(0, 0)
         panelScroll.visibility = View.VISIBLE
         toolbar.visibility = View.GONE
+    }
+
+    private var timelineExpanded = false
+
+    /** Normal height of the timeline; opened up it shows six rows or more. */
+    private fun idleTimelineHeight() = dp(
+        if (landscape) (if (timelineExpanded) 190 else WIDE_TIMELINE) else (if (timelineExpanded) 320 else 176)
+    )
+
+    private fun toggleTimelineSize() {
+        timelineExpanded = !timelineExpanded
+        if (panelScroll.visibility != View.VISIBLE) setTimelineHeight(idleTimelineHeight())
+        toast(if (timelineExpanded) "تایم‌لاین باز شد" else "تایم‌لاین جمع شد")
     }
 
     /** The timeline is shorter while a panel is open, which leaves more room for the video. */
@@ -1545,7 +1565,7 @@ class MainActivity : AppCompatActivity() {
         val wasOpen = panelScroll.visibility == View.VISIBLE
         timeline.selectedKey = null
         panelCap = 0.30f
-        setTimelineHeight(dp(if (landscape) WIDE_TIMELINE else 176))
+        setTimelineHeight(idleTimelineHeight())
         panelScroll.visibility = View.GONE
         toolbar.visibility = View.VISIBLE
         editingId = null
@@ -1584,6 +1604,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun closeEffects() {
+        (getSystemService(INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
+            .hideSoftInputFromWindow(effectsSheet.windowToken, 0)
+        effectsSheet.clearFocus()
         if (landscape) {
             effectsSheet.animate().translationX(-effectsSheet.width.toFloat()).setDuration(200)
                 .withEndAction { effectsSheet.visibility = View.GONE }.start()
@@ -1807,8 +1830,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Volume of whatever is selected: a song, an overlay video, or else the current video piece. */
+    private fun lockedItem(item: Timed?): Boolean {
+        if (item?.meta?.locked != true) return false
+        toast("این لایه قفل است")
+        return true
+    }
+
     private fun volumePanel() {
         val item = selected?.let { project.find(it) }
+        if (lockedItem(item)) return
         if (item is Sound) {
             remember()
             openPanel()
@@ -1924,6 +1954,7 @@ class MainActivity : AppCompatActivity() {
     // ---------- Keyframes ----------
 
     private fun toggleItemKeyframe(item: Timed) {
+        if (lockedItem(item)) return
         if (!item.visibleAt(positionMs)) return toast("خط سفید باید روی نوار انتخاب‌شده باشد")
         val local = item.localTime(positionMs)
         val existing = item.keys.firstOrNull { abs(it.timeMs - local) <= 150 }

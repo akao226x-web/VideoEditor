@@ -102,10 +102,10 @@ object Store {
     )
 
     private fun metaJson(m: Meta) = JSONObject().put("name", m.name).put("color", m.color)
-        .put("locked", m.locked).put("hidden", m.hidden).put("group", m.group)
+        .put("locked", m.locked).put("hidden", m.hidden).put("group", m.group).put("lane", m.lane)
 
     private fun meta(o: JSONObject): Meta = o.optJSONObject("meta")?.let {
-        Meta(it.optString("name", ""), it.optInt("color"), it.optBoolean("locked"), it.optBoolean("hidden"), it.optLong("group"))
+        Meta(it.optString("name", ""), it.optInt("color"), it.optBoolean("locked"), it.optBoolean("hidden"), it.optLong("group"), it.optInt("lane", -1))
     } ?: Meta()
 
     private fun <T> list(items: List<T>, write: (T) -> JSONObject) =
