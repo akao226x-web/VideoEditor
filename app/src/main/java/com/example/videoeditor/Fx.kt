@@ -789,10 +789,10 @@ class FxLayer(context: Context) : View(context) {
         xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD)
     }
 
-    private var plain = false
+    private var plainDraw = false
 
-    fun show(picture: Bitmap?, state: FxState, time: Long, gray: ColorFilter?, plain: Boolean = false) {
-        this.plain = plain
+    fun show(picture: Bitmap?, state: FxState, time: Long, gray: ColorFilter?, plainPicture: Boolean = false) {
+        this.plainDraw = plainPicture
         this.picture = picture
         this.state = state
         this.time = time
@@ -895,7 +895,7 @@ class FxLayer(context: Context) : View(context) {
                     }
                 }
             }
-            plain -> canvas.drawBitmap(source, inner, all, paint)
+            plainDraw -> canvas.drawBitmap(source, inner, all, paint)
         }
         if (state.glow > 0f) {
             // A blurred copy: laid over softly, and its bright parts added as bloom
