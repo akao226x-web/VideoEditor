@@ -132,7 +132,8 @@ data class Clip(
     /** Volume keyframes: timeMs is source time, zoom holds the volume. */
     val volumeKeys: List<Keyframe> = emptyList(),
     /** Everything outside this shape is painted over. */
-    val cutout: Cutout? = null
+    val cutout: Cutout? = null,
+    val chroma: Chroma? = null
 ) {
     fun volumeAt(sourceMs: Long): Float = ramp(volumeKeys, sourceMs, volume)
 
@@ -346,7 +347,8 @@ data class Overlay(
     override val follow: List<Keyframe> = emptyList(),
     override val followDx: Float = 0f,
     override val followDy: Float = 0f,
-    override val meta: Meta = Meta()
+    override val meta: Meta = Meta(),
+    val chroma: Chroma? = null
 ) : Timed {
     override fun withKeys(keys: List<Keyframe>) = copy(keys = keys)
     override fun withMeta(meta: Meta) = copy(meta = meta)
@@ -378,7 +380,9 @@ data class Fx(
     override val keys: List<Keyframe> = emptyList(),
     override val meta: Meta = Meta(),
     /** A colour (aura, edge glow, rays) or, for tiles, 1 for the mirrored look. */
-    val option: Int = 0
+    val option: Int = 0,
+    /** Size of the particles, 0..1. */
+    val size: Float = 0.5f
 ) : Timed {
     override val limitMs: Long get() = Long.MAX_VALUE
     override fun withKeys(keys: List<Keyframe>) = copy(keys = keys)

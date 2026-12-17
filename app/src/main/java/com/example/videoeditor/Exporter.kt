@@ -140,6 +140,7 @@ class Exporter(private val context: Context, private val project: Project, short
         effects += Presentation.createForWidthAndHeight(
             width, height, if (project.fill) Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP else Presentation.LAYOUT_SCALE_TO_FIT
         )
+        clip.chroma?.let { effects += ChromaEffect(it, ChromaKey.load(context, it.background, maxOf(width, height))) }
         if (clip.isTransformed) effects += keyframes(clip, width.toFloat() / height)
         var swipe: BitmapOverlay? = null
         if (previous != null && clip.transition >= 9) {
@@ -323,6 +324,7 @@ class Exporter(private val context: Context, private val project: Project, short
                 }
             }
         }
+        project.effects.filter { isParticle(it.kind) && !it.meta.hidden && inRange(it) }.forEach { layers += particleLayer(it, from) }
         // One overlay effect can hold only a limited number of pictures
         for (group in layers.chunked(8)) effects += OverlayEffect(group)
     }
@@ -383,6 +385,35 @@ class Exporter(private val context: Context, private val project: Project, short
         }
     }
 
+    /** Particles are drawn at half the size into a clear picture that is laid over the frame. */
+    private fun particleLayer(fx: Fx, clipStart: Long): BitmapOverlay {
+        val hidden = StaticOverlaySettings.Builder().setAlphaScale(0f).build()
+        val shown = StaticOverlaySettings.Builder().setScale(2f, 2f).build()
+        val w = maxOf(2, width / 2)
+        val h = maxOf(2, height / 2)
+        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        return object : BitmapOverlay() {
+            private var firstUs = C.TIME_UNSET
+
+            private fun timeline(timeUs: Long): Long {
+                if (firstUs == C.TIME_UNSET) firstUs = timeUs
+                return clipStart + (timeUs - firstUs) / 1000
+            }
+
+            override fun getBitmap(presentationTimeUs: Long): Bitmap {
+                val time = timeline(presentationTimeUs)
+                if (!fx.visibleAt(time)) return empty
+                bitmap.eraseColor(0)
+                Particles.draw(canvas, w.toFloat(), h.toFloat(), fx, (time - fx.atMs) / 1000f)
+                return bitmap
+            }
+
+            override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings =
+                if (fx.visibleAt(timeline(presentationTimeUs))) shown else hidden
+        }
+    }
+
     private fun layer(item: Timed, clipStart: Long, picture: (Long) -> Bitmap): BitmapOverlay {
         val hidden = StaticOverlaySettings.Builder().setAlphaScale(0f).build()
         return object : BitmapOverlay() {
@@ -416,10 +447,13 @@ class Exporter(private val context: Context, private val project: Project, short
 
     private val videoFrames = HashMap<Long, Pair<Long, Bitmap>>()
 
+    private val chromaBacks = HashMap<Long, Bitmap>()
+
     private fun overlayPicture(overlay: Overlay, time: Long, w: Int, h: Int): Bitmap {
         if (!overlay.isVideo) {
             return stillPictures.getOrPut(overlay.id) {
-                Bitmap.createScaledBitmap(Media.picture(context, overlay.uri, maxOf(w, h)), w, h, true)
+                val still = Bitmap.createScaledBitmap(Media.picture(context, overlay.uri, maxOf(w, h)), w, h, true)
+                overlay.chroma?.let { ChromaKey.apply(still, it, ChromaKey.load(context, it.background, maxOf(w, h))) } ?: still
             }
         }
         // Reading single frames is slow, so the small video runs at 15 pictures a second
@@ -429,7 +463,11 @@ class Exporter(private val context: Context, private val project: Project, short
             MediaMetadataRetriever().apply { setDataSource(context, overlay.uri) }
         }
         val frame = Media.frame(retriever, step * 66, w, h) ?: videoFrames[overlay.id]?.second ?: empty
-        videoFrames[overlay.id] = step to frame
-        return frame
+        val keyed = overlay.chroma?.takeIf { frame !== empty }?.let {
+            val back = chromaBacks.getOrPut(overlay.id) { ChromaKey.load(context, it.background, maxOf(w, h)) ?: empty }
+            ChromaKey.apply(frame, it, back.takeIf { b -> b !== empty })
+        } ?: frame
+        videoFrames[overlay.id] = step to keyed
+        return keyed
     }
 }

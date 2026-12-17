@@ -215,6 +215,17 @@ class MainActivity : AppCompatActivity() {
         registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             if (uri != null) addOverlay(uri, true) else pendingFollow = null
         }
+    private val chromaBackPicker =
+        registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+            if (uri != null) {
+                val copy = Media.import(this, uri)
+                if (copy == null) toast("عکس خوانده نشد")
+                else {
+                    editChroma { (it ?: Chroma()).copy(background = copy) }
+                    chromaPanel(false)
+                }
+            }
+        }
     private val musicPicker =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) addSound(uri)
@@ -1228,6 +1239,7 @@ class MainActivity : AppCompatActivity() {
         tool(R.drawable.ic_effect, "افکت", true) { openEffects() }
         tool(R.drawable.ic_speed, "سرعت", true) { speedPanel() }
         tool(R.drawable.ic_cutout, "حذف بک‌گراند", true) { cutoutTool() }
+        tool(R.drawable.ic_chroma, "حذف رنگ", true) { chromaPanel() }
         tool(R.drawable.ic_target, "تعقیب سوژه", true) { enterPick(1) }
         tool(R.drawable.ic_rotate, "چرخش", true) { editClip { it.copy(rotation = (it.rotation + 90) % 360) } }
         tool(R.drawable.ic_reset, "اندازه اول", true) { editClip { it.copy(keyframes = emptyList(), base = Keyframe(0)) } }
@@ -1282,6 +1294,7 @@ class MainActivity : AppCompatActivity() {
             "نور و فلاش" to listOf(FX_LEAK, FX_STROBE),
             "قدیمی" to listOf(FX_VHS, FX_GRAIN),
             "لرزش و حرکت" to listOf(FX_SHAKE, FX_QUAKE, FX_HAND, FX_HIT, FX_VELOCITY),
+            "ذرات" to listOf(FX_LIGHT, FX_FIRE, FX_SMOKE, FX_LIGHTNING, FX_ENERGY, FX_FLOAT),
             "تاری" to listOf(FX_RADIAL, FX_DIRECTIONAL),
             "اعوجاج" to listOf(FX_GLITCH, FX_RGB, FX_DISPLACE, FX_MIRROR, FX_PIXEL)
         )
@@ -1701,7 +1714,7 @@ class MainActivity : AppCompatActivity() {
         closeEffects()
         if (currentIndex() == null) return
         val (at, end) = newSpan()
-        val fx = Fx(newId(), kind, at, end)
+        val fx = Fx(newId(), kind, at, end, option = if (isParticle(kind)) particleColor(kind) else 0)
         change(project.add(fx))
         fxPanel(fx.id)
     }
@@ -1715,8 +1728,8 @@ class MainActivity : AppCompatActivity() {
         selected = id
         timeline.selected = id
         remember()
-        val hasColor = fx.kind == FX_AURA || fx.kind == FX_EDGE || fx.kind == FX_RAYS
-        openPanel(dp(if (hasColor || fx.kind == FX_TILES) 270 else 210))
+        val hasColor = fx.kind == FX_AURA || fx.kind == FX_EDGE || fx.kind == FX_RAYS || isParticle(fx.kind)
+        openPanel(dp(if (isParticle(fx.kind)) 340 else if (hasColor || fx.kind == FX_TILES) 270 else 210))
         fun edit(change: (Fx) -> Fx) {
             val current = project.find(id) as? Fx ?: return
             project = project.replace(change(current))
@@ -1737,7 +1750,7 @@ class MainActivity : AppCompatActivity() {
         panel.addView(actions)
         panel.addView(label(FX_NAMES[fx.kind]))
         val shownPower = if (fx.visibleAt(positionMs)) fx.intensityAt(positionMs) else fx.intensity
-        slider("شدت", 0, 100, (shownPower * 100).roundToInt()) { v ->
+        slider(if (isParticle(fx.kind)) "تعداد" else "شدت", 0, 100, (shownPower * 100).roundToInt()) { v ->
             edit {
                 if (it.keys.isEmpty() || !it.visibleAt(positionMs)) it.copy(intensity = v / 100f)
                 else it.keyed(Keyframe(0, zoom = v / 100f), positionMs) as Fx
@@ -1745,10 +1758,13 @@ class MainActivity : AppCompatActivity() {
         }
         if (fx.kind == FX_SHAKE || fx.kind == FX_GLITCH || fx.kind == FX_DISPLACE || fx.kind == FX_DIRECTIONAL || fx.kind == FX_VELOCITY ||
             fx.kind == FX_STROBE || fx.kind == FX_LEAK || fx.kind == FX_ZOOM_IN || fx.kind == FX_ZOOM_OUT ||
-            fx.kind == FX_QUAKE || fx.kind == FX_HAND || fx.kind == FX_HIT
+            fx.kind == FX_QUAKE || fx.kind == FX_HAND || fx.kind == FX_HIT || isParticle(fx.kind)
         ) {
             val name = if (fx.kind == FX_DIRECTIONAL) "زاویه" else "سرعت"
             slider(name, 0, 100, (fx.speed * 100).roundToInt()) { v -> edit { it.copy(speed = v / 100f) } }
+        }
+        if (isParticle(fx.kind)) {
+            slider("اندازه", 0, 100, (fx.size * 100).roundToInt()) { v -> edit { it.copy(size = v / 100f) } }
         }
         if (hasColor) {
             panel.addView(label("رنگ"))
@@ -2510,9 +2526,89 @@ class MainActivity : AppCompatActivity() {
                 Store.save(this, project)
                 textPanel(layer.id)
             }
+            .setNeutralButton("قالب‌ها") { _, _ ->
+                templateDialog(old?.id, input.text.toString().trim().ifEmpty { old?.content ?: "متن شما" })
+            }
             .setNegativeButton("انصراف") { _, _ -> pendingFollow = null }
             .setOnCancelListener { pendingFollow = null }
             .show()
+    }
+
+    /** Full screen list of ready-made text looks. Chosen for a new text it creates it; for an existing text it restyles it. */
+    private fun templateDialog(id: Long?, content: String) {
+        val dialog = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val page = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(INK)
+            setPadding(dp(14), dp(16), dp(14), dp(16))
+        }
+        val bar = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        bar.addView(TextView(this).apply {
+            text = "قالب‌های متن"
+            setTextColor(Color.WHITE)
+            textSize = 20f
+            typeface = Typeface.DEFAULT_BOLD
+        }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        bar.addView(button("بستن") { dialog.dismiss() })
+        page.addView(bar)
+        val sample = TextLayer(content.take(16), 0, 0, 1000, size = 56f)
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        for (category in TextTemplates.categories) {
+            body.addView(TextView(this).apply {
+                text = category
+                setTextColor(ACCENT)
+                textSize = 15f
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding(dp(2), dp(16), 0, dp(8))
+            })
+            val row = LinearLayout(this)
+            for (template in TextTemplates.all.filter { it.category == category }) {
+                val picture = TextRender.bitmap(this, template.make(sample), 400)
+                val cell = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    setPadding(dp(4), 0, dp(4), 0)
+                }
+                cell.addView(ImageView(this).apply {
+                    setImageBitmap(picture)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    setPadding(dp(8), dp(8), dp(8), dp(8))
+                    background = rounded(0xFF68708A.toInt(), 14)
+                }, LinearLayout.LayoutParams(dp(132), dp(92)))
+                cell.addView(TextView(this).apply {
+                    text = template.name
+                    setTextColor(0xFFC9B8E8.toInt())
+                    textSize = 12f
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(4), 0, 0)
+                })
+                cell.setOnClickListener {
+                    dialog.dismiss()
+                    remember()
+                    val layer = if (id != null) {
+                        template.make(project.texts.find { it.id == id } ?: return@setOnClickListener)
+                    } else {
+                        val (at, end) = newSpan()
+                        withFollow(
+                            template.make(TextLayer(content, newId(), at, end, y = 0.82f - (project.texts.size % 6) * 0.12f))
+                        ) as TextLayer
+                    }
+                    project = if (id == null) project.add(layer) else project.replace(layer)
+                    timeline.project = project
+                    Store.save(this, project)
+                    textPanel(layer.id)
+                    playRange(layer.atMs, minOf(layer.endMs, layer.atMs + 2500))
+                }
+                row.addView(cell)
+            }
+            body.addView(HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(row)
+            })
+        }
+        page.addView(ScrollView(this).apply { addView(body) }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        dialog.setContentView(page)
+        dialog.show()
     }
 
     /** A new layer that is to follow the subject gets its place and time from the track. */
@@ -2608,6 +2704,7 @@ class MainActivity : AppCompatActivity() {
             closePanel()
             select(null)
         })
+        actions.addSpaced(button("قالب‌ها") { closePanel(); templateDialog(id, layer.content) })
         actions.addSpaced(button("ویرایش متن") { closePanel(); textDialog(id) })
         actions.addSpaced(button("حذف متن") {
             project = project.remove(id)
@@ -3071,6 +3168,87 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ---------- Choosing a subject, removing the background ----------
+
+    private var chromaTarget: Long? = null
+    private var chromaBack: Pair<Uri?, Bitmap?>? = null
+
+    private fun currentChroma(): Chroma? {
+        val overlay = chromaTarget?.let { project.find(it) } as? Overlay
+        return if (overlay != null) overlay.chroma else currentIndex()?.let { project.clips[it].chroma }
+    }
+
+    private fun editChroma(edit: (Chroma?) -> Chroma?) {
+        val overlay = chromaTarget?.let { project.find(it) } as? Overlay
+        if (overlay != null) {
+            project = project.copy(overlays = project.overlays.map { if (it.id == overlay.id) it.copy(chroma = edit(it.chroma)) else it })
+        } else {
+            val index = currentIndex() ?: return
+            replaceClip(index, project.clips[index].copy(chroma = edit(project.clips[index].chroma)))
+        }
+        updatePreview()
+    }
+
+    /** Background removal for the chosen photo / added video, or else for the main video piece under the white line. */
+    private fun chromaPanel(first: Boolean = true) {
+        if (first) {
+            val picked = selected?.let { project.find(it) }
+            if (picked != null && picked !is Overlay) return toast("یک ویدیو یا عکس را انتخاب کن")
+            if (lockedItem(picked)) return
+            chromaTarget = (picked as? Overlay)?.id
+            if (chromaTarget == null && currentIndex() == null) return toast("اول یک ویدیو اضافه کن")
+            remember()
+            if (currentChroma() == null) editChroma { Chroma() }
+        }
+        val chroma = currentChroma() ?: return
+        openPanel(dp(340), 0.5f)
+        panel.addView(label("رنگی که حذف می‌شود"))
+        val palette = listOf(0xFF00B140, 0xFF00FF00, 0xFF0047BB, 0xFF00A0FF, 0xFFFFFFFF, 0xFF000000, 0xFFFF0000, 0xFFFF00FF, 0xFFFFE000)
+        strip(palette.map { c ->
+            swatch(c.toInt()) {
+                editChroma { (it ?: Chroma()).copy(color = c.toInt()) }
+                chromaPanel(false)
+            }
+        })
+        val hsv = FloatArray(3)
+        Color.colorToHSV(chroma.color, hsv)
+        slider("طیف رنگ", 0, 359, hsv[0].roundToInt(), onRelease = { chromaPanel(false) }) { v ->
+            editChroma { (it ?: Chroma()).copy(color = Color.HSVToColor(floatArrayOf(v.toFloat(), 0.9f, 0.8f))) }
+        }
+        slider("محدوده رنگ", 0, 100, (chroma.tolerance * 100).roundToInt()) { v ->
+            editChroma { (it ?: Chroma()).copy(tolerance = v / 100f) }
+        }
+        slider("نرمی لبه", 0, 100, (chroma.softness * 100).roundToInt()) { v ->
+            editChroma { (it ?: Chroma()).copy(softness = v / 100f) }
+        }
+        panel.addView(label("جایگزین"))
+        val row = mutableListOf<View>(
+            button(if (chroma.background == null) "انتخاب عکس" else "عوض کردن عکس") {
+                chromaBackPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            }
+        )
+        if (chroma.background != null) row += button("بدون عکس") {
+            editChroma { it?.copy(background = null) }
+            chromaPanel(false)
+        }
+        row += button("خاموش کردن") {
+            editChroma { null }
+            closePanel()
+            refresh()
+        }
+        strip(row)
+        panel.addView(button("تأیید ✓", primary = true) {
+            closePanel()
+            refresh()
+        })
+    }
+
+    /** The preview of a keyed main video: the half size picture is keyed here and drawn over the video. */
+    private fun keyedPreview(picture: Bitmap, chroma: Chroma): Bitmap {
+        val cached = chromaBack
+        val back = if (cached != null && cached.first == chroma.background) cached.second
+        else ChromaKey.load(this, chroma.background, 720).also { chromaBack = chroma.background to it }
+        return ChromaKey.apply(picture, chroma, back ?: Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLACK) })
+    }
 
     private fun cutoutTool() {
         val index = currentIndex() ?: return
@@ -3576,6 +3754,7 @@ class MainActivity : AppCompatActivity() {
         vignette.speedLines = state.speedLines
         vignette.leak = state.leak
         vignette.leakPos = state.leakAt(positionMs)
+        vignette.setParticles(project.effects.filter { isParticle(it.kind) && !it.meta.hidden && it.visibleAt(positionMs) }, positionMs)
 
         val clip = project.clips[project.indexAt(positionMs)]
         val move = clip.transformAt(sourceTime(project.indexAt(positionMs)))
@@ -3592,14 +3771,16 @@ class MainActivity : AppCompatActivity() {
         resize(fxLayer, size.width, size.height)
         fxLayer.rotation = texture.rotation
         var picture: Bitmap? = null
-        if (state.needsPicture && texture.isAvailable && size.width > 8) {
+        val chroma = clip.chroma
+        if ((state.needsPicture || chroma != null) && texture.isAvailable && size.width > 8) {
             val w = maxOf(2, size.width / 2)
             val h = maxOf(2, size.height / 2)
             val reuse = fxPicture?.takeIf { it.width == w && it.height == h }
                 ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { fxPicture = it }
             picture = texture.getBitmap(reuse)
+            if (chroma != null && picture != null) picture = keyedPreview(picture, chroma)
         }
-        fxLayer.show(picture, state, positionMs, grayFilter)
+        fxLayer.show(picture, state, positionMs, grayFilter, chroma != null)
     }
 
     /** The look of the cut that is running now, if it is one of the newer kinds. */
@@ -3730,7 +3911,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Overlay videos are previewed as a series of still frames. */
     private fun loadPicture(overlay: Overlay, holder: LayerView) {
-        val step = if (overlay.isVideo) (overlay.fromMs + positionMs - overlay.atMs).coerceAtLeast(0) / 200 else 0
+        val step = (if (overlay.isVideo) (overlay.fromMs + positionMs - overlay.atMs).coerceAtLeast(0) / 200 else 0L) to overlay.chroma
         if (holder.drawn == step || holder.wanted != null) return
         holder.wanted = step
         frameLoader.execute {
@@ -3739,9 +3920,11 @@ class MainActivity : AppCompatActivity() {
                     val retriever = retrievers.getOrPut(overlay.id) {
                         MediaMetadataRetriever().apply { setDataSource(this@MainActivity, overlay.uri) }
                     }
-                    Media.frame(retriever, step * 200, 360, 360)
+                    Media.frame(retriever, step.first * 200, 360, 360)
                 } else Media.picture(this, overlay.uri, 720)
-            }.getOrNull()
+            }.getOrNull()?.let { raw ->
+                overlay.chroma?.let { ChromaKey.apply(raw, it, ChromaKey.load(this, it.background, 720)) } ?: raw
+            }
             handler.post {
                 holder.wanted = null
                 holder.drawn = step

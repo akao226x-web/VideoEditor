@@ -407,6 +407,10 @@ class Card(
                     val fade = kotlin.math.exp(-((phase * 3f) % 1f) * 7f)
                     scene(fade * kotlin.math.cos(phase * 120f) * side / 6, fade * sin(phase * 95f) * side / 8, sky, sun, hill)
                 }
+                in FX_LIGHT..FX_FLOAT -> {
+                    scene(0f, 0f, Color.rgb(18, 14, 36), Color.rgb(40, 30, 70), Color.rgb(12, 10, 24))
+                    Particles.draw(canvas, side, side, Fx(0, kind, 0, 1000, 0.35f, 0.5f, option = particleColor(kind)), phase * 6f + 1f)
+                }
                 FX_HOT -> scene(0f, 0f, Color.rgb(230, 90, 40), Color.rgb(255, 235, 90), Color.rgb(150, 30, 30))
                 FX_SORT -> {
                     scene(0f, 0f, sky, sun, hill)

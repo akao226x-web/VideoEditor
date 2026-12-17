@@ -141,6 +141,7 @@ object Store {
                         .put("track", keys(it.track)).put("maskId", it.maskId ?: JSONObject.NULL)
                         .put("maskFrom", it.maskFrom).put("maskTo", it.maskTo)
                 } ?: JSONObject.NULL)
+                .put("chroma", chromaJson(c.chroma))
         }
         val sounds = list(project.sounds) {
             JSONObject().put("id", it.id).put("uri", it.uri.toString()).put("limit", it.limitMs)
@@ -175,17 +176,28 @@ object Store {
                 .put("volKeys", keys(it.volumeKeys))
                 .put("follow", keys(it.follow)).put("followDx", it.followDx.toDouble())
                 .put("followDy", it.followDy.toDouble()).put("meta", metaJson(it.meta))
+                .put("chroma", chromaJson(it.chroma))
         }
         val effects = list(project.effects) {
             JSONObject().put("id", it.id).put("kind", it.kind).put("at", it.atMs).put("end", it.endMs)
                 .put("intensity", it.intensity.toDouble()).put("speed", it.speed.toDouble()).put("from", it.fromMs)
-                .put("keys", keys(it.keys)).put("meta", metaJson(it.meta)).put("option", it.option)
+                .put("keys", keys(it.keys)).put("meta", metaJson(it.meta)).put("option", it.option).put("psize", it.size.toDouble())
         }
         val json = JSONObject().put("effects", effects).put("aspect", project.aspect).put("fill", project.fill).put("clips", clips).put("sounds", sounds)
             .put("texts", texts).put("overlays", overlays)
         val id = currentId(context) ?: return
         prefs(context).edit().putString("json_$id", json.toString()).apply()
         writeIndex(context, list(context).map { if (it.id == id) it.copy(modified = System.currentTimeMillis()) else it })
+    }
+
+    private fun chromaJson(c: Chroma?): Any = c?.let {
+        JSONObject().put("color", it.color).put("tol", it.tolerance.toDouble()).put("soft", it.softness.toDouble())
+            .put("bg", it.background?.toString() ?: "")
+    } ?: JSONObject.NULL
+
+    private fun chromaOf(o: JSONObject?): Chroma? = o?.let {
+        Chroma(it.getInt("color"), it.optDouble("tol", 0.4).toFloat(), it.optDouble("soft", 0.3).toFloat(),
+            it.optString("bg").takeIf { s -> s.isNotEmpty() }?.let { s -> Uri.parse(s) })
     }
 
     private fun parse(text: String): Project = runCatching {
@@ -204,7 +216,8 @@ object Store {
                     Cutout((0 until pts.length()).map { pts.getDouble(it).toFloat() }, c.getInt("color"), keys(c, "track"),
                         c.optString("maskId").takeIf { id -> id.isNotEmpty() && id != "null" }, c.optLong("maskFrom"), c.optLong("maskTo")
                     )
-                }
+                },
+                chromaOf(o.optJSONObject("chroma"))
             )
         }
         val videoMs = clips.sumOf { it.lengthMs }
@@ -248,13 +261,14 @@ object Store {
                 it.getBoolean("sound"), it.getInt("width"), it.getInt("height"), it.getLong("limit"),
                 it.getLong("at"), it.getLong("end"), it.getLong("from"),
                 it.float("x"), it.float("y"), it.float("scale"), it.float("volume"), keys(it, old = Ease.HOLD), keys(it, "volKeys"),
-                keys(it, "follow"), it.optDouble("followDx", 0.0).toFloat(), it.optDouble("followDy", 0.0).toFloat(), meta(it)
+                keys(it, "follow"), it.optDouble("followDx", 0.0).toFloat(), it.optDouble("followDy", 0.0).toFloat(), meta(it),
+                chromaOf(it.optJSONObject("chroma"))
             )
         }
         var effects = read(json, "effects") {
             Fx(
                 it.getLong("id"), it.getInt("kind"), it.getLong("at"), it.getLong("end"),
-                it.float("intensity"), it.float("speed"), it.getLong("from"), keys(it), meta(it), it.optInt("option")
+                it.float("intensity"), it.float("speed"), it.getLong("from"), keys(it), meta(it), it.optInt("option"), it.optDouble("psize", 0.5).toFloat()
             )
         }
         // Black and white used to belong to a clip; it is now an effect on the timeline

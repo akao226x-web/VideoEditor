@@ -64,7 +64,8 @@ val FX_NAMES = listOf(
     "قدیمی", "سرد", "گرم", "درام", "VHS", "فلاش", "موزاییک", "آینه", "دانه فیلم", "نشت نور",
     "اختلال دیجیتال", "نوار VHS", "پیکسل‌سورت", "پرتو نور", "عمق میدان", "خطوط سرعت", "فریم ضربه",
     "هاله‌ی انرژی", "ماندگاری تصویر", "درخشش لبه", "موشن بلور", "کلون", "رنگ داغ", "کاشی",
-    "زوم‌این", "زوم‌اوت", "لرزش زلزله", "لرزش دست", "لرزش ضربه"
+    "زوم‌این", "زوم‌اوت", "لرزش زلزله", "لرزش دست", "لرزش ضربه",
+    "ذرات نور", "آتش", "دود", "برق", "انرژی", "ذرات شناور"
 )
 
 /** English names too, so the search finds an effect by either. */
@@ -73,7 +74,9 @@ val FX_ALIASES = mapOf(
     FX_DOF to "depth of field dof", FX_LINES to "speed lines", FX_IMPACT to "impact frame", FX_AURA to "aura",
     FX_GHOST to "afterimage", FX_EDGE to "edge glow", FX_MBLUR to "motion blur", FX_COPIES to "clone",
     FX_HOT to "hot color", FX_TILES to "tiles mirror", FX_ZOOM_IN to "zoom in", FX_ZOOM_OUT to "zoom out",
-    FX_QUAKE to "earthquake shake", FX_HAND to "handheld shake", FX_HIT to "hit shake impact"
+    FX_QUAKE to "earthquake shake", FX_HAND to "handheld shake", FX_HIT to "hit shake impact",
+    FX_LIGHT to "light particles sparkle", FX_FIRE to "fire flame", FX_SMOKE to "smoke", FX_LIGHTNING to "lightning thunder",
+    FX_ENERGY to "energy", FX_FLOAT to "floating particles bokeh"
 )
 
 /** Colours the person can pick for the aura, the edge glow and the rays. */
@@ -786,7 +789,10 @@ class FxLayer(context: Context) : View(context) {
         xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD)
     }
 
-    fun show(picture: Bitmap?, state: FxState, time: Long, gray: ColorFilter?) {
+    private var plain = false
+
+    fun show(picture: Bitmap?, state: FxState, time: Long, gray: ColorFilter?, plain: Boolean = false) {
+        this.plain = plain
         this.picture = picture
         this.state = state
         this.time = time
@@ -889,6 +895,7 @@ class FxLayer(context: Context) : View(context) {
                     }
                 }
             }
+            plain -> canvas.drawBitmap(source, inner, all, paint)
         }
         if (state.glow > 0f) {
             // A blurred copy: laid over softly, and its bright parts added as bloom
@@ -1072,6 +1079,17 @@ class VignetteView(context: Context) : View(context) {
         set(value) { if (field != value) { field = value; invalidate() } }
     var leakPos = 0f
         set(value) { if (field != value) { field = value; if (leak > 0f) invalidate() } }
+    var particles: List<Fx> = emptyList()
+        private set
+    private var particleTime = 0L
+
+    fun setParticles(list: List<Fx>, time: Long) {
+        if (list.isEmpty() && particles.isEmpty()) return
+        particles = list
+        particleTime = time
+        invalidate()
+    }
+
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val noise: BitmapShader by lazy {
         val random = Random(7)
@@ -1113,6 +1131,7 @@ class VignetteView(context: Context) : View(context) {
             canvas.drawRect(0f, 0f, w, h, paint)
             paint.xfermode = null
         }
+        for (fx in particles) Particles.draw(canvas, w, h, fx, (particleTime - fx.atMs) / 1000f)
         if (speedLines > 0f) {
             val random = Random((grainSeed / 3).toInt())
             paint.shader = null
