@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.*
 import android.media.MediaMetadataRetriever
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.pow
@@ -250,7 +251,7 @@ object Transitions {
         "بدون", "کشیدن به بالا", "کشیدن به پایین", "کشیدن به چپ", "کشیدن به راست",
         "بلور سوایپ", "لرزش", "چرخش", "گلیچ",
         "محو", "زوم‌این", "زوم‌اوت", "فلش سفید", "چرخش‌محو", "پاپ", "ورق‌زدن", "مارپیچ", "مورب", "سیاه‌شدن",
-        "وایپ چپ", "وایپ راست", "وایپ بالا", "وایپ پایین"
+        "وایپ چپ", "وایپ راست", "وایپ بالا", "وایپ پایین", "فلش و لرزش"
     )
 
     /** How both pictures of a cut look at one moment, for the cuts from kind 9 on. Rotation is clockwise degrees. */
@@ -304,6 +305,20 @@ object Transitions {
             20 -> Look(newDx = 1 - p, oldDx = -p)
             21 -> Look(newDy = 1 - p, oldDy = -p)
             22 -> Look(newDy = -(1 - p), oldDy = p)
+            // A shaking, zooming picture runs into a white flash, and the new one settles out of the shake
+            23 -> {
+                val flash = (1 - abs(2 * p - 1)).pow(0.7f)
+                val shake = (1 - abs(2 * p - 1)) * 0.035f
+                val sx = kotlin.math.sin(p * 95f) * shake
+                val sy = kotlin.math.cos(p * 83f) * shake
+                val grow = 1 + 0.3f * p
+                val settle = 1 + 0.3f * (1 - p)
+                Look(
+                    newScaleX = settle, newScaleY = settle, newDx = sx, newDy = sy,
+                    oldScaleX = grow, oldScaleY = grow, oldDx = sx, oldDy = sy,
+                    oldAlpha = if (p < 0.5f) 1f else 0f, cover = flash, coverWhite = true
+                )
+            }
             else -> Look()
         }
     }

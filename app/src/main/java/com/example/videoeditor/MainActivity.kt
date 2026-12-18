@@ -2491,7 +2491,7 @@ class MainActivity : AppCompatActivity() {
         val holder = FrameLayout(this)
         fun showTransitions(query: String) {
             holder.removeAllViews()
-            val kinds = Transitions.names.indices.filter { query.isBlank() || Transitions.names[it].contains(query.trim()) }
+            val kinds = Transitions.names.indices.filter { it !in 1..4 }.filter { query.isBlank() || Transitions.names[it].contains(query.trim()) }
             val views = kinds.map { kind ->
                 Card(this, Transitions.names[kind].removePrefix("کشیدن به "), Card.transition(kind)).apply {
                     chosen = kind == project.clips[index].transition
