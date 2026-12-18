@@ -1301,7 +1301,7 @@ class MainActivity : AppCompatActivity() {
             "نور و فلاش" to listOf(FX_LEAK, FX_STROBE),
             "قدیمی" to listOf(FX_VHS, FX_GRAIN),
             "لرزش و حرکت" to listOf(FX_SHAKE, FX_QUAKE, FX_HAND, FX_HIT, FX_VELOCITY),
-            "ذرات" to listOf(FX_LIGHT, FX_FIRE, FX_SMOKE, FX_LIGHTNING, FX_ENERGY, FX_FLOAT),
+            "ذرات" to listOf(FX_LIGHT, FX_SMOKE, FX_LIGHTNING, FX_ENERGY, FX_FLOAT),
             "تاری" to listOf(FX_RADIAL, FX_DIRECTIONAL),
             "اعوجاج" to listOf(FX_GLITCH, FX_RGB, FX_DISPLACE, FX_MIRROR, FX_PIXEL)
         )
@@ -2702,26 +2702,153 @@ class MainActivity : AppCompatActivity() {
         setOnClickListener { action() }
     }
 
+    private var textSub = 0
+    private var textEffectCat = 0
+    private val textSamples = HashMap<String, Bitmap>()
+
+    private fun sample(key: String, layer: TextLayer) = textSamples.getOrPut(key) { TextRender.bitmap(this, layer, 360) }
+
+    /** A small rounded picture with a name under it; the chosen one has a bright border. */
+    private fun textTile(picture: Bitmap?, caption: String, on: Boolean, none: Boolean = false, action: () -> Unit): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        val face: View = if (none) TextView(this).apply {
+            text = "⊘"
+            textSize = 26f
+            setTextColor(0xFFC9B8E8.toInt())
+            gravity = Gravity.CENTER
+        } else ImageView(this).apply {
+            setImageBitmap(picture)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+        }
+        face.background = GradientDrawable().apply {
+            cornerRadius = dp(10).toFloat()
+            setColor(0xFF2A2236.toInt())
+            if (on) setStroke(dp(2), 0xFF3DE0D0.toInt())
+        }
+        box.addView(face, LinearLayout.LayoutParams(MATCH_PARENT, dp(58)))
+        box.addView(TextView(this).apply {
+            text = caption
+            textSize = 10f
+            maxLines = 1
+            setTextColor(if (on) Color.WHITE else 0xFFB9AED0.toInt())
+            gravity = Gravity.CENTER
+            setPadding(0, dp(2), 0, 0)
+        })
+        box.setOnClickListener { action() }
+        return box
+    }
+
+    private fun grid(views: List<View>, columns: Int = 4) {
+        for (rowViews in views.chunked(columns)) {
+            val row = LinearLayout(this)
+            for (view in rowViews) {
+                row.addView(view, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
+            }
+            repeat(columns - rowViews.size) { row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)) }
+            panel.addView(row)
+        }
+    }
+
+    private fun mainTab(name: String, on: Boolean, action: () -> Unit): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(12), dp(4), dp(12), 0)
+            setOnClickListener { action() }
+        }
+        box.addView(TextView(this).apply {
+            text = name
+            textSize = 15f
+            typeface = if (on) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            setTextColor(if (on) Color.WHITE else 0xFF9C93B3.toInt())
+            setPadding(0, dp(4), 0, dp(4))
+        })
+        box.addView(View(this).apply { setBackgroundColor(if (on) 0xFF3DE0D0.toInt() else 0) }, LinearLayout.LayoutParams(dp(24), dp(3)))
+        return box
+    }
+
     private fun textTabs(id: Long) {
         val layer = project.texts.find { it.id == id } ?: return
-        openPanel(dp(280))
+        openPanel(dp(440), 0.68f)
         editingId = id
-        val actions = LinearLayout(this)
-        actions.addSpaced(button("تأیید ✓", primary = true) {
+        // The text itself is written right here, then the tabs change how it looks
+        val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        val input = EditText(this).apply {
+            setText(layer.content)
+            setTextColor(Color.WHITE)
+            setHintTextColor(0xFF9C93B3.toInt())
+            hint = "متن را بنویس"
+            textSize = 15f
+            maxLines = 3
+            background = rounded(0xFF2A2236.toInt(), 10)
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: android.text.Editable?) {
+                    val now = s.toString()
+                    if (project.texts.find { it.id == id }?.content != now) editText { it.copy(content = now.ifEmpty { " " }) }
+                }
+            })
+        }
+        top.addView(input, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(6) })
+        top.addView(button("✓", primary = true) {
             closePanel()
             select(null)
         })
-        actions.addSpaced(button("قالب‌ها") { closePanel(); templateDialog(id, layer.content) })
-        actions.addSpaced(button("ویرایش متن") { closePanel(); textDialog(id) })
-        actions.addSpaced(button("حذف متن") {
+        top.addView(button("حذف") {
             project = project.remove(id)
             closePanel()
             select(null)
             refresh()
-        })
-        panel.addView(actions)
-        strip(TEXT_TABS.mapIndexed { i, name -> tabChip(name, i == textTab) { textTab = i; textTabs(id) } })
+        }.apply { setTextColor(0xFFFF6B88.toInt()) })
+        panel.addView(top, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(6) })
+        strip(TEXT_MAIN.mapIndexed { i, name -> mainTab(name, i == textTab) { textTab = i; textSub = 0; textTabs(id) } })
+        val base = TextLayer("متن", 0, 0, 1000, size = 52f)
         when (textTab) {
+            0 -> grid(
+                listOf(textTile(null, "بدون", false, none = true) { editText { TextTemplates.plain(it) }; textTabs(id) }) +
+                    STYLES.map { (name, style) ->
+                        textTile(sample("style$name", style(base)), name, style(layer) == layer) { editText(style); textTabs(id) }
+                    }
+            )
+            1 -> {
+                val cats = listOf("همه") + TextTemplates.categories
+                strip(cats.mapIndexed { i, name -> tabChip(name, i == textEffectCat) { textEffectCat = i; textTabs(id) } })
+                val list = if (textEffectCat == 0) TextTemplates.all else TextTemplates.all.filter { it.category == cats[textEffectCat] }
+                grid(
+                    listOf(textTile(null, "بدون", false, none = true) { editText { TextTemplates.plain(it) }; textTabs(id) }) +
+                        list.map { t ->
+                            textTile(sample("tpl${t.name}", t.make(base)), t.name, t.make(layer) == layer) {
+                                editText { t.make(it) }
+                                textTabs(id)
+                                val now = project.texts.find { it.id == id }
+                                if (now != null) playRange(now.atMs, minOf(now.endMs, now.atMs + 2500))
+                            }
+                        }
+                )
+            }
+            2 -> grid(
+                TextRender.fontNames.mapIndexed { i, name ->
+                    textTile(sample("font$i", base.copy(font = i)), name, layer.font == i) { editText { it.copy(font = i) }; textTabs(id) }
+                },
+                3
+            )
+            else -> {
+                val subs = if (textTab == 3) listOf("ورود", "خروج", "حرکت") else listOf("اندازه", "رنگ", "حاشیه", "بک‌گراند", "سایه")
+                strip(subs.mapIndexed { i, name -> tabChip(name, i == textSub) { textSub = i; textTabs(id) } })
+                legacyTab(id, layer, if (textTab == 3) 7 + textSub else textSub)
+            }
+        }
+        updatePreview()
+    }
+
+    private fun legacyTab(id: Long, layer: TextLayer, legacy: Int) {
+        when (legacy) {
             0 -> {
                 slider("اندازه", 24, 220, layer.size.roundToInt()) { v -> editText { it.copy(size = v.toFloat()) } }
             }
@@ -2771,7 +2898,7 @@ class MainActivity : AppCompatActivity() {
                     button(name) { editText { it.copy(font = i) } }.apply { typeface = TextRender.typeface(this@MainActivity, i) }
                 })
             }
-            7, 8 -> animationTab(id, textTab == 8, layer)
+            7, 8 -> animationTab(id, legacy == 8, layer)
             else -> {
                 cards(TextMotion.names, layer.motion, { if (it == 0) Card.none() else Card.textMotion(it) }) { k ->
                     editText { it.copy(motion = k) }
@@ -4317,6 +4444,7 @@ class MainActivity : AppCompatActivity() {
         )
         val VIOLET = 0xFF8E5CFF.toInt()
         val RED = 0xFFFF3B5C.toInt()
+        val TEXT_MAIN = listOf("استایل", "افکت", "فونت", "انیمیشن", "تنظیمات")
         val TEXT_TABS = listOf("اندازه", "رنگ", "حاشیه", "بک‌گراند", "سایه", "استایل", "فونت", "ورود", "خروج", "افکت")
         val ACCENT = 0xFFC9A6FF.toInt()
         val INK = 0xFF07050B.toInt()

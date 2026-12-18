@@ -49,10 +49,12 @@ object TextTemplates {
         tpl("عنوان", "عنوان بنفش") { it.copy(color = white, background = 0xFF7C4DFF.toInt(), bgRadius = 0.15f, bgPadding = 0.35f, font = 1, animIn = 2, inMs = 500, animOut = 3) },
         tpl("عنوان", "کپسول مشکی") { it.copy(color = white, background = black, bgRadius = 1f, bgPadding = 0.4f, shadow = 0xFFB388FF.toInt(), shadowBlur = 0.4f, shadowX = 0f, shadowY = 0f, font = 0, animIn = 6) },
         tpl("عنوان", "برچسب") { it.copy(color = 0xFF07090D.toInt(), background = white, bgRadius = 1f, bgPadding = 0.4f, shadow = 0x88000000.toInt(), shadowBlur = 0.3f, shadowX = 0f, shadowY = 0.1f, font = 2, animIn = 7) },
-        tpl("آتشین", "آتش") { it.copy(color = 0xFFFFB300.toInt(), stroke = 0xFFD84315.toInt(), strokeWidth = 0.18f, glow = true, font = 1, animIn = 7, motion = 4, motionPower = 0.2f) },
         tpl("آتشین", "یخی") { it.copy(color = 0xFFB3E5FC.toInt(), stroke = 0xFF0277BD.toInt(), strokeWidth = 0.16f, glow = true, font = 1, animIn = 6) },
         tpl("آتشین", "طلای مذاب") { it.copy(color = 0xFFFFD54F.toInt(), stroke = 0xFFE65100.toInt(), strokeWidth = 0.2f, shadow = 0xFFBF360C.toInt(), shadowBlur = 0f, shadowX = 0.05f, shadowY = 0.07f, font = 6, animIn = 11, motion = 2, motionPower = 0.25f) }
     )
+
+    /** Takes every look off a text: no border, shadow, glow, background, animation or motion. */
+    fun plain(t: TextLayer) = clean(t)
 
     val categories: List<String> = all.map { it.category }.distinct()
 }
