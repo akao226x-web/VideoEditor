@@ -133,7 +133,9 @@ data class Clip(
     val volumeKeys: List<Keyframe> = emptyList(),
     /** Everything outside this shape is painted over. */
     val cutout: Cutout? = null,
-    val chroma: Chroma? = null
+    val chroma: Chroma? = null,
+    /** A picture on the main line; it lasts from startMs to endMs and has no sound. */
+    val photo: Boolean = false
 ) {
     fun volumeAt(sourceMs: Long): Float = ramp(volumeKeys, sourceMs, volume)
 
@@ -231,8 +233,14 @@ sealed interface Timed {
 
     fun visibleAt(time: Long) = time >= atMs && time < endMs
 
+    /** Source seconds played per second of the timeline (a video that was sped up has more than 1). */
+    val rate: Float get() = 1f
+
     /** The keyframe time that belongs to a moment on the timeline. */
     fun localTime(time: Long) = fromMs + time - atMs
+
+    /** The moment on the timeline of a keyframe time. */
+    fun timeOfLocal(local: Long): Long = atMs + ((local - fromMs) / rate).toLong()
 
     fun keyAt(time: Long): Keyframe? {
         val local = localTime(time)
@@ -348,8 +356,16 @@ data class Overlay(
     override val followDx: Float = 0f,
     override val followDy: Float = 0f,
     override val meta: Meta = Meta(),
-    val chroma: Chroma? = null
+    val chroma: Chroma? = null,
+    /** Playback speed of a video that came from the main line. */
+    val speed: Float = 1f,
+    /** Kept only so that the speed ramp comes back when the video returns to the main line. */
+    val velocity: Int = 0,
+    /** Kept so that the background removal comes back when the video returns to the main line. */
+    val cutout: Cutout? = null
 ) : Timed {
+    override val rate: Float get() = speed
+    override fun localTime(time: Long) = fromMs + ((time - atMs) * speed).toLong()
     override fun withKeys(keys: List<Keyframe>) = copy(keys = keys)
     override fun withMeta(meta: Meta) = copy(meta = meta)
     fun volumeAt(time: Long): Float = ramp(volumeKeys, localTime(time), volume)

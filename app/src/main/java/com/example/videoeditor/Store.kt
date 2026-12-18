@@ -136,12 +136,9 @@ object Store {
                 .put("base", key(c.base)).put("transition", c.transition)
                 .put("swipeMs", c.transitionMs).put("swipePower", c.transitionPower.toDouble())
                 .put("volKeys", keys(c.volumeKeys))
-                .put("cutout", c.cutout?.let {
-                    JSONObject().put("color", it.color).put("points", JSONArray(it.points.map { p -> p.toDouble() }))
-                        .put("track", keys(it.track)).put("maskId", it.maskId ?: JSONObject.NULL)
-                        .put("maskFrom", it.maskFrom).put("maskTo", it.maskTo)
-                } ?: JSONObject.NULL)
+                .put("cutout", cutoutJson(c.cutout))
                 .put("chroma", chromaJson(c.chroma))
+                .put("photo", c.photo)
         }
         val sounds = list(project.sounds) {
             JSONObject().put("id", it.id).put("uri", it.uri.toString()).put("limit", it.limitMs)
@@ -177,6 +174,7 @@ object Store {
                 .put("follow", keys(it.follow)).put("followDx", it.followDx.toDouble())
                 .put("followDy", it.followDy.toDouble()).put("meta", metaJson(it.meta))
                 .put("chroma", chromaJson(it.chroma))
+                .put("speed", it.speed.toDouble()).put("velocity", it.velocity).put("cutout", cutoutJson(it.cutout))
         }
         val effects = list(project.effects) {
             JSONObject().put("id", it.id).put("kind", it.kind).put("at", it.atMs).put("end", it.endMs)
@@ -188,6 +186,18 @@ object Store {
         val id = currentId(context) ?: return
         prefs(context).edit().putString("json_$id", json.toString()).apply()
         writeIndex(context, list(context).map { if (it.id == id) it.copy(modified = System.currentTimeMillis()) else it })
+    }
+
+    private fun cutoutJson(cut: Cutout?): Any = cut?.let {
+        JSONObject().put("color", it.color).put("points", JSONArray(it.points.map { p -> p.toDouble() }))
+            .put("track", keys(it.track)).put("maskId", it.maskId ?: JSONObject.NULL)
+            .put("maskFrom", it.maskFrom).put("maskTo", it.maskTo)
+    } ?: JSONObject.NULL
+
+    private fun cutoutOf(c: JSONObject?): Cutout? = c?.let {
+        val pts = it.getJSONArray("points")
+        Cutout((0 until pts.length()).map { i -> pts.getDouble(i).toFloat() }, it.getInt("color"), keys(it, "track"),
+            it.optString("maskId").takeIf { id -> id.isNotEmpty() && id != "null" }, it.optLong("maskFrom"), it.optLong("maskTo"))
     }
 
     private fun chromaJson(c: Chroma?): Any = c?.let {
@@ -211,13 +221,9 @@ object Store {
                 (0 until keys.length()).map { key(keys.getJSONArray(it), Ease.HOLD) },
                 key(o.getJSONArray("base")), o.optInt("transition"),
                 o.optInt("swipeMs", 300), o.optDouble("swipePower", 0.35).toFloat(), 0, keys(o, "volKeys"),
-                o.optJSONObject("cutout")?.let { c ->
-                    val pts = c.getJSONArray("points")
-                    Cutout((0 until pts.length()).map { pts.getDouble(it).toFloat() }, c.getInt("color"), keys(c, "track"),
-                        c.optString("maskId").takeIf { id -> id.isNotEmpty() && id != "null" }, c.optLong("maskFrom"), c.optLong("maskTo")
-                    )
-                },
-                chromaOf(o.optJSONObject("chroma"))
+                cutoutOf(o.optJSONObject("cutout")),
+                chromaOf(o.optJSONObject("chroma")),
+                o.optBoolean("photo")
             )
         }
         val videoMs = clips.sumOf { it.lengthMs }
@@ -262,7 +268,8 @@ object Store {
                 it.getLong("at"), it.getLong("end"), it.getLong("from"),
                 it.float("x"), it.float("y"), it.float("scale"), it.float("volume"), keys(it, old = Ease.HOLD), keys(it, "volKeys"),
                 keys(it, "follow"), it.optDouble("followDx", 0.0).toFloat(), it.optDouble("followDy", 0.0).toFloat(), meta(it),
-                chromaOf(it.optJSONObject("chroma"))
+                chromaOf(it.optJSONObject("chroma")), it.optDouble("speed", 1.0).toFloat(), it.optInt("velocity"),
+                cutoutOf(it.optJSONObject("cutout"))
             )
         }
         var effects = read(json, "effects") {

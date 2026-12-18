@@ -34,7 +34,10 @@ import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
 import java.io.File
 
-fun Clip.toMediaItem(): MediaItem = clipped(uri, startMs, endMs)
+fun Clip.toMediaItem(): MediaItem =
+    if (photo) photoItem(uri, endMs - startMs) else clipped(uri, startMs, endMs)
+
+fun photoItem(uri: Uri, length: Long): MediaItem = MediaItem.Builder().setUri(uri).setImageDurationMs(length).build()
 
 fun clipped(uri: Uri, from: Long, to: Long) = MediaItem.Builder()
     .setUri(uri)
@@ -82,9 +85,16 @@ class Exporter(private val context: Context, private val project: Project, short
     }
 
     private fun audio(uri: Uri, item: Timed, volume: (Long) -> Float): EditedMediaItemSequence {
-        val edited = EditedMediaItem.Builder(clipped(uri, item.fromMs, item.fromMs + item.endMs - item.atMs))
+        val rate = item.rate
+        val edited = EditedMediaItem.Builder(clipped(uri, item.fromMs, item.fromMs + ((item.endMs - item.atMs) * rate).toLong()))
             .setRemoveVideo(true)
             .setEffects(Effects(listOf(GainProcessor(changingGain(item, volume))), emptyList()))
+            .apply {
+                if (rate != 1f) setSpeed(object : SpeedProvider {
+                    override fun getSpeed(timeUs: Long) = rate
+                    override fun getNextSpeedChangeTimeUs(timeUs: Long) = C.TIME_UNSET
+                })
+            }
             .build()
         val builder = EditedMediaItemSequence.Builder(setOf(C.TRACK_TYPE_AUDIO))
         if (item.atMs > 0) builder.addGap(item.atMs * 1000)
@@ -164,8 +174,9 @@ class Exporter(private val context: Context, private val project: Project, short
         if (frameRate > 0) effects += FrameDropEffect.createDefaultFrameDropEffect(frameRate.toFloat())
 
         val builder = EditedMediaItem.Builder(clip.toMediaItem())
-            .setEffects(Effects(clipGain(clip), effects))
-        if (clip.speed != 1f || clip.velocity != 0) builder.setSpeed(speedProvider(clip))
+            .setEffects(Effects(if (clip.photo) emptyList() else clipGain(clip), effects))
+        if (clip.photo) builder.setFrameRate(30)
+        else if (clip.speed != 1f || clip.velocity != 0) builder.setSpeed(speedProvider(clip))
         return builder.build()
     }
 
@@ -457,7 +468,7 @@ class Exporter(private val context: Context, private val project: Project, short
             }
         }
         // Reading single frames is slow, so the small video runs at 15 pictures a second
-        val step = (overlay.fromMs + time - overlay.atMs) / 66
+        val step = overlay.localTime(time) / 66
         videoFrames[overlay.id]?.let { if (it.first == step) return it.second }
         val retriever = retrievers.getOrPut(overlay.id) {
             MediaMetadataRetriever().apply { setDataSource(context, overlay.uri) }

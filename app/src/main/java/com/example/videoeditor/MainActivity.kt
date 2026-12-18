@@ -115,6 +115,8 @@ class MainActivity : AppCompatActivity() {
 
     /** Neighbouring pieces of the same file play as one, so cuts do not make the player stop. */
     private class Segment(val uri: Uri, val from: Long, val to: Long, val speed: Float, val atMs: Long, val clip: Clip)
+    private lateinit var photoView: ImageView
+    private var photoShown: Pair<Uri, Bitmap?>? = null
     private var segments = emptyList<Segment>()
     private var loadedPieces: List<Triple<Uri, Long, Long>> = emptyList()
     /** The preview keeps drawing effects for a moment after a change, then rests while paused. */
@@ -206,6 +208,10 @@ class MainActivity : AppCompatActivity() {
     private val videoPicker =
         registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             if (uri != null) addVideo(uri)
+        }
+    private val mainPhotoPicker =
+        registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+            if (uri != null) addMainPhoto(uri)
         }
     private val photoLayerPicker =
         registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -1124,6 +1130,11 @@ class MainActivity : AppCompatActivity() {
         mover = FrameLayout(this)
         texture = TextureView(this)
         mover.addView(texture, FrameLayout.LayoutParams(0, 0, Gravity.CENTER))
+        photoView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
+            visibility = View.GONE
+        }
+        mover.addView(photoView, FrameLayout.LayoutParams(0, 0, Gravity.CENTER))
         fxLayer = FxLayer(this)
         mover.addView(fxLayer, FrameLayout.LayoutParams(0, 0, Gravity.CENTER))
         // The video and the old picture of a cut move together inside this group
@@ -1227,6 +1238,9 @@ class MainActivity : AppCompatActivity() {
         }
         tool(R.drawable.ic_add, "ویدیو") {
             videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
+        }
+        tool(R.drawable.ic_photo, "عکس") {
+            mainPhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
         }
         tool(R.drawable.ic_cut, "برش") { split() }
         tool(R.drawable.ic_delete, "حذف") { delete() }
@@ -2038,7 +2052,7 @@ class MainActivity : AppCompatActivity() {
             return project.startOf(keyIndex) + clip.localFromSrc(keyTime - clip.startMs)
         }
         val item = project.find(owner) ?: return positionMs
-        return item.atMs + keyTime - item.fromMs
+        return item.timeOfLocal(keyTime)
     }
 
     private fun openKey(owner: Long, index: Int, time: Long) {
@@ -2162,7 +2176,7 @@ class MainActivity : AppCompatActivity() {
             return project.startOf(keyIndex) + clip.localFromSrc(time - clip.startMs)
         }
         val item = project.find(owner) ?: return positionMs
-        return item.atMs + time - item.fromMs
+        return item.timeOfLocal(time)
     }
 
     /**
@@ -2982,27 +2996,45 @@ class MainActivity : AppCompatActivity() {
         val index = currentIndex() ?: return
         val clip = project.clips[index]
         if (project.clips.size < 2) return toast("حداقل یک ویدیو باید روی نوار اصلی بماند")
-        if (clip.speed != 1f || clip.velocity != 0) return toast("سرعت این ویدیو تغییر کرده؛ اول سرعتش را عادی کن")
         val turned = clip.rotation % 180 != 0
         val width = if (turned) clip.height else clip.width
         val height = if (turned) clip.width else clip.height
         val (canvasWidth, canvasHeight) = project.canvasSize()
         val at = project.startOf(index)
+        val fit = minOf(1f, canvasHeight.toFloat() * width / (canvasWidth.toFloat() * height))
+        // The position and zoom before the first keyframe become the place of the layer; the keyframes keep their times
+        val base = clip.base
         val overlay = Overlay(
-            newId(), clip.uri, true, true, width, height, clip.sourceDurationMs, at, at + clip.lengthMs, clip.startMs,
-            0.5f, 0.5f, minOf(1f, canvasHeight.toFloat() * width / (canvasWidth.toFloat() * height)), clip.volume
+            newId(), clip.uri, !clip.photo, !clip.photo, width, height,
+            if (clip.photo) Long.MAX_VALUE else clip.sourceDurationMs, at, at + clip.lengthMs, if (clip.photo) 0 else clip.startMs,
+            0.5f + base.x, 0.5f + base.y, fit * base.zoom, clip.volume,
+            clip.keyframes.map { it.copy(x = 0.5f + it.x, y = 0.5f + it.y) }, clip.volumeKeys,
+            chroma = clip.chroma, speed = clip.speed, velocity = clip.velocity, cutout = clip.cutout
         )
         change(project.copy(clips = project.clips.filterIndexed { i, _ -> i != index }, overlays = project.overlays + overlay))
         select(overlay.id, jump = false)
-        toast("ویدیو به لایه‌ی پایین رفت؛ برای برگرداندن، آن را انتخاب کن و دوباره «انتقال» را بزن")
+        toast("به لایه‌ی پایین رفت؛ برای برگرداندن، انتخابش کن و دوباره «انتقال» را بزن")
     }
 
     private fun overlayToMain(overlay: Overlay) {
         val length = overlay.endMs - overlay.atMs
-        val clip = Clip(
-            overlay.uri, overlay.limitMs, overlay.width, overlay.height, overlay.fromMs,
-            (overlay.fromMs + length).coerceAtMost(overlay.limitMs), volume = overlay.volume
-        )
+        val (canvasWidth, canvasHeight) = project.canvasSize()
+        val fit = minOf(1f, canvasHeight.toFloat() * overlay.width / (canvasWidth.toFloat() * overlay.height))
+        val base = Keyframe(0, zoom = if (fit > 0f) overlay.scale / fit else 1f, x = overlay.x - 0.5f, y = overlay.y - 0.5f)
+        val moves = overlay.keys.map { it.copy(x = it.x - 0.5f, y = it.y - 0.5f) }
+        val clip = if (!overlay.isVideo) {
+            Clip(
+                overlay.uri, 600_000, overlay.width, overlay.height, 0, length,
+                keyframes = moves, base = base, chroma = overlay.chroma, photo = true
+            )
+        } else {
+            Clip(
+                overlay.uri, overlay.limitMs, overlay.width, overlay.height, overlay.fromMs,
+                (overlay.fromMs + (length * overlay.speed).toLong()).coerceAtMost(overlay.limitMs),
+                overlay.speed, overlay.volume, 0, false, moves, base, 0, 300, 0.35f, overlay.velocity,
+                overlay.volumeKeys, overlay.cutout, overlay.chroma
+            )
+        }
         // It goes in at the join of the main videos that is nearest to where it started
         var at = project.clips.size
         var gap = Long.MAX_VALUE
@@ -3016,7 +3048,7 @@ class MainActivity : AppCompatActivity() {
         select(null)
         change(project.remove(overlay.id).copy(clips = project.clips.toMutableList().also { it.add(at, clip) }))
         seek(project.startOf(at))
-        toast("ویدیو به نوار اصلی برگشت")
+        toast("به نوار اصلی برگشت")
     }
 
     private fun split() {
@@ -3027,7 +3059,7 @@ class MainActivity : AppCompatActivity() {
                 return toast("خط سفید را به وسط نوار انتخاب‌شده ببر")
             }
             val first = item.retimed(item.atMs, positionMs, item.fromMs)
-            val second = item.retimed(positionMs, item.endMs, item.fromMs + positionMs - item.atMs, newId())
+            val second = item.retimed(positionMs, item.endMs, item.localTime(positionMs), newId())
             change(project.replace(first).add(second))
             select(second.id)
             return
@@ -3131,6 +3163,16 @@ class MainActivity : AppCompatActivity() {
         Clip(local, duration(retriever), width, height)
     }) { clip ->
         // Show the new clip straight away
+        positionMs = project.videoMs
+        select(null)
+        change(project.copy(clips = project.clips + clip))
+    }
+
+    /** A picture on the main line lasts 3 seconds; it can be cut and stretched like a video. */
+    private fun addMainPhoto(uri: Uri) = importFile(uri, { local, _ ->
+        val picture = Media.picture(this, local, 1280)
+        Clip(local, 600_000, picture.width, picture.height, 0, 3000, photo = true)
+    }) { clip ->
         positionMs = project.videoMs
         select(null)
         change(project.copy(clips = project.clips + clip))
@@ -3494,7 +3536,7 @@ class MainActivity : AppCompatActivity() {
         val wanted = segments.map { Triple(it.uri, it.from, it.to) }
         if (wanted != loadedPieces || player.playbackState == Player.STATE_IDLE) {
             loadedPieces = wanted
-            player.setMediaItems(segments.map { clipped(it.uri, it.from, it.to) })
+            player.setMediaItems(segments.map { if (it.clip.photo) photoItem(it.uri, it.to - it.from) else clipped(it.uri, it.from, it.to) })
             player.prepare()
         }
 
@@ -3513,7 +3555,7 @@ class MainActivity : AppCompatActivity() {
         var at = 0L
         for (clip in project.clips) {
             val last = result.lastOrNull()
-            if (last != null && last.clip.velocity == 0 && clip.velocity == 0 && last.uri == clip.uri &&
+            if (last != null && !last.clip.photo && !clip.photo && last.clip.velocity == 0 && clip.velocity == 0 && last.uri == clip.uri &&
                 last.to == clip.startMs && last.speed == clip.speed
             ) {
                 result[result.lastIndex] = Segment(last.uri, last.from, clip.endMs, last.speed, last.atMs, last.clip)
@@ -3622,7 +3664,10 @@ class MainActivity : AppCompatActivity() {
                 audio.pause()
                 continue
             }
-            val expected = item.fromMs + positionMs - item.atMs
+            if (item is Overlay && abs(audio.playbackParameters.speed - item.speed) > 0.01f) {
+                audio.playbackParameters = PlaybackParameters(item.speed, item.speed)
+            }
+            val expected = item.localTime(positionMs)
             if (!audio.playWhenReady || abs(audio.currentPosition - expected) > 400) {
                 audio.seekTo(expected)
                 audio.play()
@@ -3770,8 +3815,15 @@ class MainActivity : AppCompatActivity() {
         val size = texture.layoutParams
         resize(fxLayer, size.width, size.height)
         fxLayer.rotation = texture.rotation
+        if (clip.photo) {
+            if (photoShown?.first != clip.uri) photoShown = clip.uri to runCatching { Media.picture(this, clip.uri, 1280) }.getOrNull()
+            photoView.setImageBitmap(photoShown?.second)
+            resize(photoView, size.width, size.height)
+            photoView.rotation = texture.rotation
+            photoView.visibility = View.VISIBLE
+        } else if (photoView.visibility != View.GONE) photoView.visibility = View.GONE
         var picture: Bitmap? = null
-        val chroma = clip.chroma
+        val chroma = clip.chroma.takeIf { !clip.photo }
         if ((state.needsPicture || chroma != null) && texture.isAvailable && size.width > 8) {
             val w = maxOf(2, size.width / 2)
             val h = maxOf(2, size.height / 2)
@@ -3911,7 +3963,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Overlay videos are previewed as a series of still frames. */
     private fun loadPicture(overlay: Overlay, holder: LayerView) {
-        val step = (if (overlay.isVideo) (overlay.fromMs + positionMs - overlay.atMs).coerceAtLeast(0) / 200 else 0L) to overlay.chroma
+        val step = (if (overlay.isVideo) overlay.localTime(positionMs).coerceAtLeast(0) / 200 else 0L) to overlay.chroma
         if (holder.drawn == step || holder.wanted != null) return
         holder.wanted = step
         frameLoader.execute {

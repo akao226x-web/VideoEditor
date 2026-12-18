@@ -180,7 +180,7 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
      * the others go effects, songs, overlays, texts, and bars that do not overlap share a row.
      */
     private fun layoutRows(): List<Pair<Timed, RectF>> {
-        val rowHeight = 30 * dp
+        val rowHeight = 34 * dp
         val step = rowHeight + 4 * dp
         val top = videoBottom + 6 * dp - scroll
         val busy = ArrayList<MutableList<Timed>>()
@@ -322,13 +322,14 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
             }
             Mode.LEFT -> {
                 // A song or video cannot start before the beginning of its file
-                val earliest = if (item.limitMs == Long.MAX_VALUE) -item.atMs else maxOf(-item.atMs, -item.fromMs)
+                val earliest = if (item.limitMs == Long.MAX_VALUE) -item.atMs
+                else maxOf(-item.atMs, (-item.fromMs / item.rate).toLong())
                 val d = delta.coerceIn(earliest, maxOf(earliest, item.endMs - item.atMs - shortest))
-                item.retimed(item.atMs + d, item.endMs, item.fromMs + d)
+                item.retimed(item.atMs + d, item.endMs, item.fromMs + (d * item.rate).toLong())
             }
             else -> {
                 val latest = if (item.limitMs == Long.MAX_VALUE) Long.MAX_VALUE
-                else item.atMs + item.limitMs - item.fromMs
+                else item.atMs + ((item.limitMs - item.fromMs) / item.rate).toLong()
                 val end = (item.endMs + delta).coerceIn(item.atMs + shortest, maxOf(item.atMs + shortest, latest))
                 item.retimed(item.atMs, end, item.fromMs)
             }
@@ -351,7 +352,7 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
         }
         for ((item, rect) in rows) {
             for (key in item.keys) {
-                val kx = xOf(item.atMs + key.timeMs - item.fromMs)
+                val kx = xOf(item.timeOfLocal(key.timeMs))
                 if (abs(x - kx) < 15 * dp && abs(y - (rect.bottom - 8 * dp)) < 14 * dp) {
                     listener.onKeyTap(item.id, 0, key.timeMs)
                     return
@@ -399,6 +400,68 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
         canvas.drawCircle(width / 2f, 3 * dp, 4 * dp, paint)
     }
 
+    private val palette = intArrayOf(
+        0xFF6A4BC4.toInt(), 0xFF3E6FB0.toInt(), 0xFF2E8F95.toInt(), 0xFFB5683A.toInt(), 0xFF8E4FA8.toInt()
+    )
+
+    private fun number(v: Float) = if (v == v.toInt().toFloat()) v.toInt().toString() else String.format(Locale.US, "%.1f", v)
+
+    private fun volumeSign(volume: Float, normal: Float, keyed: Boolean): String {
+        val sb = StringBuilder()
+        if (volume <= 0.001f) sb.append("🔇") else if (volume < normal - 0.02f) sb.append("🔉") else if (volume > normal + 0.02f) sb.append("🔊")
+        if (keyed) sb.append("📈")
+        return sb.toString()
+    }
+
+    private fun speedSign(speed: Float, ramp: Boolean): String {
+        val sb = StringBuilder()
+        if (speed != 1f) sb.append(if (speed > 1f) "⏩" else "🐢").append(number(speed)).append("x")
+        if (ramp) sb.append("〰")
+        return sb.toString()
+    }
+
+    /** Little signs that say what was changed on a piece of the main video. */
+    private fun clipBadges(c: Clip): String = buildString {
+        if (c.photo) append("🖼")
+        else {
+            append(speedSign(c.speed, c.velocity != 0))
+            append(volumeSign(c.volume, 1f, c.volumeKeys.isNotEmpty()))
+        }
+        if (c.keyframes.isNotEmpty() || c.base != Keyframe(0)) append("◆")
+        if (c.chroma != null) append("🎨")
+        if (c.cutout != null) append("✂")
+        if (c.transition != 0) append("⇄")
+        if (c.gray) append("◐")
+        if (c.rotation != 0) append("⟳")
+    }
+
+    /** The same for songs, layers, texts and effects. */
+    private fun badges(item: Timed): String = when (item) {
+        is Overlay -> buildString {
+            if (item.isVideo) {
+                append(speedSign(item.speed, item.velocity != 0))
+                if (item.hasSound) append(volumeSign(item.volume, 1f, item.volumeKeys.isNotEmpty()))
+            }
+            if (item.keys.isNotEmpty()) append("◆")
+            if (item.chroma != null) append("🎨")
+            if (item.cutout != null) append("✂")
+        }
+        is Sound -> buildString {
+            append(volumeSign(item.volume, 0.8f, item.keys.isNotEmpty()))
+            if (item.fadeInMs > 0) append("↗")
+            if (item.fadeOutMs > 0) append("↘")
+            if (item.beats.isNotEmpty()) append("♪")
+        }
+        is TextLayer -> buildString {
+            if (item.animIn != 0 || item.animOut != 0) append("✨")
+            if (item.motion != 0) append("〰")
+            if (item.keys.isNotEmpty()) append("◆")
+        }
+        is Fx -> if (item.keys.isNotEmpty()) "◆" else ""
+    }
+
+    private fun seconds(ms: Long) = String.format(Locale.US, "%.2f", ms / 1000f)
+
     private fun drawVideo(canvas: Canvas) {
         val current = project.indexAt(positionMs)
         var start = 0L
@@ -409,13 +472,14 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
             if (right < 0 || left > width) return@forEachIndexed
 
             val rect = RectF(left + dp, videoTop, right - dp, videoBottom)
+            val tint = palette[index % palette.size]
             paint.style = Paint.Style.FILL
-            paint.color = Color.rgb(34, 26, 50)
-            canvas.drawRect(rect, paint)
+            paint.color = tint
+            canvas.drawRoundRect(rect, 7 * dp, 7 * dp, paint)
 
             val tile = videoBottom - videoTop
             canvas.save()
-            canvas.clipRect(rect)
+            canvas.clipPath(Path().apply { addRoundRect(rect, 7 * dp, 7 * dp, Path.Direction.CW) })
             var x = left
             while (x < right) {
                 if (x + tile > 0 && x < width) {
@@ -426,6 +490,20 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
                 }
                 x += tile
             }
+            // A coloured ribbon with the length and the signs of what was changed, like the bars of the layers
+            paint.style = Paint.Style.FILL
+            paint.color = (tint and 0xFFFFFF) or 0xD0000000.toInt()
+            canvas.drawRect(rect.left, rect.top, rect.right, rect.top + 15 * dp, paint)
+            paint.color = tint
+            canvas.drawRect(rect.left, rect.bottom - 3 * dp, rect.right, rect.bottom, paint)
+            paint.color = Color.WHITE
+            paint.textSize = 10 * dp
+            paint.textAlign = Paint.Align.LEFT
+            val signs = clipBadges(clip)
+            canvas.drawText(
+                seconds(clip.lengthMs) + (if (signs.isNotEmpty()) "  $signs" else ""),
+                maxOf(rect.left, 0f) + 7 * dp, rect.top + 11 * dp, paint
+            )
             canvas.restore()
 
             val visibleKeys = clip.keyframes.filter { it.timeMs in clip.startMs..clip.endMs }
@@ -445,7 +523,7 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
                 paint.style = Paint.Style.STROKE
                 paint.strokeWidth = (if (selected == VIDEO) 3 else 1) * dp
                 paint.color = if (selected == VIDEO) Color.WHITE else Color.GRAY
-                canvas.drawRect(rect, paint)
+                canvas.drawRoundRect(rect, 7 * dp, 7 * dp, paint)
             }
         }
     }
@@ -491,12 +569,12 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
         if (rect.right < 0 || rect.left > width) return
         paint.style = Paint.Style.FILL
         paint.color = if (item.meta.color != 0) item.meta.color else when (item) {
-            is Sound -> Color.rgb(62, 36, 120)
-            is Overlay -> Color.rgb(128, 30, 66)
-            is TextLayer -> Color.rgb(104, 46, 160)
+            is Sound -> Color.rgb(30, 78, 50)
+            is Overlay -> Color.rgb(52, 98, 160)
+            is TextLayer -> Color.rgb(112, 62, 170)
             is Fx -> Color.rgb(158, 40, 56)
         }
-        canvas.drawRoundRect(rect, 5 * dp, 5 * dp, paint)
+        canvas.drawRoundRect(rect, 6 * dp, 6 * dp, paint)
 
         canvas.save()
         canvas.clipRect(rect)
@@ -517,7 +595,7 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
                 paint.color = Color.WHITE
                 paint.textSize = 10 * dp
                 paint.textAlign = Paint.Align.LEFT
-                canvas.drawText(item.meta.name, maxOf(rect.left, 0f) + 12 * dp, rect.top + 12 * dp, paint)
+                canvas.drawText(seconds(item.endMs - item.atMs) + "  " + item.meta.name, maxOf(rect.left, 0f) + 12 * dp, rect.top + 12 * dp, paint)
             }
         } else {
             paint.color = Color.WHITE
@@ -529,10 +607,18 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
                 is Fx -> "✦ " + FX_NAMES[item.kind]
                 else -> ""
             } }
-            canvas.drawText(label, maxOf(rect.left, 0f) + 12 * dp, rect.centerY() + 4 * dp, paint)
+            canvas.drawText(seconds(item.endMs - item.atMs) + "  " + label, maxOf(rect.left, 0f) + 12 * dp, rect.top + 13 * dp, paint)
+        }
+        val marks = badges(item)
+        if (marks.isNotEmpty() && rect.height() > 24 * dp) {
+            paint.style = Paint.Style.FILL
+            paint.color = 0xF0FFFFFF.toInt()
+            paint.textSize = 10 * dp
+            paint.textAlign = Paint.Align.LEFT
+            canvas.drawText(marks, maxOf(rect.left, 0f) + 12 * dp, rect.top + 26 * dp, paint)
         }
         paint.style = Paint.Style.FILL
-        val itemXs = item.keys.map { xOf(item.atMs + it.timeMs - item.fromMs) }
+        val itemXs = item.keys.map { xOf(item.timeOfLocal(it.timeMs)) }
         drawKeySpan(canvas, itemXs, rect.bottom - 8 * dp)
         item.keys.forEachIndexed { i, key ->
             drawKey(canvas, itemXs[i], rect.bottom - 8 * dp, selectedKey == (item.id to key.timeMs))
@@ -578,7 +664,7 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
     }
 
     private fun drawWave(canvas: Canvas, sound: Sound, rect: RectF) {
-        paint.color = Color.rgb(205, 170, 255)
+        paint.color = Color.rgb(150, 235, 140)
         val peaks = waveforms[sound.uri]
         if (peaks == null) {
             paint.textSize = 11 * dp
@@ -649,6 +735,7 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
             thumbs[key] = null
             loader.execute {
                 val bitmap = runCatching {
+                    if (clip.photo) return@runCatching Media.picture(context, clip.uri, 160)
                     val reader = readers.getOrPut(clip.uri) {
                         MediaMetadataRetriever().apply { setDataSource(context, clip.uri) }
                     }
