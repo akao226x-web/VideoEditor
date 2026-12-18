@@ -175,6 +175,7 @@ class MainActivity : AppCompatActivity() {
     /** The bars as they were when a drag began, so a group can move together. */
     private var dragOrigin: Map<Long, Timed> = emptyMap()
     private var lastManage = 0L
+    private val lastAudioSeek = HashMap<Long, Long>()
     private var lastSpeedSet = 0L
 
     /** The keyframe being edited: the bar (or VIDEO), the piece of the video and the time of the key. */
@@ -3808,11 +3809,22 @@ class MainActivity : AppCompatActivity() {
             if (item is Overlay && abs(audio.playbackParameters.speed - item.speed) > 0.01f) {
                 audio.playbackParameters = PlaybackParameters(item.speed, item.speed)
             }
+            // While the picture waits for data the sound waits too, so the two stay together and nothing is cut
+            if (player.playbackState == Player.STATE_BUFFERING) {
+                if (audio.isPlaying) audio.pause()
+                continue
+            }
             val expected = item.localTime(positionMs)
-            if (!audio.playWhenReady || abs(audio.currentPosition - expected) > 160) {
-                // A started player needs a moment before the sound comes out, so it is sent a little ahead
-                audio.seekTo(expected + 70)
+            val drift = abs(audio.currentPosition - expected)
+            val last = lastAudioSeek[item.id] ?: 0L
+            if (!audio.playWhenReady) {
+                audio.seekTo(expected)
                 audio.play()
+                lastAudioSeek[item.id] = clock
+            } else if (drift > 350 && clock - last > 1500) {
+                // Small differences are left alone: seeking an audio file makes a break that is heard
+                audio.seekTo(expected)
+                lastAudioSeek[item.id] = clock
             }
         }
     }
