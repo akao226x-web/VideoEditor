@@ -1578,6 +1578,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun closePanel() {
+        timeline.visibility = View.VISIBLE
         layerPanelOpen = false
         if (multiMode) {
             multiMode = false
@@ -2533,89 +2534,9 @@ class MainActivity : AppCompatActivity() {
                 Store.save(this, project)
                 textPanel(layer.id)
             }
-            .setNeutralButton("قالب‌ها") { _, _ ->
-                templateDialog(old?.id, input.text.toString().trim().ifEmpty { old?.content ?: "متن شما" })
-            }
             .setNegativeButton("انصراف") { _, _ -> pendingFollow = null }
             .setOnCancelListener { pendingFollow = null }
             .show()
-    }
-
-    /** Full screen list of ready-made text looks. Chosen for a new text it creates it; for an existing text it restyles it. */
-    private fun templateDialog(id: Long?, content: String) {
-        val dialog = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
-        val page = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(INK)
-            setPadding(dp(14), dp(16), dp(14), dp(16))
-        }
-        val bar = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        bar.addView(TextView(this).apply {
-            text = "قالب‌های متن"
-            setTextColor(Color.WHITE)
-            textSize = 20f
-            typeface = Typeface.DEFAULT_BOLD
-        }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        bar.addView(button("بستن") { dialog.dismiss() })
-        page.addView(bar)
-        val sample = TextLayer(content.take(16), 0, 0, 1000, size = 56f)
-        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        for (category in TextTemplates.categories) {
-            body.addView(TextView(this).apply {
-                text = category
-                setTextColor(ACCENT)
-                textSize = 15f
-                typeface = Typeface.DEFAULT_BOLD
-                setPadding(dp(2), dp(16), 0, dp(8))
-            })
-            val row = LinearLayout(this)
-            for (template in TextTemplates.all.filter { it.category == category }) {
-                val picture = TextRender.bitmap(this, template.make(sample), 400)
-                val cell = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER_HORIZONTAL
-                    setPadding(dp(4), 0, dp(4), 0)
-                }
-                cell.addView(ImageView(this).apply {
-                    setImageBitmap(picture)
-                    scaleType = ImageView.ScaleType.FIT_CENTER
-                    setPadding(dp(8), dp(8), dp(8), dp(8))
-                    background = rounded(0xFF68708A.toInt(), 14)
-                }, LinearLayout.LayoutParams(dp(132), dp(92)))
-                cell.addView(TextView(this).apply {
-                    text = template.name
-                    setTextColor(0xFFC9B8E8.toInt())
-                    textSize = 12f
-                    gravity = Gravity.CENTER
-                    setPadding(0, dp(4), 0, 0)
-                })
-                cell.setOnClickListener {
-                    dialog.dismiss()
-                    remember()
-                    val layer = if (id != null) {
-                        template.make(project.texts.find { it.id == id } ?: return@setOnClickListener)
-                    } else {
-                        val (at, end) = newSpan()
-                        withFollow(
-                            template.make(TextLayer(content, newId(), at, end, y = 0.82f - (project.texts.size % 6) * 0.12f))
-                        ) as TextLayer
-                    }
-                    project = if (id == null) project.add(layer) else project.replace(layer)
-                    timeline.project = project
-                    Store.save(this, project)
-                    textPanel(layer.id)
-                    playRange(layer.atMs, minOf(layer.endMs, layer.atMs + 2500))
-                }
-                row.addView(cell)
-            }
-            body.addView(HorizontalScrollView(this).apply {
-                isHorizontalScrollBarEnabled = false
-                addView(row)
-            })
-        }
-        page.addView(ScrollView(this).apply { addView(body) }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-        dialog.setContentView(page)
-        dialog.show()
     }
 
     /** A new layer that is to follow the subject gets its place and time from the track. */
@@ -2703,13 +2624,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private var textSub = 0
-    private var textEffectCat = 0
     private val textSamples = HashMap<String, Bitmap>()
 
     private fun sample(key: String, layer: TextLayer) = textSamples.getOrPut(key) { TextRender.bitmap(this, layer, 360) }
 
     /** A small rounded picture with a name under it; the chosen one has a bright border. */
-    private fun textTile(picture: Bitmap?, caption: String, on: Boolean, none: Boolean = false, action: () -> Unit): View {
+    private fun textTile(picture: Bitmap?, caption: String, on: Boolean, none: Boolean = false, height: Int = 58, action: () -> Unit): View {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -2729,7 +2649,7 @@ class MainActivity : AppCompatActivity() {
             setColor(0xFF2A2236.toInt())
             if (on) setStroke(dp(2), 0xFF3DE0D0.toInt())
         }
-        box.addView(face, LinearLayout.LayoutParams(MATCH_PARENT, dp(58)))
+        box.addView(face, LinearLayout.LayoutParams(MATCH_PARENT, dp(height)))
         box.addView(TextView(this).apply {
             text = caption
             textSize = 10f
@@ -2757,23 +2677,27 @@ class MainActivity : AppCompatActivity() {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(12), dp(4), dp(12), 0)
+            setPadding(0, dp(4), 0, 0)
             setOnClickListener { action() }
         }
         box.addView(TextView(this).apply {
             text = name
             textSize = 15f
+            maxLines = 1
+            gravity = Gravity.CENTER
             typeface = if (on) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
             setTextColor(if (on) Color.WHITE else 0xFF9C93B3.toInt())
             setPadding(0, dp(4), 0, dp(4))
-        })
-        box.addView(View(this).apply { setBackgroundColor(if (on) 0xFF3DE0D0.toInt() else 0) }, LinearLayout.LayoutParams(dp(24), dp(3)))
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        box.addView(View(this).apply { setBackgroundColor(if (on) 0xFF3DE0D0.toInt() else 0) }, LinearLayout.LayoutParams(dp(28), dp(3)))
         return box
     }
 
     private fun textTabs(id: Long) {
         val layer = project.texts.find { it.id == id } ?: return
-        openPanel(dp(440), 0.68f)
+        openPanel(dp(400), 0.5f)
+        // The timeline is not needed while the look is set, so the picture gets the room
+        timeline.visibility = View.GONE
         editingId = id
         // The text itself is written right here, then the tabs change how it looks
         val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -2807,47 +2731,50 @@ class MainActivity : AppCompatActivity() {
             refresh()
         }.apply { setTextColor(0xFFFF6B88.toInt()) })
         panel.addView(top, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(6) })
-        strip(TEXT_MAIN.mapIndexed { i, name -> mainTab(name, i == textTab) { textTab = i; textSub = 0; textTabs(id) } })
+        val tabs = LinearLayout(this)
+        TEXT_MAIN.forEachIndexed { i, name ->
+            tabs.addView(
+                mainTab(name, i == textTab) { textTab = i; textSub = 0; textTabs(id) },
+                LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
+            )
+        }
+        panel.addView(tabs, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         val base = TextLayer("متن", 0, 0, 1000, size = 52f)
         when (textTab) {
             0 -> grid(
-                listOf(textTile(null, "بدون", false, none = true) { editText { TextTemplates.plain(it) }; textTabs(id) }) +
-                    STYLES.map { (name, style) ->
-                        textTile(sample("style$name", style(base)), name, style(layer) == layer) { editText(style); textTabs(id) }
-                    }
-            )
-            1 -> {
-                val cats = listOf("همه") + TextTemplates.categories
-                strip(cats.mapIndexed { i, name -> tabChip(name, i == textEffectCat) { textEffectCat = i; textTabs(id) } })
-                val list = if (textEffectCat == 0) TextTemplates.all else TextTemplates.all.filter { it.category == cats[textEffectCat] }
-                grid(
-                    listOf(textTile(null, "بدون", false, none = true) { editText { TextTemplates.plain(it) }; textTabs(id) }) +
-                        list.map { t ->
-                            textTile(sample("tpl${t.name}", t.make(base)), t.name, t.make(layer) == layer) {
-                                editText { t.make(it) }
-                                textTabs(id)
-                                val now = project.texts.find { it.id == id }
-                                if (now != null) playRange(now.atMs, minOf(now.endMs, now.atMs + 2500))
-                            }
+                listOf(textTile(null, "بدون", layer.style == 0, none = true, height = 72) { editText { TextStyles.plain(it) }; textTabs(id) }) +
+                    TextStyles.styles.mapIndexed { i, look ->
+                        textTile(sample("style$i", TextStyles.apply(base, i)), look.name, layer.style == i + 1, height = 72) {
+                            editText { TextStyles.apply(it, i) }
+                            textTabs(id)
                         }
-                )
-            }
-            2 -> grid(
+                    },
+                3
+            )
+            1 -> grid(
                 TextRender.fontNames.mapIndexed { i, name ->
                     textTile(sample("font$i", base.copy(font = i)), name, layer.font == i) { editText { it.copy(font = i) }; textTabs(id) }
                 },
                 3
             )
             else -> {
-                val subs = if (textTab == 3) listOf("ورود", "خروج", "حرکت") else listOf("اندازه", "رنگ", "حاشیه", "بک‌گراند", "سایه")
+                val subs = if (textTab == 2) listOf("ورود", "خروج", "حرکت") else listOf("اندازه", "رنگ", "حاشیه", "بک‌گراند", "سایه")
                 strip(subs.mapIndexed { i, name -> tabChip(name, i == textSub) { textSub = i; textTabs(id) } })
-                legacyTab(id, layer, if (textTab == 3) 7 + textSub else textSub)
+                legacyTab(id, layer, if (textTab == 2) 7 + textSub else textSub)
             }
         }
         updatePreview()
     }
 
     private fun legacyTab(id: Long, layer: TextLayer, legacy: Int) {
+        if (layer.style != 0 && legacy in 1..4) {
+            panel.addView(label("این متن یک استایل آماده دارد و رنگ، حاشیه، سایه و پس‌زمینه‌اش از خود استایل می‌آید. برای تنظیم دستی، استایل را بردار."))
+            panel.addView(
+                button("برداشتن استایل", primary = true) { editText { it.copy(style = 0) }; textTabs(id) },
+                LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { setMargins(dp(4), dp(8), dp(4), dp(4)) }
+            )
+            return
+        }
         when (legacy) {
             0 -> {
                 slider("اندازه", 24, 220, layer.size.roundToInt()) { v -> editText { it.copy(size = v.toFloat()) } }
@@ -2885,13 +2812,6 @@ class MainActivity : AppCompatActivity() {
                 slider("جابه‌جایی عمودی", 0, 100, (layer.shadowY / 0.3f * 100 + 50).roundToInt()) { v ->
                     editText { it.copy(shadowY = (v - 50) / 100f * 0.3f) }
                 }
-            }
-            5 -> {
-                val sample = layer.copy(content = "متن", size = 44f, motion = 0)
-                strip(STYLES.map { (name, style) ->
-                    val picture = TextRender.bitmap(this, style(sample), 400)
-                    Card(this, name, Card.style(picture)).apply { setOnClickListener { editText(style) } }
-                })
             }
             6 -> {
                 strip(TextRender.fontNames.mapIndexed { i, name ->
@@ -4410,42 +4330,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private companion object {
-        fun style(
-            color: Int, background: Int = 0, stroke: Int = 0, glow: Boolean = false, font: Int? = null,
-            strokeWidth: Float = 0.14f, shadow: Int = 0, blur: Float = 0.3f, sx: Float = 0.05f, sy: Float = 0.08f,
-            padding: Float = 0.3f, radius: Float = 0.3f
-        ) = { t: TextLayer ->
-            t.copy(
-                color = color, background = background, stroke = stroke, glow = glow, font = font ?: t.font,
-                strokeWidth = strokeWidth, shadow = shadow, shadowBlur = blur, shadowX = sx, shadowY = sy,
-                bgPadding = padding, bgRadius = radius
-            )
-        }
-
-        val STYLES: List<Pair<String, (TextLayer) -> TextLayer>> = listOf(
-            "ساده" to style(-1),
-            "سایه نرم" to style(-1, shadow = 0xCC000000.toInt(), blur = 0.5f, sx = 0.02f, sy = 0.06f),
-            "دورخط" to style(-1, stroke = 0xFF000000.toInt()),
-            "زیرنویس" to style(0xFFFFEB3B.toInt(), stroke = 0xFF000000.toInt(), strokeWidth = 0.18f),
-            "کمیک" to style(-1, stroke = 0xFF000000.toInt(), strokeWidth = 0.3f, shadow = 0xFFE53935.toInt(), blur = 0f, sx = 0.06f, sy = 0.08f, font = 6),
-            "سه‌بعدی قرمز" to style(-1, shadow = 0xFFE53935.toInt(), blur = 0f, sx = 0.07f, sy = 0.07f, font = 1),
-            "سه‌بعدی بنفش" to style(-1, shadow = 0xFF7C4DFF.toInt(), blur = 0f, sx = -0.07f, sy = 0.07f, font = 1),
-            "نئون بنفش" to style(0xFFB388FF.toInt(), glow = true),
-            "نئون قرمز" to style(0xFFFF4D5E.toInt(), glow = true),
-            "نئون سفید" to style(-1, glow = true, shadow = 0xFF7C4DFF.toInt(), blur = 0.8f, sx = 0f, sy = 0f),
-            "کادر مشکی" to style(-1, background = 0xCC000000.toInt(), radius = 0.2f),
-            "کادر سفید" to style(0xFF07090D.toInt(), background = -1, radius = 0.2f),
-            "کادر قرمز" to style(-1, background = 0xFFE53935.toInt(), radius = 0.15f),
-            "کادر بنفش" to style(-1, background = 0xFF7C4DFF.toInt(), radius = 0.6f, padding = 0.35f),
-            "برچسب" to style(0xFF07090D.toInt(), background = 0xFFFFFFFF.toInt(), radius = 1f, padding = 0.4f, shadow = 0x88000000.toInt(), blur = 0.3f, sx = 0f, sy = 0.1f),
-            "کپسول مشکی" to style(-1, background = 0xFF000000.toInt(), stroke = 0, radius = 1f, padding = 0.4f, shadow = 0xFFB388FF.toInt(), blur = 0.4f, sx = 0f, sy = 0f),
-            "طلایی" to style(0xFFFFD54F.toInt(), stroke = 0xFF5D3A00.toInt(), font = 6),
-            "ریترو" to style(0xFFFFFFFF.toInt(), stroke = 0xFF7C4DFF.toInt(), strokeWidth = 0.2f, shadow = 0xFFE53935.toInt(), blur = 0f, sx = 0.08f, sy = 0.08f, font = 1)
-        )
         val VIOLET = 0xFF8E5CFF.toInt()
         val RED = 0xFFFF3B5C.toInt()
-        val TEXT_MAIN = listOf("استایل", "افکت", "فونت", "انیمیشن", "تنظیمات")
-        val TEXT_TABS = listOf("اندازه", "رنگ", "حاشیه", "بک‌گراند", "سایه", "استایل", "فونت", "ورود", "خروج", "افکت")
+        val TEXT_MAIN = listOf("استایل", "فونت", "انیمیشن", "تنظیمات")
         val ACCENT = 0xFFC9A6FF.toInt()
         val INK = 0xFF07050B.toInt()
         val SURFACE = 0xFF1C1428.toInt()

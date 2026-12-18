@@ -25,6 +25,7 @@ object TextRender {
     }
 
     fun bitmap(context: Context, layer: TextLayer, frameWidth: Int): Bitmap {
+        if (layer.style > 0) return TextStyles.render(context, layer, frameWidth)
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = typeface(context, layer.font)
             textSize = layer.size

@@ -325,7 +325,9 @@ data class TextLayer(
     override val follow: List<Keyframe> = emptyList(),
     override val followDx: Float = 0f,
     override val followDy: Float = 0f,
-    override val meta: Meta = Meta()
+    override val meta: Meta = Meta(),
+    /** One of the looks drawn by TextStyles (1 and up); 0 uses the colour, border, shadow and background settings. */
+    val style: Int = 0
 ) : Timed {
     override fun withKeys(keys: List<Keyframe>) = copy(keys = keys)
     override fun withMeta(meta: Meta) = copy(meta = meta)
