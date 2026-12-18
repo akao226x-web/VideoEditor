@@ -752,23 +752,14 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(16), dp(18), dp(16), dp(10))
         }
         column.addView(TextView(this).apply {
-            text = "AkaoED"
+            text = "Creative"
             setTextColor(Color.WHITE)
             textSize = 34f
             typeface = Typeface.DEFAULT_BOLD
             letterSpacing = 0.06f
             gravity = Gravity.CENTER
             setShadowLayer(dp(14).toFloat(), 0f, 0f, 0xAA8E5CFF.toInt())
-            setPadding(0, dp(4), 0, dp(2))
-        })
-        column.addView(TextView(this).apply {
-            // Read from the APK itself, so the number can never drift from versionName
-            val version = packageManager.getPackageInfo(packageName, 0).versionName.orEmpty().removeSuffix(".0")
-            text = "ویرایشگر ویدیو  ·  نسخه $version"
-            setTextColor(0xFF9C93B3.toInt())
-            textSize = 11f
-            gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dp(12))
+            setPadding(0, dp(4), 0, dp(14))
         })
         val soon = { toast("این بخش به زودی اضافه می‌شود") }
         // Top: a wide video button (two buttons wide) and the photo button beside it
@@ -839,7 +830,7 @@ class MainActivity : AppCompatActivity() {
         tile("آرت‌ساز", R.drawable.ic_effect, 76, 11f, small, 1f, action = soon)
         tile("ادیت صدا", R.drawable.ic_music, 76, 11f, small, 1f, action = soon)
         tile("انیمیت", R.drawable.ic_key, 76, 11f, small, 1f, action = soon)
-        tile("ویدیو افقی", R.drawable.ic_resize, 76, 11f, small, 1f, "") { startProject(true) }
+        tile("ویدیو عمودی", R.drawable.ic_resize, 76, 11f, small, 1f, "") { startProject(true) }
         column.addView(small, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
         column.addView(TextView(this).apply {
             text = "پروژه‌های من"
@@ -954,13 +945,13 @@ class MainActivity : AppCompatActivity() {
                 setOnClickListener { view ->
                     PopupMenu(this@MainActivity, view).apply {
                         menu.add("ویرایش")
-                        menu.add("ویرایش افقی")
+                        menu.add("ویرایش عمودی")
                         menu.add("دسته‌بندی")
                         menu.add("حذف")
                         setOnMenuItemClickListener { choice ->
                             when (choice.title.toString()) {
                                 "ویرایش" -> openProject(info.id)
-                "ویرایش افقی" -> openProject(info.id, true)
+                "ویرایش عمودی" -> openProject(info.id, true)
                                 "دسته‌بندی" -> chooseCategory(info)
                                 else -> confirmDelete(info)
                             }
