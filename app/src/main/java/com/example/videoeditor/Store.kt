@@ -138,7 +138,7 @@ object Store {
                 .put("volKeys", keys(c.volumeKeys))
                 .put("cutout", cutoutJson(c.cutout))
                 .put("chroma", chromaJson(c.chroma))
-                .put("photo", c.photo)
+                .put("photo", c.photo).put("adjust", adjustJson(c.adjust))
         }
         val sounds = list(project.sounds) {
             JSONObject().put("id", it.id).put("uri", it.uri.toString()).put("limit", it.limitMs)
@@ -175,6 +175,7 @@ object Store {
                 .put("followDy", it.followDy.toDouble()).put("meta", metaJson(it.meta))
                 .put("chroma", chromaJson(it.chroma))
                 .put("speed", it.speed.toDouble()).put("velocity", it.velocity).put("cutout", cutoutJson(it.cutout))
+                .put("adjust", adjustJson(it.adjust))
         }
         val effects = list(project.effects) {
             JSONObject().put("id", it.id).put("kind", it.kind).put("at", it.atMs).put("end", it.endMs)
@@ -186,6 +187,19 @@ object Store {
         val id = currentId(context) ?: return
         prefs(context).edit().putString("json_$id", json.toString()).apply()
         writeIndex(context, list(context).map { if (it.id == id) it.copy(modified = System.currentTimeMillis()) else it })
+    }
+
+    private fun adjustJson(a: Adjust?): Any = a?.let {
+        JSONObject().put("b", it.brightness.toDouble()).put("c", it.contrast.toDouble()).put("s", it.saturation.toDouble())
+            .put("w", it.warmth.toDouble()).put("t", it.tint.toDouble()).put("f", it.fade.toDouble())
+            .put("h", it.hue.toDouble()).put("e", it.exposure.toDouble())
+    } ?: JSONObject.NULL
+
+    private fun adjustOf(o: JSONObject?): Adjust? = o?.let {
+        Adjust(
+            it.optDouble("b").toFloat(), it.optDouble("c").toFloat(), it.optDouble("s").toFloat(), it.optDouble("w").toFloat(),
+            it.optDouble("t").toFloat(), it.optDouble("f").toFloat(), it.optDouble("h").toFloat(), it.optDouble("e").toFloat()
+        )
     }
 
     private fun cutoutJson(cut: Cutout?): Any = cut?.let {
@@ -223,7 +237,8 @@ object Store {
                 o.optInt("swipeMs", 300), o.optDouble("swipePower", 0.35).toFloat(), 0, keys(o, "volKeys"),
                 cutoutOf(o.optJSONObject("cutout")),
                 chromaOf(o.optJSONObject("chroma")),
-                o.optBoolean("photo")
+                o.optBoolean("photo"),
+                adjustOf(o.optJSONObject("adjust"))
             )
         }
         val videoMs = clips.sumOf { it.lengthMs }
@@ -269,7 +284,7 @@ object Store {
                 it.float("x"), it.float("y"), it.float("scale"), it.float("volume"), keys(it, old = Ease.HOLD), keys(it, "volKeys"),
                 keys(it, "follow"), it.optDouble("followDx", 0.0).toFloat(), it.optDouble("followDy", 0.0).toFloat(), meta(it),
                 chromaOf(it.optJSONObject("chroma")), it.optDouble("speed", 1.0).toFloat(), it.optInt("velocity"),
-                cutoutOf(it.optJSONObject("cutout"))
+                cutoutOf(it.optJSONObject("cutout")), adjustOf(it.optJSONObject("adjust"))
             )
         }
         var effects = read(json, "effects") {

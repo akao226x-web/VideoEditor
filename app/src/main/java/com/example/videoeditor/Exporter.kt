@@ -150,6 +150,7 @@ class Exporter(private val context: Context, private val project: Project, short
         effects += Presentation.createForWidthAndHeight(
             width, height, if (project.fill) Presentation.LAYOUT_SCALE_TO_FIT_WITH_CROP else Presentation.LAYOUT_SCALE_TO_FIT
         )
+        clip.adjust?.let { effects += AdjustEffect(it) }
         clip.chroma?.let { effects += ChromaEffect(it, ChromaKey.load(context, it.background, maxOf(width, height))) }
         if (clip.isTransformed) effects += keyframes(clip, width.toFloat() / height)
         var swipe: BitmapOverlay? = null
@@ -464,7 +465,8 @@ class Exporter(private val context: Context, private val project: Project, short
         if (!overlay.isVideo) {
             return stillPictures.getOrPut(overlay.id) {
                 val still = Bitmap.createScaledBitmap(Media.picture(context, overlay.uri, maxOf(w, h)), w, h, true)
-                overlay.chroma?.let { ChromaKey.apply(still, it, ChromaKey.load(context, it.background, maxOf(w, h))) } ?: still
+                val keyed = overlay.chroma?.let { ChromaKey.apply(still, it, ChromaKey.load(context, it.background, maxOf(w, h))) } ?: still
+                overlay.adjust?.apply(keyed) ?: keyed
             }
         }
         // Reading single frames is slow, so the small video runs at 15 pictures a second
@@ -478,7 +480,8 @@ class Exporter(private val context: Context, private val project: Project, short
             val back = chromaBacks.getOrPut(overlay.id) { ChromaKey.load(context, it.background, maxOf(w, h)) ?: empty }
             ChromaKey.apply(frame, it, back.takeIf { b -> b !== empty })
         } ?: frame
-        videoFrames[overlay.id] = step to keyed
-        return keyed
+        val finished = overlay.adjust?.apply(keyed) ?: keyed
+        videoFrames[overlay.id] = step to finished
+        return finished
     }
 }

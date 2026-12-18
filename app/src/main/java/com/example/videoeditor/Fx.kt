@@ -63,7 +63,7 @@ val FX_NAMES = listOf(
     "RGB Split", "بلور شعاعی", "بلور جهت‌دار", "دیسپلیس", "ولاسیتی", "سینمایی",
     "قدیمی", "سرد", "گرم", "درام", "VHS", "فلاش", "موزاییک", "آینه", "دانه فیلم", "نشت نور",
     "اختلال دیجیتال", "نوار VHS", "پیکسل‌سورت", "پرتو نور", "عمق میدان", "خطوط سرعت", "فریم ضربه",
-    "هاله‌ی انرژی", "ماندگاری تصویر", "درخشش لبه", "موشن بلور", "کلون", "رنگ داغ", "کاشی",
+    "هاله‌ی انرژی", "ماندگاری تصویر", "درخشش لبه", "موشن بلور جهت‌دار", "کلون", "رنگ داغ", "کاشی",
     "زوم‌این", "زوم‌اوت", "لرزش زلزله", "لرزش دست", "لرزش ضربه",
     "ذرات نور", "آتش", "دود", "برق", "انرژی", "ذرات شناور"
 )
@@ -155,7 +155,9 @@ data class FxState(
     val hand: Float = 0f,
     val handSpeed: Float = 0.5f,
     val hit: Float = 0f,
-    val hitSpeed: Float = 0.5f
+    val hitSpeed: Float = 0.5f,
+    /** Direction of the motion blur, as a half turn from 0 to 1. */
+    val mblurAngle: Float = 0f
 ) {
     /** Black and white flashes of the impact frame: a short burst a few times a second. */
     fun impactAt(time: Long): Float = if (impact > 0f && (time / 1000.0 * 3.0) % 1.0 < 0.22) impact else 0f
@@ -331,8 +333,8 @@ data class FxState(
     val split: Float get() = glitch * 0.02f + rgb * 0.03f + vhs * 0.006f + digital * 0.025f + tape * 0.004f
 
     /** Direction and length of the straight blur, as fractions of the frame. */
-    val blurX: Float get() = cos(dirAngle * PI).toFloat() * directional * 0.08f + mblur * 0.06f
-    val blurY: Float get() = sin(dirAngle * PI).toFloat() * directional * 0.08f
+    val blurX: Float get() = cos(dirAngle * PI).toFloat() * directional * 0.08f + cos(mblurAngle * PI).toFloat() * mblur * 0.08f
+    val blurY: Float get() = sin(dirAngle * PI).toFloat() * directional * 0.08f + sin(mblurAngle * PI).toFloat() * mblur * 0.08f
 
     fun warpPhase(time: Long): Float = (time % 100000) / 1000f * (1 + displaceSpeed * 8)
 
@@ -383,7 +385,8 @@ fun Project.fxAt(time: Long): FxState {
         zoomScale = zoomOf(time),
         quake = power(FX_QUAKE), quakeSpeed = of(FX_QUAKE)?.speed ?: 0.5f,
         hand = power(FX_HAND), handSpeed = of(FX_HAND)?.speed ?: 0.5f,
-        hit = power(FX_HIT), hitSpeed = of(FX_HIT)?.speed ?: 0.5f
+        hit = power(FX_HIT), hitSpeed = of(FX_HIT)?.speed ?: 0.5f,
+        mblurAngle = of(FX_MBLUR)?.speed ?: 0f
     )
 }
 

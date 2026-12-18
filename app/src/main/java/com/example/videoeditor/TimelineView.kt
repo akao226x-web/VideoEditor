@@ -406,58 +406,232 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
 
     private fun number(v: Float) = if (v == v.toInt().toFloat()) v.toInt().toString() else String.format(Locale.US, "%.1f", v)
 
-    private fun volumeSign(volume: Float, normal: Float, keyed: Boolean): String {
-        val sb = StringBuilder()
-        if (volume <= 0.001f) sb.append("🔇") else if (volume < normal - 0.02f) sb.append("🔉") else if (volume > normal + 0.02f) sb.append("🔊")
-        if (keyed) sb.append("📈")
-        return sb.toString()
+    private class Badge(val icon: Int, val text: String = "")
+
+    private val FAST = 0
+    private val SLOW = 1
+    private val WAVE = 2
+    private val VOL_LOW = 3
+    private val VOL_HIGH = 4
+    private val MUTE = 5
+    private val RISING = 6
+    private val KEY = 7
+    private val PALETTE = 8
+    private val CUT = 9
+    private val SWAP = 10
+    private val HALF = 11
+    private val TURN = 12
+    private val FADE_IN = 13
+    private val FADE_OUT = 14
+    private val BEAT = 15
+    private val STAR = 16
+    private val PICTURE = 17
+    private val TUNE = 18
+
+    private fun MutableList<Badge>.volume(volume: Float, normal: Float, keyed: Boolean) {
+        if (volume <= 0.001f) add(Badge(MUTE)) else if (volume < normal - 0.02f) add(Badge(VOL_LOW))
+        else if (volume > normal + 0.02f) add(Badge(VOL_HIGH))
+        if (keyed) add(Badge(RISING))
     }
 
-    private fun speedSign(speed: Float, ramp: Boolean): String {
-        val sb = StringBuilder()
-        if (speed != 1f) sb.append(if (speed > 1f) "⏩" else "🐢").append(number(speed)).append("x")
-        if (ramp) sb.append("〰")
-        return sb.toString()
+    private fun MutableList<Badge>.speed(speed: Float, ramp: Boolean) {
+        if (speed != 1f) add(Badge(if (speed > 1f) FAST else SLOW, number(speed) + "x"))
+        if (ramp) add(Badge(WAVE))
     }
 
     /** Little signs that say what was changed on a piece of the main video. */
-    private fun clipBadges(c: Clip): String = buildString {
-        if (c.photo) append("🖼")
+    private fun clipBadges(c: Clip): List<Badge> = buildList {
+        if (c.photo) add(Badge(PICTURE))
         else {
-            append(speedSign(c.speed, c.velocity != 0))
-            append(volumeSign(c.volume, 1f, c.volumeKeys.isNotEmpty()))
+            speed(c.speed, c.velocity != 0)
+            volume(c.volume, 1f, c.volumeKeys.isNotEmpty())
         }
-        if (c.keyframes.isNotEmpty() || c.base != Keyframe(0)) append("◆")
-        if (c.chroma != null) append("🎨")
-        if (c.cutout != null) append("✂")
-        if (c.transition != 0) append("⇄")
-        if (c.gray) append("◐")
-        if (c.rotation != 0) append("⟳")
+        if (c.keyframes.isNotEmpty() || c.base != Keyframe(0)) add(Badge(KEY))
+        if (c.adjust != null) add(Badge(TUNE))
+        if (c.chroma != null) add(Badge(PALETTE))
+        if (c.cutout != null) add(Badge(CUT))
+        if (c.transition != 0) add(Badge(SWAP))
+        if (c.gray) add(Badge(HALF))
+        if (c.rotation != 0) add(Badge(TURN))
     }
 
     /** The same for songs, layers, texts and effects. */
-    private fun badges(item: Timed): String = when (item) {
-        is Overlay -> buildString {
-            if (item.isVideo) {
-                append(speedSign(item.speed, item.velocity != 0))
-                if (item.hasSound) append(volumeSign(item.volume, 1f, item.volumeKeys.isNotEmpty()))
+    private fun badges(item: Timed): List<Badge> = buildList {
+        when (item) {
+            is Overlay -> {
+                if (item.isVideo) {
+                    speed(item.speed, item.velocity != 0)
+                    if (item.hasSound) volume(item.volume, 1f, item.volumeKeys.isNotEmpty())
+                }
+                if (item.keys.isNotEmpty()) add(Badge(KEY))
+                if (item.adjust != null) add(Badge(TUNE))
+                if (item.chroma != null) add(Badge(PALETTE))
+                if (item.cutout != null) add(Badge(CUT))
             }
-            if (item.keys.isNotEmpty()) append("◆")
-            if (item.chroma != null) append("🎨")
-            if (item.cutout != null) append("✂")
+            is Sound -> {
+                volume(item.volume, 0.8f, item.keys.isNotEmpty())
+                if (item.fadeInMs > 0) add(Badge(FADE_IN))
+                if (item.fadeOutMs > 0) add(Badge(FADE_OUT))
+                if (item.beats.isNotEmpty()) add(Badge(BEAT))
+            }
+            is TextLayer -> {
+                if (item.animIn != 0 || item.animOut != 0) add(Badge(STAR))
+                if (item.motion != 0) add(Badge(WAVE))
+                if (item.keys.isNotEmpty()) add(Badge(KEY))
+            }
+            is Fx -> if (item.keys.isNotEmpty()) add(Badge(KEY))
         }
-        is Sound -> buildString {
-            append(volumeSign(item.volume, 0.8f, item.keys.isNotEmpty()))
-            if (item.fadeInMs > 0) append("↗")
-            if (item.fadeOutMs > 0) append("↘")
-            if (item.beats.isNotEmpty()) append("♪")
+    }
+
+    private val iconPath = Path()
+    private val iconBox = RectF()
+
+    /** Draws the signs in a row, each a small icon of its own (and a number for the speed). */
+    private fun drawBadges(canvas: Canvas, list: List<Badge>, startX: Float, baseline: Float) {
+        var x = startX
+        val r = 5 * dp
+        for (badge in list) {
+            drawIcon(canvas, badge.icon, x + r, baseline - 3.5f * dp, r)
+            x += 2 * r + 3 * dp
+            if (badge.text.isNotEmpty()) {
+                paint.style = Paint.Style.FILL
+                paint.color = Color.WHITE
+                paint.textSize = 9 * dp
+                paint.textAlign = Paint.Align.LEFT
+                canvas.drawText(badge.text, x - 1 * dp, baseline, paint)
+                x += paint.measureText(badge.text) + 3 * dp
+            }
+            x += 3 * dp
         }
-        is TextLayer -> buildString {
-            if (item.animIn != 0 || item.animOut != 0) append("✨")
-            if (item.motion != 0) append("〰")
-            if (item.keys.isNotEmpty()) append("◆")
+    }
+
+    private fun drawIcon(canvas: Canvas, icon: Int, cx: Float, cy: Float, r: Float) {
+        val p = paint
+        val path = iconPath
+        path.reset()
+        p.color = Color.WHITE
+        p.strokeWidth = 1.4f * dp
+        p.strokeCap = Paint.Cap.ROUND
+        p.strokeJoin = Paint.Join.ROUND
+        fun fill() { p.style = Paint.Style.FILL; canvas.drawPath(path, p) }
+        fun line() { p.style = Paint.Style.STROKE; canvas.drawPath(path, p) }
+        fun speaker() {
+            path.moveTo(cx - r, cy - 0.35f * r); path.lineTo(cx - 0.45f * r, cy - 0.35f * r)
+            path.lineTo(cx + 0.1f * r, cy - 0.85f * r); path.lineTo(cx + 0.1f * r, cy + 0.85f * r)
+            path.lineTo(cx - 0.45f * r, cy + 0.35f * r); path.lineTo(cx - r, cy + 0.35f * r); path.close()
+            fill()
         }
-        is Fx -> if (item.keys.isNotEmpty()) "◆" else ""
+        fun wave(radius: Float) {
+            iconBox.set(cx + 0.1f * r - radius, cy - radius, cx + 0.1f * r + radius, cy + radius)
+            p.style = Paint.Style.STROKE
+            canvas.drawArc(iconBox, -50f, 100f, false, p)
+        }
+        when (icon) {
+            FAST -> {
+                for (k in 0..1) {
+                    val o = cx - 0.9f * r + k * 1f * r
+                    path.moveTo(o, cy - 0.8f * r); path.lineTo(o + 0.95f * r, cy); path.lineTo(o, cy + 0.8f * r); path.close()
+                }
+                fill()
+            }
+            SLOW -> {
+                p.style = Paint.Style.FILL
+                canvas.drawRect(cx - r, cy - 0.8f * r, cx - 0.6f * r, cy + 0.8f * r, p)
+                path.moveTo(cx - 0.3f * r, cy - 0.8f * r); path.lineTo(cx + r, cy); path.lineTo(cx - 0.3f * r, cy + 0.8f * r); path.close()
+                fill()
+            }
+            WAVE -> {
+                path.moveTo(cx - r, cy)
+                path.cubicTo(cx - 0.6f * r, cy - 1.3f * r, cx - 0.2f * r, cy - 1.3f * r, cx, cy)
+                path.cubicTo(cx + 0.2f * r, cy + 1.3f * r, cx + 0.6f * r, cy + 1.3f * r, cx + r, cy)
+                line()
+            }
+            VOL_LOW -> { speaker(); wave(0.55f * r) }
+            VOL_HIGH -> { speaker(); wave(0.55f * r); wave(1.0f * r) }
+            MUTE -> {
+                speaker()
+                path.reset()
+                path.moveTo(cx + 0.3f * r, cy - 0.5f * r); path.lineTo(cx + r, cy + 0.5f * r)
+                path.moveTo(cx + r, cy - 0.5f * r); path.lineTo(cx + 0.3f * r, cy + 0.5f * r)
+                line()
+            }
+            RISING -> {
+                path.moveTo(cx - r, cy + 0.8f * r); path.lineTo(cx - 0.3f * r, cy + 0.1f * r)
+                path.lineTo(cx + 0.2f * r, cy + 0.4f * r); path.lineTo(cx + r, cy - 0.8f * r)
+                line()
+                p.style = Paint.Style.FILL
+                canvas.drawCircle(cx + r, cy - 0.8f * r, 0.28f * r, p)
+            }
+            KEY -> {
+                path.moveTo(cx, cy - r); path.lineTo(cx + 0.8f * r, cy); path.lineTo(cx, cy + r); path.lineTo(cx - 0.8f * r, cy); path.close()
+                fill()
+            }
+            PALETTE -> {
+                p.style = Paint.Style.STROKE
+                canvas.drawCircle(cx, cy, 0.95f * r, p)
+                p.style = Paint.Style.FILL
+                canvas.drawCircle(cx - 0.35f * r, cy - 0.25f * r, 0.2f * r, p)
+                canvas.drawCircle(cx + 0.35f * r, cy - 0.25f * r, 0.2f * r, p)
+                canvas.drawCircle(cx, cy + 0.4f * r, 0.2f * r, p)
+            }
+            CUT -> {
+                val dash = p.pathEffect
+                p.pathEffect = DashPathEffect(floatArrayOf(2.2f * dp, 1.8f * dp), 0f)
+                p.style = Paint.Style.STROKE
+                canvas.drawRoundRect(cx - 0.9f * r, cy - 0.9f * r, cx + 0.9f * r, cy + 0.9f * r, 2 * dp, 2 * dp, p)
+                p.pathEffect = dash
+                p.style = Paint.Style.FILL
+                canvas.drawCircle(cx, cy - 0.2f * r, 0.25f * r, p)
+                canvas.drawRect(cx - 0.45f * r, cy + 0.15f * r, cx + 0.45f * r, cy + 0.6f * r, p)
+            }
+            SWAP -> {
+                p.style = Paint.Style.STROKE
+                canvas.drawRect(cx - r, cy - 0.7f * r, cx + 0.2f * r, cy + 0.7f * r, p)
+                canvas.drawRect(cx - 0.2f * r, cy - 0.7f * r, cx + r, cy + 0.7f * r, p)
+            }
+            HALF -> {
+                p.style = Paint.Style.STROKE
+                canvas.drawCircle(cx, cy, 0.9f * r, p)
+                p.style = Paint.Style.FILL
+                iconBox.set(cx - 0.9f * r, cy - 0.9f * r, cx + 0.9f * r, cy + 0.9f * r)
+                canvas.drawArc(iconBox, 90f, 180f, true, p)
+            }
+            TURN -> {
+                iconBox.set(cx - 0.8f * r, cy - 0.8f * r, cx + 0.8f * r, cy + 0.8f * r)
+                p.style = Paint.Style.STROKE
+                canvas.drawArc(iconBox, -30f, 270f, false, p)
+                path.moveTo(cx + 0.55f * r, cy - 0.95f * r); path.lineTo(cx + 0.95f * r, cy - 0.35f * r); path.lineTo(cx + 0.2f * r, cy - 0.35f * r); path.close()
+                fill()
+            }
+            FADE_IN -> { path.moveTo(cx - r, cy + 0.7f * r); path.lineTo(cx + r, cy - 0.7f * r); path.lineTo(cx + r, cy + 0.7f * r); path.close(); fill() }
+            FADE_OUT -> { path.moveTo(cx + r, cy + 0.7f * r); path.lineTo(cx - r, cy - 0.7f * r); path.lineTo(cx - r, cy + 0.7f * r); path.close(); fill() }
+            BEAT -> {
+                p.style = Paint.Style.FILL
+                val heights = floatArrayOf(0.5f, 1f, 0.7f)
+                for (k in 0..2) canvas.drawRect(cx - r + k * 0.75f * r, cy + 0.9f * r - heights[k] * 1.8f * r, cx - r + k * 0.75f * r + 0.45f * r, cy + 0.9f * r, p)
+            }
+            STAR -> {
+                path.moveTo(cx, cy - r); path.quadTo(cx, cy, cx + r, cy); path.quadTo(cx, cy, cx, cy + r)
+                path.quadTo(cx, cy, cx - r, cy); path.quadTo(cx, cy, cx, cy - r); path.close()
+                fill()
+            }
+            PICTURE -> {
+                p.style = Paint.Style.STROKE
+                canvas.drawRoundRect(cx - r, cy - 0.85f * r, cx + r, cy + 0.85f * r, 2 * dp, 2 * dp, p)
+                path.moveTo(cx - 0.8f * r, cy + 0.7f * r); path.lineTo(cx - 0.2f * r, cy - 0.1f * r)
+                path.lineTo(cx + 0.2f * r, cy + 0.4f * r); path.lineTo(cx + 0.45f * r, cy + 0.1f * r); path.lineTo(cx + 0.8f * r, cy + 0.7f * r); path.close()
+                fill()
+            }
+            TUNE -> {
+                p.style = Paint.Style.STROKE
+                canvas.drawLine(cx - r, cy - 0.5f * r, cx + r, cy - 0.5f * r, p)
+                canvas.drawLine(cx - r, cy + 0.5f * r, cx + r, cy + 0.5f * r, p)
+                p.style = Paint.Style.FILL
+                canvas.drawCircle(cx - 0.3f * r, cy - 0.5f * r, 0.35f * r, p)
+                canvas.drawCircle(cx + 0.4f * r, cy + 0.5f * r, 0.35f * r, p)
+            }
+        }
+        p.style = Paint.Style.FILL
     }
 
     private fun seconds(ms: Long) = String.format(Locale.US, "%.2f", ms / 1000f)
@@ -499,11 +673,10 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
             paint.color = Color.WHITE
             paint.textSize = 10 * dp
             paint.textAlign = Paint.Align.LEFT
-            val signs = clipBadges(clip)
-            canvas.drawText(
-                seconds(clip.lengthMs) + (if (signs.isNotEmpty()) "  $signs" else ""),
-                maxOf(rect.left, 0f) + 7 * dp, rect.top + 11 * dp, paint
-            )
+            val length = seconds(clip.lengthMs)
+            val textX = maxOf(rect.left, 0f) + 7 * dp
+            canvas.drawText(length, textX, rect.top + 11 * dp, paint)
+            drawBadges(canvas, clipBadges(clip), textX + paint.measureText(length) + 6 * dp, rect.top + 11 * dp)
             canvas.restore()
 
             val visibleKeys = clip.keyframes.filter { it.timeMs in clip.startMs..clip.endMs }
@@ -610,13 +783,7 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
             canvas.drawText(seconds(item.endMs - item.atMs) + "  " + label, maxOf(rect.left, 0f) + 12 * dp, rect.top + 13 * dp, paint)
         }
         val marks = badges(item)
-        if (marks.isNotEmpty() && rect.height() > 24 * dp) {
-            paint.style = Paint.Style.FILL
-            paint.color = 0xF0FFFFFF.toInt()
-            paint.textSize = 10 * dp
-            paint.textAlign = Paint.Align.LEFT
-            canvas.drawText(marks, maxOf(rect.left, 0f) + 12 * dp, rect.top + 26 * dp, paint)
-        }
+        if (marks.isNotEmpty() && rect.height() > 24 * dp) drawBadges(canvas, marks, maxOf(rect.left, 0f) + 12 * dp, rect.top + 27 * dp)
         paint.style = Paint.Style.FILL
         val itemXs = item.keys.map { xOf(item.timeOfLocal(it.timeMs)) }
         drawKeySpan(canvas, itemXs, rect.bottom - 8 * dp)

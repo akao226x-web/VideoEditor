@@ -116,6 +116,7 @@ class MainActivity : AppCompatActivity() {
     /** Neighbouring pieces of the same file play as one, so cuts do not make the player stop. */
     private class Segment(val uri: Uri, val from: Long, val to: Long, val speed: Float, val atMs: Long, val clip: Clip)
     private lateinit var photoView: ImageView
+    private var adjustShown: Adjust? = null
     private var photoShown: Pair<Uri, Bitmap?>? = null
     private var segments = emptyList<Segment>()
     private var loadedPieces: List<Triple<Uri, Long, Long>> = emptyList()
@@ -838,7 +839,7 @@ class MainActivity : AppCompatActivity() {
         tile("آرت‌ساز", R.drawable.ic_effect, 76, 11f, small, 1f, action = soon)
         tile("ادیت صدا", R.drawable.ic_music, 76, 11f, small, 1f, action = soon)
         tile("انیمیت", R.drawable.ic_key, 76, 11f, small, 1f, action = soon)
-        tile("ویدیو عمودی", R.drawable.ic_resize, 76, 11f, small, 1f, "") { startProject(true) }
+        tile("ویدیو افقی", R.drawable.ic_resize, 76, 11f, small, 1f, "") { startProject(true) }
         column.addView(small, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
         column.addView(TextView(this).apply {
             text = "پروژه‌های من"
@@ -1254,6 +1255,7 @@ class MainActivity : AppCompatActivity() {
         tool(R.drawable.ic_speed, "سرعت", true) { speedPanel() }
         tool(R.drawable.ic_cutout, "حذف بک‌گراند", true) { cutoutTool() }
         tool(R.drawable.ic_chroma, "حذف رنگ", true) { chromaPanel() }
+        tool(R.drawable.ic_adjust, "تنظیم رنگ", true) { adjustPanel() }
         tool(R.drawable.ic_target, "تعقیب سوژه", true) { enterPick(1) }
         tool(R.drawable.ic_rotate, "چرخش", true) { editClip { it.copy(rotation = (it.rotation + 90) % 360) } }
         tool(R.drawable.ic_reset, "اندازه اول", true) { editClip { it.copy(keyframes = emptyList(), base = Keyframe(0)) } }
@@ -1772,9 +1774,9 @@ class MainActivity : AppCompatActivity() {
         }
         if (fx.kind == FX_SHAKE || fx.kind == FX_GLITCH || fx.kind == FX_DISPLACE || fx.kind == FX_DIRECTIONAL || fx.kind == FX_VELOCITY ||
             fx.kind == FX_STROBE || fx.kind == FX_LEAK || fx.kind == FX_ZOOM_IN || fx.kind == FX_ZOOM_OUT ||
-            fx.kind == FX_QUAKE || fx.kind == FX_HAND || fx.kind == FX_HIT || isParticle(fx.kind)
+            fx.kind == FX_QUAKE || fx.kind == FX_HAND || fx.kind == FX_HIT || fx.kind == FX_MBLUR || isParticle(fx.kind)
         ) {
-            val name = if (fx.kind == FX_DIRECTIONAL) "زاویه" else "سرعت"
+            val name = if (fx.kind == FX_DIRECTIONAL || fx.kind == FX_MBLUR) "زاویه" else "سرعت"
             slider(name, 0, 100, (fx.speed * 100).roundToInt()) { v -> edit { it.copy(speed = v / 100f) } }
         }
         if (isParticle(fx.kind)) {
@@ -3009,7 +3011,7 @@ class MainActivity : AppCompatActivity() {
             if (clip.photo) Long.MAX_VALUE else clip.sourceDurationMs, at, at + clip.lengthMs, if (clip.photo) 0 else clip.startMs,
             0.5f + base.x, 0.5f + base.y, fit * base.zoom, clip.volume,
             clip.keyframes.map { it.copy(x = 0.5f + it.x, y = 0.5f + it.y) }, clip.volumeKeys,
-            chroma = clip.chroma, speed = clip.speed, velocity = clip.velocity, cutout = clip.cutout
+            chroma = clip.chroma, speed = clip.speed, velocity = clip.velocity, cutout = clip.cutout, adjust = clip.adjust
         )
         change(project.copy(clips = project.clips.filterIndexed { i, _ -> i != index }, overlays = project.overlays + overlay))
         select(overlay.id, jump = false)
@@ -3025,14 +3027,14 @@ class MainActivity : AppCompatActivity() {
         val clip = if (!overlay.isVideo) {
             Clip(
                 overlay.uri, 600_000, overlay.width, overlay.height, 0, length,
-                keyframes = moves, base = base, chroma = overlay.chroma, photo = true
+                keyframes = moves, base = base, chroma = overlay.chroma, photo = true, adjust = overlay.adjust
             )
         } else {
             Clip(
                 overlay.uri, overlay.limitMs, overlay.width, overlay.height, overlay.fromMs,
                 (overlay.fromMs + (length * overlay.speed).toLong()).coerceAtMost(overlay.limitMs),
                 overlay.speed, overlay.volume, 0, false, moves, base, 0, 300, 0.35f, overlay.velocity,
-                overlay.volumeKeys, overlay.cutout, overlay.chroma
+                overlay.volumeKeys, overlay.cutout, overlay.chroma, adjust = overlay.adjust
             )
         }
         // It goes in at the join of the main videos that is nearest to where it started
@@ -3210,6 +3212,70 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ---------- Choosing a subject, removing the background ----------
+
+    private var adjustTarget: Long? = null
+
+    private fun currentAdjust(): Adjust {
+        val overlay = adjustTarget?.let { project.find(it) } as? Overlay
+        return (if (overlay != null) overlay.adjust else currentIndex()?.let { project.clips[it].adjust }) ?: Adjust()
+    }
+
+    private fun editAdjust(edit: (Adjust) -> Adjust) {
+        val overlay = adjustTarget?.let { project.find(it) } as? Overlay
+        if (overlay != null) {
+            project = project.copy(overlays = project.overlays.map {
+                if (it.id == overlay.id) it.copy(adjust = edit(it.adjust ?: Adjust()).takeIf { a -> !a.isNeutral }) else it
+            })
+        } else {
+            val index = currentIndex() ?: return
+            replaceClip(index, project.clips[index].copy(adjust = edit(project.clips[index].adjust ?: Adjust()).takeIf { a -> !a.isNeutral }))
+        }
+        updatePreview()
+    }
+
+    /** Light and colour of the chosen picture or added video, or else of the main video piece under the white line. */
+    private fun adjustPanel(first: Boolean = true) {
+        if (first) {
+            val picked = selected?.let { project.find(it) }
+            if (picked != null && picked !is Overlay) return toast("یک ویدیو یا عکس را انتخاب کن")
+            if (lockedItem(picked)) return
+            adjustTarget = (picked as? Overlay)?.id
+            if (adjustTarget == null && currentIndex() == null) return toast("اول یک ویدیو اضافه کن")
+            remember()
+        }
+        val now = currentAdjust()
+        openPanel(dp(430), 0.62f)
+        panel.addView(label("آماده"))
+        strip(Adjust.presets.map { (name, preset) ->
+            button(name) {
+                editAdjust { preset }
+                adjustPanel(false)
+            }
+        })
+        val rows = listOf<Triple<String, Float, (Adjust, Float) -> Adjust>>(
+            Triple("نور", now.brightness) { a, v -> a.copy(brightness = v) },
+            Triple("نوردهی", now.exposure) { a, v -> a.copy(exposure = v) },
+            Triple("کنتراست", now.contrast) { a, v -> a.copy(contrast = v) },
+            Triple("شدت رنگ", now.saturation) { a, v -> a.copy(saturation = v) },
+            Triple("دما (سرد تا گرم)", now.warmth) { a, v -> a.copy(warmth = v) },
+            Triple("تینت (سبز تا بنفش)", now.tint) { a, v -> a.copy(tint = v) },
+            Triple("محو شدن سیاهی", now.fade) { a, v -> a.copy(fade = v) },
+            Triple("چرخش رنگ", now.hue) { a, v -> a.copy(hue = v) }
+        )
+        for ((name, value, change) in rows) {
+            slider(name, -100, 100, (value * 100).roundToInt()) { v -> editAdjust { change(it, v / 100f) } }
+        }
+        val actions = LinearLayout(this)
+        actions.addSpaced(button("تأیید ✓", primary = true) {
+            closePanel()
+            refresh()
+        })
+        actions.addSpaced(button("از اول") {
+            editAdjust { Adjust() }
+            adjustPanel(false)
+        })
+        panel.addView(actions)
+    }
 
     private var chromaTarget: Long? = null
     private var chromaBack: Pair<Uri?, Bitmap?>? = null
@@ -3815,6 +3881,12 @@ class MainActivity : AppCompatActivity() {
         val size = texture.layoutParams
         resize(fxLayer, size.width, size.height)
         fxLayer.rotation = texture.rotation
+        if (clip.adjust != adjustShown) {
+            adjustShown = clip.adjust
+            val adjustment = clip.adjust
+            if (adjustment == null) mover.setLayerType(View.LAYER_TYPE_NONE, null)
+            else mover.setLayerType(View.LAYER_TYPE_HARDWARE, android.graphics.Paint().apply { colorFilter = adjustment.filter() })
+        }
         if (clip.photo) {
             if (photoShown?.first != clip.uri) photoShown = clip.uri to runCatching { Media.picture(this, clip.uri, 1280) }.getOrNull()
             photoView.setImageBitmap(photoShown?.second)
@@ -3963,7 +4035,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Overlay videos are previewed as a series of still frames. */
     private fun loadPicture(overlay: Overlay, holder: LayerView) {
-        val step = (if (overlay.isVideo) overlay.localTime(positionMs).coerceAtLeast(0) / 200 else 0L) to overlay.chroma
+        val step = (if (overlay.isVideo) overlay.localTime(positionMs).coerceAtLeast(0) / 200 else 0L) to (overlay.chroma to overlay.adjust)
         if (holder.drawn == step || holder.wanted != null) return
         holder.wanted = step
         frameLoader.execute {
@@ -3975,7 +4047,8 @@ class MainActivity : AppCompatActivity() {
                     Media.frame(retriever, step.first * 200, 360, 360)
                 } else Media.picture(this, overlay.uri, 720)
             }.getOrNull()?.let { raw ->
-                overlay.chroma?.let { ChromaKey.apply(raw, it, ChromaKey.load(this, it.background, 720)) } ?: raw
+                val keyed = overlay.chroma?.let { ChromaKey.apply(raw, it, ChromaKey.load(this, it.background, 720)) } ?: raw
+                overlay.adjust?.apply(keyed) ?: keyed
             }
             handler.post {
                 holder.wanted = null

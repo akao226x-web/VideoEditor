@@ -135,7 +135,8 @@ data class Clip(
     val cutout: Cutout? = null,
     val chroma: Chroma? = null,
     /** A picture on the main line; it lasts from startMs to endMs and has no sound. */
-    val photo: Boolean = false
+    val photo: Boolean = false,
+    val adjust: Adjust? = null
 ) {
     fun volumeAt(sourceMs: Long): Float = ramp(volumeKeys, sourceMs, volume)
 
@@ -362,7 +363,8 @@ data class Overlay(
     /** Kept only so that the speed ramp comes back when the video returns to the main line. */
     val velocity: Int = 0,
     /** Kept so that the background removal comes back when the video returns to the main line. */
-    val cutout: Cutout? = null
+    val cutout: Cutout? = null,
+    val adjust: Adjust? = null
 ) : Timed {
     override val rate: Float get() = speed
     override fun localTime(time: Long) = fromMs + ((time - atMs) * speed).toLong()
