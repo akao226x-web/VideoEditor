@@ -153,6 +153,7 @@ class Exporter(private val context: Context, private val project: Project, short
         clip.adjust?.let { effects += AdjustEffect(it) }
         clip.chroma?.let { effects += ChromaEffect(it, ChromaKey.load(context, it.background, maxOf(width, height))) }
         if (clip.isTransformed) effects += keyframes(clip, width.toFloat() / height)
+        if (clip.keyframes.any { it.alpha != 1f } || clip.base.alpha != 1f) effects += FadeEffect(clip)
         var swipe: BitmapOverlay? = null
         if (previous != null && clip.transition >= 9) {
             effects += lookIn(clip)

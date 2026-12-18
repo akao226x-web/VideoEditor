@@ -129,3 +129,20 @@ class AdjustEffect(adjust: Adjust) : PassEffect(ADJUST_VERTEX, ADJUST_FRAGMENT, 
         program.setFloatsUniform("uB", b)
     })
 })
+
+private const val FADE_FRAGMENT = """
+precision mediump float;
+uniform sampler2D uTex;
+uniform float uA;
+varying vec2 vTex;
+void main() {
+  vec4 c = texture2D(uTex, vTex);
+  gl_FragColor = vec4(c.rgb * uA, c.a);
+}
+"""
+
+/** A video that fades away through its keyframes: it goes to black. */
+@OptIn(UnstableApi::class)
+class FadeEffect(clip: Clip) : PassEffect(ADJUST_VERTEX, FADE_FRAGMENT, { program: GlProgram, since: Long, _: Float ->
+    program.setFloatUniform("uA", clip.transformAt(clip.startMs + clip.srcFromLocal(since)).alpha.coerceIn(0f, 1f))
+})

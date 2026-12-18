@@ -40,7 +40,7 @@ object Animations {
         }
         val key = item.keyAt(time)
         return when {
-            key != null -> Pose(key.x, key.y, key.zoom)
+            key != null -> Pose(key.x, key.y, key.zoom, key.alpha)
             item is TextLayer -> Pose(item.x, item.y, 1f)
             item is Overlay -> Pose(item.x, item.y, 1f)
             else -> Pose(0.5f, 0.5f, 1f)

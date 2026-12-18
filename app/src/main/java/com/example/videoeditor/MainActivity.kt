@@ -123,6 +123,11 @@ class MainActivity : AppCompatActivity() {
     /** The preview keeps drawing effects for a moment after a change, then rests while paused. */
     private var settleUntil = 0L
     /** Scrubbing jumps to the nearest key picture, which is fast; a moment later the exact one is shown. */
+    private var lastScrubSeek = 0L
+    private val scrubSeek = Runnable {
+        lastScrubSeek = SystemClock.uptimeMillis()
+        if (!playing && project.clips.isNotEmpty()) seekVideo()
+    }
     private val exactSeek = Runnable {
         player.setSeekParameters(SeekParameters.EXACT)
         if (!playing && project.clips.isNotEmpty()) seekVideo()
@@ -170,6 +175,7 @@ class MainActivity : AppCompatActivity() {
     /** The bars as they were when a drag began, so a group can move together. */
     private var dragOrigin: Map<Long, Timed> = emptyMap()
     private var lastManage = 0L
+    private var lastSpeedSet = 0L
 
     /** The keyframe being edited: the bar (or VIDEO), the piece of the video and the time of the key. */
     private var keyOwner: Long? = null
@@ -432,10 +438,14 @@ class MainActivity : AppCompatActivity() {
             override fun onScrub(time: Long) {
                 pause()
                 closePanel()
-                player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+                // Every frame is shown while the timeline moves; seeks are spaced so that the decoder can keep up
+                player.setSeekParameters(SeekParameters.EXACT)
                 handler.removeCallbacks(exactSeek)
-                handler.postDelayed(exactSeek, 250)
-                seek(time)
+                positionMs = time.coerceIn(0, project.lengthMs)
+                updatePreview()
+                val wait = 60 - (SystemClock.uptimeMillis() - lastScrubSeek)
+                handler.removeCallbacks(scrubSeek)
+                if (wait <= 0) scrubSeek.run() else handler.postDelayed(scrubSeek, wait)
             }
 
             override fun onSelect(id: Long?) {
@@ -485,6 +495,23 @@ class MainActivity : AppCompatActivity() {
                 closePanel()
                 select(owner, jump = false)
                 openKey(owner, clipIndex, timeMs)
+            }
+
+            override fun onTrimStart() {
+                pause()
+                closePanel()
+                remember()
+            }
+
+            override fun onTrim(index: Int, startMs: Long, endMs: Long) {
+                val clip = project.clips.getOrNull(index) ?: return
+                replaceClip(index, clip.copy(startMs = startMs, endMs = endMs))
+                positionMs = positionMs.coerceIn(0, project.lengthMs)
+                timeline.project = project
+            }
+
+            override fun onTrimEnd() {
+                refresh()
             }
 
             override fun onHold(id: Long) {
@@ -1997,7 +2024,7 @@ class MainActivity : AppCompatActivity() {
             val value = when (item) {
                 is Sound -> Keyframe(0, zoom = item.volumeAt(positionMs))
                 is Fx -> Keyframe(0, zoom = item.intensityAt(positionMs))
-                else -> Animations.rest(item, positionMs).let { Keyframe(0, it.zoom, it.x, it.y) }
+                else -> Animations.rest(item, positionMs).let { Keyframe(0, it.zoom, it.x, it.y, alpha = it.alpha) }
             }
             project = project.replace(item.keyed(value, positionMs))
             (project.find(item.id) as? Overlay)?.takeIf { it.hasSound }?.let {
@@ -2245,6 +2272,7 @@ class MainActivity : AppCompatActivity() {
                 keySlider("موقعیت عمودی", -100, 100, (key.y * 100).roundToInt()) { k, v -> k.copy(y = v / 100f) }
                 keySlider("زوم", 20, 500, (key.zoom * 100).roundToInt()) { k, v -> k.copy(zoom = v / 100f) }
                 keySlider("چرخش", -180, 180, key.angle.roundToInt()) { k, v -> k.copy(angle = v.toFloat()) }
+                keySlider("شفافیت (محو شدن)", 0, 100, (key.alpha * 100).roundToInt()) { k, v -> k.copy(alpha = v / 100f) }
             }
             item is Sound -> keySlider("صدا", 0, 100, (key.zoom * 100).roundToInt()) { k, v -> k.copy(zoom = v / 100f) }
             item is Fx -> keySlider("شدت", 0, 100, (key.zoom * 100).roundToInt()) { k, v -> k.copy(zoom = v / 100f) }
@@ -2252,6 +2280,7 @@ class MainActivity : AppCompatActivity() {
                 keySlider("موقعیت افقی", 0, 100, (key.x * 100).roundToInt()) { k, v -> k.copy(x = v / 100f) }
                 keySlider("موقعیت عمودی", 0, 100, (key.y * 100).roundToInt()) { k, v -> k.copy(y = v / 100f) }
                 keySlider("زوم", 20, 500, (key.zoom * 100).roundToInt()) { k, v -> k.copy(zoom = v / 100f) }
+                keySlider("شفافیت (محو شدن)", 0, 100, (key.alpha * 100).roundToInt()) { k, v -> k.copy(alpha = v / 100f) }
             }
         }
         volumeKeyNear()?.let { v ->
@@ -2436,7 +2465,7 @@ class MainActivity : AppCompatActivity() {
                     else -> item
                 }
                 item.keys.isNotEmpty() && item.visibleAt(positionMs) ->
-                    item.keyed(Keyframe(0, (pose.zoom * zoom).coerceIn(0.2f, 5f), x, y), positionMs)
+                    item.keyed(Keyframe(0, (pose.zoom * zoom).coerceIn(0.2f, 5f), x, y, alpha = Animations.rest(item, positionMs).alpha), positionMs)
                 item is TextLayer -> item.copy(x = x, y = y, size = (item.size * zoom).coerceIn(24f, 220f))
                 item is Overlay -> item.copy(x = x, y = y, scale = (item.scale * zoom).coerceIn(0.1f, 1.5f))
                 else -> item
@@ -3616,7 +3645,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadWaveforms() {
-        for (uri in project.sounds.map { it.uri }.distinct()) {
+        val sources = project.sounds.map { it.uri } + project.clips.filter { !it.photo }.map { it.uri } +
+            project.overlays.filter { it.isVideo && it.hasSound }.map { it.uri }
+        for (uri in sources.distinct()) {
             if (uri in waveforms || !wavesLoading.add(uri)) continue
             thread {
                 val peaks = runCatching { Media.waveform(this, uri) }.getOrDefault(FloatArray(1))
@@ -3722,7 +3753,11 @@ class MainActivity : AppCompatActivity() {
         val segment = segments.getOrNull(index)
         if (segment != null) {
             val wanted = if (segment.clip.velocity != 0) segment.clip.speedAt(positionMs - segment.atMs) else segment.speed
-            if (abs(player.playbackParameters.speed - wanted) > 0.01f) {
+            val steady = segment.clip.velocity == 0
+            if (abs(player.playbackParameters.speed - wanted) > (if (steady) 0.01f else 0.06f) &&
+                (steady || now - lastSpeedSet > 120)
+            ) {
+                lastSpeedSet = now
                 player.playbackParameters = PlaybackParameters(wanted, wanted)
             }
             project.clips.getOrNull(project.indexAt(positionMs))?.let {
@@ -3774,8 +3809,9 @@ class MainActivity : AppCompatActivity() {
                 audio.playbackParameters = PlaybackParameters(item.speed, item.speed)
             }
             val expected = item.localTime(positionMs)
-            if (!audio.playWhenReady || abs(audio.currentPosition - expected) > 400) {
-                audio.seekTo(expected)
+            if (!audio.playWhenReady || abs(audio.currentPosition - expected) > 160) {
+                // A started player needs a moment before the sound comes out, so it is sent a little ahead
+                audio.seekTo(expected + 70)
                 audio.play()
             }
         }
@@ -3883,7 +3919,7 @@ class MainActivity : AppCompatActivity() {
         videoGroup.scaleY = scale
         videoGroup.translationX = moveX
         videoGroup.translationY = moveY
-        videoGroup.alpha = alpha
+        videoGroup.alpha = alpha * clip.transformAt(sourceTime(index)).alpha
     }
 
     private fun updateEffects() {

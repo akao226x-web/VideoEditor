@@ -87,7 +87,7 @@ fun between(keys: List<Keyframe>, time: Long): Keyframe? {
     val e = a.ease.at(t)
     return Keyframe(
         time, a.zoom + (b.zoom - a.zoom) * e, a.x + (b.x - a.x) * e, a.y + (b.y - a.y) * e,
-        a.angle + (b.angle - a.angle) * e, a.ease
+        a.angle + (b.angle - a.angle) * e, a.ease, a.alpha + (b.alpha - a.alpha) * e
     )
 }
 
@@ -105,7 +105,9 @@ data class Keyframe(
     val y: Float = 0f,
     val angle: Float = 0f,
     /** The speed curve from this key to the next one. */
-    val ease: Ease = Ease.LINEAR
+    val ease: Ease = Ease.LINEAR,
+    /** 1 is fully seen, 0 is gone; a picture or text fades away (a video fades to black). */
+    val alpha: Float = 1f
 )
 
 data class Clip(

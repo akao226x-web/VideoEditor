@@ -89,7 +89,7 @@ object Store {
     private fun key(k: Keyframe) = JSONArray()
         .put(k.timeMs).put(k.zoom.toDouble()).put(k.x.toDouble()).put(k.y.toDouble()).put(k.angle.toDouble())
         .put(k.ease.x1.toDouble()).put(k.ease.y1.toDouble()).put(k.ease.x2.toDouble()).put(k.ease.y2.toDouble())
-        .put(if (k.ease.hold) 1 else 0)
+        .put(if (k.ease.hold) 1 else 0).put(k.alpha.toDouble())
 
     /** Keys saved before the speed curves existed have none: their movement held until the next key. */
     private fun key(a: JSONArray, old: Ease = Ease.LINEAR) = Keyframe(
@@ -98,7 +98,8 @@ object Store {
         if (a.length() >= 10) Ease(
             a.getDouble(5).toFloat(), a.getDouble(6).toFloat(), a.getDouble(7).toFloat(), a.getDouble(8).toFloat(),
             a.getInt(9) == 1
-        ) else old
+        ) else old,
+        if (a.length() >= 11) a.getDouble(10).toFloat() else 1f
     )
 
     private fun metaJson(m: Meta) = JSONObject().put("name", m.name).put("color", m.color)

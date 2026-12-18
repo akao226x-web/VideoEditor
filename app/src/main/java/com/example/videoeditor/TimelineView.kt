@@ -39,6 +39,10 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
         fun onReorder(from: Int, to: Int)
         /** A keyframe marker was tapped; clipIndex is the piece of the video when owner is VIDEO. */
         fun onKeyTap(owner: Long, clipIndex: Int, timeMs: Long)
+        /** An edge of a piece of the main video is being dragged: the new part of its source that is used. */
+        fun onTrimStart()
+        fun onTrim(index: Int, startMs: Long, endMs: Long)
+        fun onTrimEnd()
     }
 
     var project = Project()
@@ -122,7 +126,9 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
         paint.style = Paint.Style.FILL
     }
 
-    private enum class Mode { SCROLL, MOVE, LEFT, RIGHT, REORDER }
+    private enum class Mode { SCROLL, MOVE, LEFT, RIGHT, REORDER, TRIM_START, TRIM_END }
+    private var trimIndex = -1
+    private var trimClip: Clip? = null
     private var mode = Mode.SCROLL
     private var downX = 0f
     private var downY = 0f
@@ -258,8 +264,25 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
                         downRow = rowOf[item.id] ?: 0
                     }
                 }
+                if (selected == VIDEO && mode == Mode.SCROLL && project.clips.isNotEmpty() && event.y in videoTop - 6 * dp..videoBottom + 6 * dp) {
+                    // The handles at the two ends of the chosen piece of the main video
+                    val index = project.indexAt(positionMs.coerceAtMost(maxOf(0, project.videoMs - 1)))
+                    val left = xOf(project.startOf(index))
+                    val right = xOf(project.startOf(index) + project.clips[index].lengthMs)
+                    val reach = 22 * dp
+                    val edge = when {
+                        abs(event.x - left) < reach && abs(event.x - left) <= abs(event.x - right) -> Mode.TRIM_START
+                        abs(event.x - right) < reach -> Mode.TRIM_END
+                        else -> Mode.SCROLL
+                    }
+                    if (edge != Mode.SCROLL) {
+                        mode = edge
+                        trimIndex = index
+                        trimClip = project.clips[index]
+                    }
+                }
                 cancelHold()
-                holdTimer = Runnable { holdFired() }.also { postDelayed(it, 380) }
+                if (mode == Mode.SCROLL) holdTimer = Runnable { holdFired() }.also { postDelayed(it, 380) }
             }
             MotionEvent.ACTION_MOVE -> {
                 val dx = event.x - downX
@@ -275,6 +298,22 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
                 if (!dragged) {
                     dragged = true
                     if (target != null) listener.onEditStart()
+                    if (mode == Mode.TRIM_START || mode == Mode.TRIM_END) listener.onTrimStart()
+                }
+                val original = trimClip
+                if ((mode == Mode.TRIM_START || mode == Mode.TRIM_END) && original != null) {
+                    // Pulling an edge outwards shows more of the video that was cut away, pushing it inwards cuts more
+                    val moved = (dx / pxPerMs * original.speed).toLong()
+                    val least = (300 * original.speed).toLong()
+                    if (mode == Mode.TRIM_START) {
+                        val start = if (original.photo) 0L else (original.startMs + moved).coerceIn(0L, original.endMs - least)
+                        val end = if (original.photo) (original.endMs - moved).coerceIn(least, original.sourceDurationMs) else original.endMs
+                        listener.onTrim(trimIndex, start, end)
+                    } else {
+                        val end = (original.endMs + moved).coerceIn(original.startMs + least, original.sourceDurationMs)
+                        listener.onTrim(trimIndex, original.startMs, end)
+                    }
+                    return true
                 }
                 val item = target
                 if (item == null) {
@@ -303,6 +342,12 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
                     mode = Mode.SCROLL
                     invalidate()
                     if (event.actionMasked == MotionEvent.ACTION_UP && from >= 0 && to >= 0) listener.onReorder(from, to)
+                    return true
+                }
+                if (mode == Mode.TRIM_START || mode == Mode.TRIM_END) {
+                    if (dragged) listener.onTrimEnd() else if (event.actionMasked == MotionEvent.ACTION_UP) tap(event.x, event.y)
+                    trimClip = null
+                    mode = Mode.SCROLL
                     return true
                 }
                 if (dragged) {
@@ -664,6 +709,7 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
                 }
                 x += tile
             }
+            drawClipWave(canvas, clip, rect)
             // A coloured ribbon with the length and the signs of what was changed, like the bars of the layers
             paint.style = Paint.Style.FILL
             paint.color = (tint and 0xFFFFFF) or 0xD0000000.toInt()
@@ -697,6 +743,19 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
                 paint.strokeWidth = (if (selected == VIDEO) 3 else 1) * dp
                 paint.color = if (selected == VIDEO) Color.WHITE else Color.GRAY
                 canvas.drawRoundRect(rect, 7 * dp, 7 * dp, paint)
+                if (selected == VIDEO) {
+                    // A button at each end: drag it to cut more or to bring back what was cut
+                    for (edgeX in floatArrayOf(rect.left, rect.right)) {
+                        val half = 6 * dp
+                        val tall = (rect.height() * 0.62f) / 2
+                        paint.style = Paint.Style.FILL
+                        paint.color = Color.WHITE
+                        canvas.drawRoundRect(edgeX - half, rect.centerY() - tall, edgeX + half, rect.centerY() + tall, 4 * dp, 4 * dp, paint)
+                        paint.color = Color.rgb(60, 40, 110)
+                        canvas.drawRect(edgeX - 1.8f * dp, rect.centerY() - tall * 0.5f, edgeX - 0.6f * dp, rect.centerY() + tall * 0.5f, paint)
+                        canvas.drawRect(edgeX + 0.6f * dp, rect.centerY() - tall * 0.5f, edgeX + 1.8f * dp, rect.centerY() + tall * 0.5f, paint)
+                    }
+                }
             }
         }
     }
@@ -827,6 +886,30 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
             for (x in listOf(rect.left, rect.right)) {
                 canvas.drawRoundRect(x - 5 * dp, rect.top, x + 5 * dp, rect.bottom, 3 * dp, 3 * dp, paint)
             }
+        }
+    }
+
+    /** The sound of a piece of the main video along its lower edge, as loud as it is played (speed, cut and volume count). */
+    private fun drawClipWave(canvas: Canvas, clip: Clip, rect: RectF) {
+        if (clip.photo) return
+        val peaks = waveforms[clip.uri] ?: return
+        val step = 3 * dp
+        val strip = 16 * dp
+        paint.style = Paint.Style.FILL
+        paint.color = 0xDD9BEB8C.toInt()
+        var x = rect.left + (maxOf(0f, -rect.left) / step).toInt() * step
+        val limit = minOf(rect.right, width.toFloat())
+        while (x < limit) {
+            val local = ((x - rect.left) / pxPerMs).toLong()
+            val source = clip.startMs + clip.srcFromLocal(local)
+            val bucket = (source / Media.BUCKET_MS).toInt()
+            val count = (step / pxPerMs * clip.speed / Media.BUCKET_MS).toInt().coerceAtLeast(1)
+            var peak = 0f
+            for (i in bucket until minOf(bucket + count, peaks.size)) peak = maxOf(peak, peaks[i])
+            val volume = clip.volumeAt(source).coerceIn(0f, 1.5f)
+            val h = maxOf(dp / 2, peak * volume * strip)
+            canvas.drawRect(x, rect.bottom - 3 * dp - h, x + 2 * dp, rect.bottom - 3 * dp, paint)
+            x += step
         }
     }
 
