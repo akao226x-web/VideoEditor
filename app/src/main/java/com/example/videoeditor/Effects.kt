@@ -21,7 +21,8 @@ data class Pose(
 /** Entrance and exit animations of texts. Preview and export both use this. */
 object Animations {
     private val more = listOf(
-        "چرخش", "زوم شدید", "ورق‌خوردن", "فنری", "کشیده", "سقوط", "لغزش‌چرخان", "تاب‌خوردن", "لرزش", "چشمک"
+        "چرخش", "زوم شدید", "ورق‌خوردن", "فنری", "کشیده", "سقوط", "لغزش‌چرخان", "تاب‌خوردن", "لرزش", "چشمک",
+        "گلیچ", "گلیچ و کلمه‌به‌کلمه"
     )
     val inNames = listOf("بدون", "محو", "از پایین", "از بالا", "از چپ", "از راست", "بزرگ‌شدن", "پرش") + more
     val outNames = listOf("بدون", "محو", "به پایین", "به بالا", "به چپ", "به راست", "کوچک‌شدن", "پرش") + more
@@ -29,7 +30,7 @@ object Animations {
     val categories = listOf(
         "بدون" to listOf(0), "محو" to listOf(1), "حرکت" to listOf(2, 3, 4, 5, 14),
         "مقیاس" to listOf(6, 7, 9, 11), "چرخش" to listOf(8, 15),
-        "کشش و ورق" to listOf(10, 12), "فیزیکی و جلوه" to listOf(13, 16, 17)
+        "کشش و ورق" to listOf(10, 12), "فیزیکی و جلوه" to listOf(13, 16, 17), "گلیچ" to listOf(18, 19)
     )
     /** The position set by the user, without any animation. */
     fun rest(item: Timed, time: Long): Pose {
@@ -96,6 +97,7 @@ object Animations {
             16 -> pose.copy(
                 x = pose.x + sin(p * 60f) * (1 - p) * (0.01f + 0.05f * power), alpha = pose.alpha * minOf(1f, p * 5)
             )
+            18, 19 -> glitch(pose, p, power)
             17 -> {
                 val step = (p * 16).toInt()
                 val blink = if (p > 0.85f) 1f else if (step % 3 != 0) 0.1f + 0.9f * p else 0.05f
@@ -103,6 +105,22 @@ object Animations {
             }
             else -> faded.copy(zoom = pose.zoom * (1 - (0.2f + 0.8f * power) * (1 - eased)).coerceAtLeast(0.05f))
         }
+    }
+
+    /** Jumps sideways, stretches and flickers in steps, and settles as the progress reaches 1. */
+    private fun glitch(pose: Pose, p: Float, power: Float): Pose {
+        val frame = (p * 26).toInt()
+        val random = kotlin.random.Random(frame * 7919 + 13)
+        val strength = (1 - p) * (0.4f + power)
+        val gone = random.nextFloat() < 0.32f * (1 - p) + (if (p < 0.12f) 0.35f else 0f)
+        val sideways = (random.nextFloat() - 0.5f) * 0.16f * strength
+        val up = (random.nextFloat() - 0.5f) * 0.03f * strength * (if (frame % 3 == 0) 1f else 0f)
+        val wide = 1 + (random.nextFloat() - 0.3f) * 0.9f * strength * (if (frame % 2 == 0) 1f else 0.3f)
+        val tilt = (random.nextFloat() - 0.5f) * 8f * strength
+        return pose.copy(
+            x = pose.x + sideways, y = pose.y + up, stretch = wide.coerceAtLeast(0.1f), rotation = pose.rotation + tilt,
+            alpha = pose.alpha * (if (gone) 0f else 0.55f + 0.45f * p)
+        )
     }
 
     private fun bounceOut(t: Float): Float {
@@ -140,6 +158,20 @@ object TextMotion {
 
     /** The part of the text that is visible; the typing motions show it letter by letter or word by word. */
     fun shown(layer: TextLayer, time: Long): String {
+        val typed = typed(layer, time)
+        if (layer.animIn != 19 && layer.animOut != 19) return typed
+        // The glitch animations that write the words one by one while the text comes and goes
+        fun length(ms: Int) = minOf(ms.toLong(), (layer.endMs - layer.atMs) / 2).coerceAtLeast(1)
+        var share = 1f
+        if (layer.animIn == 19) share = minOf(share, ((time - layer.atMs).toFloat() / length(layer.inMs)).coerceIn(0f, 1f))
+        if (layer.animOut == 19) share = minOf(share, ((layer.endMs - time).toFloat() / length(layer.outMs)).coerceIn(0f, 1f))
+        if (share >= 1f) return typed
+        val words = typed.split(" ")
+        if (words.size > 1) return words.take(kotlin.math.ceil(words.size * share).toInt().coerceIn(1, words.size)).joinToString(" ")
+        return typed.take(kotlin.math.ceil(typed.length * share).toInt().coerceIn(1, typed.length.coerceAtLeast(1)))
+    }
+
+    private fun typed(layer: TextLayer, time: Long): String {
         if (layer.motion == 14) {
             val words = layer.content.split(" ")
             val count = ((time - layer.atMs) / 1000f * (1 + layer.motionSpeed * 5)).toInt() + 1

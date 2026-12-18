@@ -205,6 +205,16 @@ object TextStyles {
         fun around(x: Float, y: Float): RectF = RectF(b.left - x, b.top - y, b.right + x, b.bottom + y)
     }
 
+    /** The neon tube look in another colour: tube, bright core and the colour of the glow. */
+    private fun neon(name: String, tube: Int, core: Int, glow: Int, font: Int = 14) = Style(name, font, 0.8f, 0.8f) {
+        val halo = glow and 0x00FFFFFF
+        stroke(s * 0.34f, halo or c(0x66000000), blur = s * 0.5f)
+        stroke(s * 0.18f, halo or c(0xAA000000), blur = s * 0.22f)
+        fill((tube and 0x00FFFFFF) or c(0x33000000))
+        stroke(s * 0.09f, tube)
+        stroke(s * 0.035f, core)
+    }
+
     val styles: List<Style> = listOf(
         // 1
         Style("طلای مذاب", 1, 0.5f, 0.6f) {
@@ -693,6 +703,53 @@ object TextStyles {
             }
             fill(c(0xFF2A2118))
             canvas.restore()
+        },
+        // 21 to 26: the neon tube in other colours
+        neon("نئون آبی", c(0xFF2979FF), c(0xFFE3F2FF), c(0xFF2979FF)),
+        neon("نئون فیروزه‌ای", c(0xFF00E5FF), c(0xFFE0FFFF), c(0xFF00B8D4)),
+        neon("نئون سبز", c(0xFF00E676), c(0xFFE8FFF1), c(0xFF00C853)),
+        neon("نئون زرد", c(0xFFFFEA00), c(0xFFFFFDE7), c(0xFFFFC400)),
+        neon("نئون نارنجی", c(0xFFFF9100), c(0xFFFFF3E0), c(0xFFFF6D00)),
+        neon("نئون بنفش", c(0xFFB388FF), c(0xFFF3E5FF), c(0xFF7C4DFF)),
+        neon("نئون قرمز", c(0xFFFF1744), c(0xFFFFE5EA), c(0xFFD50000)),
+        // 27
+        Style("گلیچ قرمز و سیاه", 14, 0.8f, 0.7f) {
+            stroke(s * 0.22f, c(0x88FF1744), blur = s * 0.28f)
+            fill(c(0xDDFF1744), dx = -s * 0.07f, dy = -s * 0.01f)
+            fill(c(0xCC6B0010), dx = s * 0.065f, dy = s * 0.022f)
+            stroke(s * 0.1f, c(0xFFFF1744))
+            val bands = listOf(
+                RectF(full.left, b.top + h * 0.14f, full.right, b.top + h * 0.27f),
+                RectF(full.left, b.top + h * 0.5f, full.right, b.top + h * 0.6f),
+                RectF(full.left, b.top + h * 0.76f, full.right, b.top + h * 0.85f)
+            )
+            canvas.save()
+            for (band in bands) canvas.clipOutRect(band)
+            fill(c(0xFF000000))
+            canvas.restore()
+            bands.forEachIndexed { i, band ->
+                canvas.save()
+                canvas.clipRect(band)
+                val move = s * (if (i % 2 == 0) 0.12f else -0.1f)
+                stroke(s * 0.1f, c(0xFFFF1744), dx = move)
+                fill(c(0xFF000000), dx = move)
+                fill(c(0xFFFF1744), dx = move + s * 0.05f, dy = s * 0.01f, blur = s * 0.01f)
+                fill(c(0xFF000000), dx = move)
+                canvas.restore()
+            }
+            clipped {
+                var y = b.top
+                while (y < b.bottom) {
+                    canvas.drawRect(b.left - s, y, b.right + s, y + s * 0.022f, Paint().apply { color = c(0x55FF1744) })
+                    y += s * 0.075f
+                }
+            }
+            for (i in 0 until 7) {
+                val left = rnd.nextBoolean()
+                val x = if (left) b.left - s * 0.1f - rnd.nextFloat() * s * 0.4f else b.right + rnd.nextFloat() * s * 0.4f
+                val y = b.top + rnd.nextFloat() * h
+                box(RectF(x, y, x + s * (0.1f + rnd.nextFloat() * 0.3f), y + s * 0.05f), 0f, if (i % 2 == 0) c(0xFFFF1744) else c(0xFF000000))
+            }
         }
     )
 
