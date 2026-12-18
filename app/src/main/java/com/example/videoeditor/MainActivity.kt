@@ -1298,7 +1298,8 @@ class MainActivity : AppCompatActivity() {
             "انرژی و نور" to listOf(FX_RAYS, FX_EDGE, FX_IMPACT, FX_LINES),
             "لنز و حرکت" to listOf(FX_DOF, FX_MBLUR),
             "چیدمان" to listOf(FX_TILES),
-            "نور و فلاش" to listOf(FX_LEAK, FX_STROBE),
+            "نور و فلاش" to listOf(FX_LEAK, FX_STROBE, FX_BLINK),
+            "لنز و ترند" to listOf(FX_FISHEYE, FX_KALEIDO, FX_RIPPLE, FX_SWIRL),
             "قدیمی" to listOf(FX_VHS, FX_GRAIN),
             "لرزش و حرکت" to listOf(FX_SHAKE, FX_QUAKE, FX_HAND, FX_HIT, FX_VELOCITY),
             "ذرات" to listOf(FX_LIGHT, FX_SMOKE, FX_LIGHTNING, FX_ENERGY, FX_FLOAT),
@@ -1766,7 +1767,8 @@ class MainActivity : AppCompatActivity() {
         }
         if (fx.kind == FX_SHAKE || fx.kind == FX_GLITCH || fx.kind == FX_DISPLACE || fx.kind == FX_DIRECTIONAL || fx.kind == FX_VELOCITY ||
             fx.kind == FX_STROBE || fx.kind == FX_LEAK || fx.kind == FX_ZOOM_IN || fx.kind == FX_ZOOM_OUT ||
-            fx.kind == FX_QUAKE || fx.kind == FX_HAND || fx.kind == FX_HIT || fx.kind == FX_MBLUR || isParticle(fx.kind)
+            fx.kind == FX_QUAKE || fx.kind == FX_HAND || fx.kind == FX_HIT || fx.kind == FX_MBLUR || isParticle(fx.kind) ||
+            fx.kind == FX_BLINK || fx.kind == FX_KALEIDO || fx.kind == FX_RIPPLE || fx.kind == FX_SWIRL
         ) {
             val name = if (fx.kind == FX_DIRECTIONAL || fx.kind == FX_MBLUR) "زاویه" else "سرعت"
             slider(name, 0, 100, (fx.speed * 100).roundToInt()) { v -> edit { it.copy(speed = v / 100f) } }

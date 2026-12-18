@@ -407,6 +407,64 @@ class Card(
                     val fade = kotlin.math.exp(-((phase * 3f) % 1f) * 7f)
                     scene(fade * kotlin.math.cos(phase * 120f) * side / 6, fade * sin(phase * 95f) * side / 8, sky, sun, hill)
                 }
+                FX_BLINK -> {
+                    scene(0f, 0f, sky, sun, hill)
+                    val shut = (sin(phase * 6.28f) * 0.5f + 0.5f)
+                    paint.style = Paint.Style.FILL
+                    paint.color = Color.BLACK
+                    canvas.drawRect(0f, 0f, side, side * 0.52f * shut, paint)
+                    canvas.drawRect(0f, side - side * 0.52f * shut, side, side, paint)
+                }
+                FX_FISHEYE -> {
+                    scene(0f, 0f, sky, sun, hill)
+                    canvas.save()
+                    canvas.clipPath(Path().apply { addCircle(side / 2, side / 2, side * 0.42f, Path.Direction.CW) })
+                    canvas.scale(1.45f, 1.45f, side / 2, side / 2)
+                    scene(0f, 0f, sky, sun, hill)
+                    canvas.restore()
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = side / 30
+                    paint.color = Color.argb(170, 255, 255, 255)
+                    canvas.drawCircle(side / 2, side / 2, side * 0.42f, paint)
+                }
+                FX_KALEIDO -> {
+                    val mid = side / 2
+                    for (k in 0 until 6) {
+                        val wedge = Path().apply {
+                            moveTo(mid, mid)
+                            lineTo(mid + side, mid)
+                            lineTo(mid + side * kotlin.math.cos(Math.PI / 3).toFloat(), mid + side * sin(Math.PI / 3).toFloat())
+                            close()
+                            transform(Matrix().apply { setRotate(k * 60f, mid, mid) })
+                        }
+                        canvas.save()
+                        canvas.clipPath(wedge)
+                        canvas.rotate(k * 60f + phase * 40f, mid, mid)
+                        if (k % 2 == 1) canvas.scale(1f, -1f, mid, mid)
+                        canvas.scale(1.6f, 1.6f, mid, mid)
+                        scene(0f, 0f, sky, sun, hill)
+                        canvas.restore()
+                    }
+                }
+                FX_RIPPLE -> {
+                    scene(0f, 0f, sky, sun, hill)
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = side / 40
+                    for (i in 0 until 4) {
+                        val reach = ((i * 0.25f + phase) % 1f)
+                        paint.color = Color.argb(((1 - reach) * 170).toInt(), 255, 255, 255)
+                        canvas.drawCircle(side / 2, side / 2, reach * side * 0.62f, paint)
+                    }
+                }
+                FX_SWIRL -> {
+                    for (step in 0 until 5) {
+                        canvas.save()
+                        canvas.clipPath(Path().apply { addCircle(side / 2, side / 2, side * 0.62f * (1 - step * 0.17f), Path.Direction.CW) })
+                        canvas.rotate(step * 16f * sin(phase * 6.28f), side / 2, side / 2)
+                        scene(0f, 0f, sky, sun, hill)
+                        canvas.restore()
+                    }
+                }
                 in FX_LIGHT..FX_FLOAT -> {
                     scene(0f, 0f, Color.rgb(18, 14, 36), Color.rgb(40, 30, 70), Color.rgb(12, 10, 24))
                     Particles.draw(canvas, side, side, Fx(0, kind, 0, 1000, 0.35f, 0.5f, option = particleColor(kind)), phase * 6f + 1f)

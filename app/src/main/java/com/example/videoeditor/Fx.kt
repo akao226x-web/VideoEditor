@@ -58,6 +58,11 @@ const val FX_ZOOM_OUT = 36
 const val FX_QUAKE = 37
 const val FX_HAND = 38
 const val FX_HIT = 39
+const val FX_BLINK = 46
+const val FX_FISHEYE = 47
+const val FX_KALEIDO = 48
+const val FX_RIPPLE = 49
+const val FX_SWIRL = 50
 val FX_NAMES = listOf(
     "سیاه‌وسفید", "لرزش", "هاله‌ی سیاه", "درخشش", "گلیچ",
     "RGB Split", "بلور شعاعی", "بلور جهت‌دار", "دیسپلیس", "ولاسیتی", "سینمایی",
@@ -65,7 +70,8 @@ val FX_NAMES = listOf(
     "اختلال دیجیتال", "نوار VHS", "پیکسل‌سورت", "پرتو نور", "عمق میدان", "خطوط سرعت", "فریم ضربه",
     "هاله‌ی انرژی", "ماندگاری تصویر", "درخشش لبه", "موشن بلور جهت‌دار", "کلون", "رنگ داغ", "کاشی",
     "زوم‌این", "زوم‌اوت", "لرزش زلزله", "لرزش دست", "لرزش ضربه",
-    "ذرات نور", "آتش", "دود", "برق", "انرژی", "ذرات شناور"
+    "ذرات نور", "آتش", "دود", "برق", "انرژی", "ذرات شناور",
+    "فلش سیاه", "لنز ماهی", "کالیدوسکوپ", "موج آب", "گرداب"
 )
 
 /** English names too, so the search finds an effect by either. */
@@ -76,7 +82,9 @@ val FX_ALIASES = mapOf(
     FX_HOT to "hot color", FX_TILES to "tiles mirror", FX_ZOOM_IN to "zoom in", FX_ZOOM_OUT to "zoom out",
     FX_QUAKE to "earthquake shake", FX_HAND to "handheld shake", FX_HIT to "hit shake impact",
     FX_LIGHT to "light particles sparkle", FX_FIRE to "fire flame", FX_SMOKE to "smoke", FX_LIGHTNING to "lightning thunder",
-    FX_ENERGY to "energy", FX_FLOAT to "floating particles bokeh"
+    FX_ENERGY to "energy", FX_FLOAT to "floating particles bokeh",
+    FX_BLINK to "black flash blink eye", FX_FISHEYE to "fisheye lens bulge", FX_KALEIDO to "kaleidoscope",
+    FX_RIPPLE to "water ripple wave", FX_SWIRL to "swirl twirl vortex"
 )
 
 /** Colours the person can pick for the aura, the edge glow and the rays. */
@@ -157,8 +165,28 @@ data class FxState(
     val hit: Float = 0f,
     val hitSpeed: Float = 0.5f,
     /** Direction of the motion blur, as a half turn from 0 to 1. */
-    val mblurAngle: Float = 0f
+    val mblurAngle: Float = 0f,
+    val fisheye: Float = 0f,
+    val kaleido: Float = 0f,
+    val ripple: Float = 0f,
+    val swirl: Float = 0f,
+    val lensSpeed: Float = 0.5f,
+    /** The black flash: the picture closes like an eyelid and opens again. */
+    val blink: Float = 0f,
+    val blinkSpeed: Float = 0.5f
 ) {
+    /** How far the eyelids are shut (0 open, 1 closed): a quick blink every second or two. */
+    fun blinkAt(time: Long): Float {
+        if (blink <= 0f) return 0f
+        val period = 1.7 / (0.5 + blinkSpeed * 2.0)
+        val phase = (time / 1000.0 % period) / period
+        val shut = 0.16
+        if (phase > shut) return 0f
+        return (sin(PI * phase / shut) * blink).toFloat()
+    }
+
+    fun lensPhase(time: Long): Float = (time % 100000) / 1000f * (0.5f + lensSpeed * 3f)
+
     /** Black and white flashes of the impact frame: a short burst a few times a second. */
     fun impactAt(time: Long): Float = if (impact > 0f && (time / 1000.0 * 3.0) % 1.0 < 0.22) impact else 0f
 
@@ -341,7 +369,8 @@ data class FxState(
     val needsPicture: Boolean
         get() = glow > 0f || glitch > 0f || rgb > 0f || radial > 0f || directional > 0f || displace > 0f || velocity > 0f ||
             vhs > 0f || pixel > 0f || mirror > 0f || digital > 0f || tape > 0f || sort > 0f || rays > 0f || dof > 0f ||
-            impact > 0f || aura > 0f || ghost > 0f || edge > 0f || mblur > 0f || copies > 0f || tiles > 0f
+            impact > 0f || aura > 0f || ghost > 0f || edge > 0f || mblur > 0f || copies > 0f || tiles > 0f ||
+            fisheye > 0f || kaleido > 0f || ripple > 0f || swirl > 0f
 }
 
 fun Project.fxAt(time: Long): FxState {
@@ -386,7 +415,10 @@ fun Project.fxAt(time: Long): FxState {
         quake = power(FX_QUAKE), quakeSpeed = of(FX_QUAKE)?.speed ?: 0.5f,
         hand = power(FX_HAND), handSpeed = of(FX_HAND)?.speed ?: 0.5f,
         hit = power(FX_HIT), hitSpeed = of(FX_HIT)?.speed ?: 0.5f,
-        mblurAngle = of(FX_MBLUR)?.speed ?: 0f
+        mblurAngle = of(FX_MBLUR)?.speed ?: 0f,
+        fisheye = power(FX_FISHEYE), kaleido = power(FX_KALEIDO), ripple = power(FX_RIPPLE), swirl = power(FX_SWIRL),
+        lensSpeed = of(FX_RIPPLE)?.speed ?: of(FX_KALEIDO)?.speed ?: of(FX_SWIRL)?.speed ?: 0.5f,
+        blink = power(FX_BLINK), blinkSpeed = of(FX_BLINK)?.speed ?: 0.5f
     )
 }
 
@@ -456,6 +488,7 @@ uniform sampler2D uTex;
 uniform float uGray, uVignette, uGlow, uDx, uDy, uZoom, uSplit, uRadial, uWarp, uPhase, uCinema, uBar;
 uniform float uVhs, uFlash, uCells, uMirror, uGrain, uSeed, uLeak, uLeakPos, uAspect;
 uniform float uDig, uTape, uTapePos, uSort, uRays, uDof, uLines, uImpact, uAura, uGhost, uEdge, uClone, uTiles, uTileMirror;
+uniform float uFish, uKal, uRip, uSwirl, uLens, uBlink;
 uniform vec3 uRaysCol, uAuraCol, uEdgeCol;
 uniform vec2 uGhostDir;
 uniform vec3 uRowR, uRowG, uRowB, uOff;
@@ -507,6 +540,36 @@ void main() {
       f = vec2(m.x > 1.0 ? 2.0 - m.x : m.x, m.y > 1.0 ? 2.0 - m.y : m.y);
     }
     p = f;
+  }
+  if (uFish > 0.0) {
+    vec2 q = (p - 0.5) * vec2(uAspect, 1.0);
+    float r = length(q);
+    q *= 1.0 - uFish * 0.65 * (1.0 - smoothstep(0.0, 0.75, r));
+    p = q / vec2(uAspect, 1.0) + 0.5;
+  }
+  if (uKal > 0.0) {
+    vec2 q = (p - 0.5) * vec2(uAspect, 1.0);
+    float r = length(q);
+    float a = atan(q.y, q.x) + uLens * 0.25;
+    float seg = 6.28318 / 6.0;
+    a = abs(mod(a, seg) - seg * 0.5);
+    vec2 k = vec2(cos(a), sin(a)) * r;
+    p = mix(p, k / vec2(uAspect, 1.0) + 0.5, clamp(uKal * 1.6, 0.0, 1.0));
+  }
+  if (uRip > 0.0) {
+    vec2 q = (p - 0.5) * vec2(uAspect, 1.0);
+    float r = length(q);
+    vec2 d = q / max(r, 0.0001);
+    p += d / vec2(uAspect, 1.0) * sin(r * 38.0 - uLens * 4.0) * 0.016 * uRip * smoothstep(0.0, 0.2, r);
+  }
+  if (uSwirl > 0.0) {
+    vec2 q = (p - 0.5) * vec2(uAspect, 1.0);
+    float r = length(q);
+    float a = uSwirl * 4.5 * sin(uLens * 0.9) * (1.0 - smoothstep(0.0, 0.72, r));
+    float ca = cos(a);
+    float sa = sin(a);
+    q = vec2(q.x * ca - q.y * sa, q.x * sa + q.y * ca);
+    p = q / vec2(uAspect, 1.0) + 0.5;
   }
   if (uDig > 0.0) {
     float slot = floor(uSeed / 3.0);
@@ -647,6 +710,11 @@ void main() {
     float v = step(0.5, lum(c));
     c = mix(c, vec3(1.0 - v), uImpact);
   }
+  if (uBlink > 0.0) {
+    float lid = uBlink * 0.52;
+    float open = smoothstep(lid - 0.02, lid + 0.05, vTex.y) * smoothstep(lid - 0.02, lid + 0.05, 1.0 - vTex.y);
+    c *= open * (1.0 - 0.35 * uBlink);
+  }
   c = mix(c, vec3(1.0), uFlash);
   c *= 1.0 - uVignette * smoothstep(0.3, 0.72, distance(vTex, vec2(0.5)));
   if (vTex.y < uBar || vTex.y > 1.0 - uBar) c = vec3(0.0);
@@ -746,6 +814,12 @@ class FxEffect(project: Project, timelineStart: Long) : PassEffect(VERTEX, FRAGM
     program.setFloatUniform("uSplit", state.split)
     program.setFloatUniform("uRadial", state.radialAt(time))
     program.setFloatUniform("uWarp", state.displace)
+    program.setFloatUniform("uFish", state.fisheye)
+    program.setFloatUniform("uKal", state.kaleido)
+    program.setFloatUniform("uRip", state.ripple)
+    program.setFloatUniform("uSwirl", state.swirl)
+    program.setFloatUniform("uLens", state.lensPhase(time))
+    program.setFloatUniform("uBlink", state.blinkAt(time))
     program.setFloatUniform("uPhase", state.warpPhase(time))
     program.setFloatsUniform("uDir", floatArrayOf(state.blurX, state.blurY))
     program.setFloatsUniform("uBandsA", bands.copyOfRange(0, 4))
@@ -803,8 +877,33 @@ class FxLayer(context: Context) : View(context) {
         invalidate()
     }
 
+    private val lidPaint = Paint().apply { color = Color.BLACK }
+
+    /** The black flash: two lids close from the top and the bottom and open again. */
+    private fun lids(canvas: Canvas) {
+        val shut = state.blinkAt(time)
+        if (shut <= 0f) return
+        val h = height.toFloat()
+        val w = width.toFloat()
+        val lid = shut * 0.52f * h
+        canvas.drawRect(0f, 0f, w, lid + h * 0.015f, lidPaint)
+        canvas.drawRect(0f, h - lid - h * 0.015f, w, h, lidPaint)
+        lidPaint.alpha = (shut * 0.35f * 255).toInt()
+        canvas.drawRect(0f, 0f, w, h, lidPaint)
+        lidPaint.alpha = 255
+    }
+
+    private fun smooth(from: Float, to: Float, x: Float): Float {
+        val t = ((x - from) / (to - from)).coerceIn(0f, 1f)
+        return t * t * (3 - 2 * t)
+    }
+
     override fun onDraw(canvas: Canvas) {
-        val source = picture ?: return
+        val source = picture
+        if (source == null) {
+            lids(canvas)
+            return
+        }
         val w = width.toFloat()
         val h = height.toFloat()
         val all = RectF(0f, 0f, w, h)
@@ -870,6 +969,60 @@ class FxLayer(context: Context) : View(context) {
                 }
                 paint.alpha = 255
             }
+            state.kaleido > 0f -> {
+                canvas.drawColor(Color.BLACK)
+                val centerX = w / 2
+                val centerY = h / 2
+                val reach = maxOf(w, h)
+                for (k in 0 until 6) {
+                    val wedge = Path().apply {
+                        moveTo(centerX, centerY)
+                        lineTo(centerX + reach, centerY)
+                        lineTo(centerX + reach * cos(PI / 3).toFloat(), centerY + reach * sin(PI / 3).toFloat())
+                        close()
+                        transform(Matrix().apply { setRotate(k * 60f, centerX, centerY) })
+                    }
+                    canvas.save()
+                    canvas.clipPath(wedge)
+                    canvas.rotate(k * 60f + state.lensPhase(time) * 14f, centerX, centerY)
+                    if (k % 2 == 1) canvas.scale(1f, -1f, centerX, centerY)
+                    canvas.scale(1.5f, 1.5f, centerX, centerY)
+                    canvas.drawBitmap(source, inner, all, paint)
+                    canvas.restore()
+                }
+            }
+            state.fisheye > 0f || state.ripple > 0f || state.swirl > 0f -> {
+                canvas.drawColor(Color.BLACK)
+                val n = 20
+                val phase = state.lensPhase(time)
+                val aspect = w / h
+                val verts = FloatArray((n + 1) * (n + 1) * 2)
+                for (j in 0..n) for (i in 0..n) {
+                    var qx = (i / n.toFloat() - 0.5f) * aspect
+                    var qy = j / n.toFloat() - 0.5f
+                    val r = kotlin.math.sqrt(qx * qx + qy * qy)
+                    if (state.fisheye > 0f) {
+                        val grow = 1f + state.fisheye * 0.65f * (1f - smooth(0f, 0.75f, r))
+                        qx *= grow
+                        qy *= grow
+                    }
+                    if (state.ripple > 0f && r > 0.0001f) {
+                        val push = sin(r * 38f - phase * 4f) * 0.016f * state.ripple * smooth(0f, 0.2f, r)
+                        qx -= qx / r * push
+                        qy -= qy / r * push
+                    }
+                    if (state.swirl > 0f) {
+                        val a = -state.swirl * 4.5f * sin(phase * 0.9f) * (1f - smooth(0f, 0.72f, r))
+                        val rx = qx * cos(a) - qy * sin(a)
+                        qy = qx * sin(a) + qy * cos(a)
+                        qx = rx
+                    }
+                    val at = (j * (n + 1) + i) * 2
+                    verts[at] = (qx / aspect + 0.5f) * w
+                    verts[at + 1] = (qy + 0.5f) * h
+                }
+                canvas.drawBitmapMesh(source, n, n, verts, 0, null, 0, paint)
+            }
             state.displace > 0f -> {
                 canvas.drawColor(Color.BLACK)
                 val n = 12
@@ -918,6 +1071,7 @@ class FxLayer(context: Context) : View(context) {
             }
         }
         extras(canvas, source, inner, all)
+        lids(canvas)
     }
 
     /** A strip of the picture shifted sideways; what leaves on one side comes back on the other. */
