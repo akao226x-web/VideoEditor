@@ -1,5 +1,6 @@
 package com.example.videoeditor
 
+import android.content.Intent
 import android.app.Dialog
 import android.graphics.Path
 import android.graphics.RectF
