@@ -102,8 +102,8 @@ fun gradientSlider(
         cornerRadius = 6 * dp
         setSize(0, px(8))
     }
-    val progress = ClipDrawable(ColorDrawable(Color.TRANSPARENT), Gravity.LEFT, ClipDrawable.HORIZONTAL)
-    val layers = LayerDrawable(arrayOf(track, progress)).apply {
+    val fill = ClipDrawable(ColorDrawable(Color.TRANSPARENT), Gravity.LEFT, ClipDrawable.HORIZONTAL)
+    val layers = LayerDrawable(arrayOf(track, fill)).apply {
         setId(0, android.R.id.background)
         setId(1, android.R.id.progress)
     }
