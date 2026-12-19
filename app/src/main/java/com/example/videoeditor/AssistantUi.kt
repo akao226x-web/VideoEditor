@@ -421,7 +421,7 @@ private class TipBubble(
         handler.postDelayed(dismissTask, ms)
     }
 
-    private fun lifetime(text: String) = (6000L + text.length * 45L).coerceAtMost(16000L)
+    private fun lifetime(text: String) = 6000L
 
     fun show(text: String) = runCatching { showUnsafe(text) }
 
@@ -482,6 +482,8 @@ private class TipBubble(
 /** Floating assistant ("companion"): follows the user into the editors and opens a compact chat on top of the screen. */
 object AssistantOverlay {
     private var crashHook = false
+    // Sections whose welcome message was already shown since the app was opened
+    private val shown = HashSet<String>()
 
     private fun installCrashLog(activity: AppCompatActivity) {
         if (crashHook) return
@@ -496,6 +498,7 @@ object AssistantOverlay {
 
     fun attach(activity: AppCompatActivity, section: () -> String) {
         installCrashLog(activity)
+        if (activity is MainActivity) shown.clear()
         val content = activity.findViewById<ViewGroup>(android.R.id.content) ?: return
         if (content.findViewWithTag<View>("creative_ai_orb") != null) return
         val size = activity.px(50)
@@ -531,7 +534,7 @@ object AssistantOverlay {
                 if (s != lastSection || on != lastOn) {
                     lastSection = s
                     lastOn = on
-                    if (wanted && scrim == null) tip.show(Assistant.sectionTip(s)) else tip.dismissNow()
+                    if (wanted && scrim == null && shown.add(s)) tip.show(Assistant.sectionTip(s)) else tip.dismissNow()
                 }
             }
         }
