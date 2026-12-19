@@ -6,7 +6,12 @@ import kotlin.math.min
 
 /** A line drawn with the finger. Points are fractions: of the canvas for drawing, of the picture for retouching. */
 data class Stroke(
-    val points: List<PointF>, val color: Int, val width: Float, val alpha: Float = 1f, val erase: Boolean = false
+    val points: List<PointF>, val color: Int, val width: Float, val alpha: Float = 1f, val erase: Boolean = false,
+    /** 0 pen, 1 marker, 2 neon, 3 dashes, 4 spray. */
+    val brush: Int = 0,
+    /** 0 free hand, 1 line, 2 rectangle, 3 ellipse, 4 arrow (from the first point to the last). */
+    val shape: Int = 0,
+    val fill: Boolean = false
 )
 
 /** A sticker, a text or an added photo lying over the picture. x and y are the centre as fractions of the canvas, size is the width as a fraction of the canvas. */
@@ -20,12 +25,13 @@ data class PLayer(
     val rotation: Float = 0f,
     val flip: Boolean = false,
     val alpha: Float = 1f,
-    val sticker: Int = 0,
-    val color: Int = Color.WHITE,
+    val shape: ShapeSpec? = null,
+    /** When above 0 the bitmap is a cropped piece of a square of this many pixels and size counts for the whole square. */
+    val ref: Int = 0,
     val text: TextLayer? = null
 ) {
     companion object {
-        const val STICKER = 0
+        const val SHAPE = 0
         const val TEXT = 1
         const val PHOTO = 2
     }
@@ -99,9 +105,39 @@ object PhotoFilters {
     }
 }
 
-/** Stickers drawn in code, so they carry no files and can take any colour. */
-object Stickers {
-    val names = listOf("قلب", "ستاره", "رعد", "درخشش", "حلقه", "فلش", "حباب", "تاج", "ابر", "قطره", "تیک", "ماه", "لبخند", "الماس", "گل", "خورشید", "بعلاوه", "پرتاب")
+/** Everything that decides how a geometric shape looks. */
+data class ShapeSpec(
+    val kind: Int = 0,
+    val color: Int = 0xFF8E5CFF.toInt(),
+    val color2: Int = 0xFFFF3B5C.toInt(),
+    val gradient: Boolean = false,
+    val fill: Boolean = true,
+    /** Colour of the outline, 0 for none, and its thickness. */
+    val outline: Int = 0,
+    val outlineWidth: Float = 0.3f,
+    val corner: Float = 0f,
+    val sides: Int = 5,
+    val inner: Float = 0.45f,
+    /** Width divided by height. */
+    val aspect: Float = 1f,
+    /** How far the shape is pushed back to look solid, and in which direction (degrees). */
+    val depth: Float = 0f,
+    val depthAngle: Float = 45f,
+    /** Turning the shape away from the viewer, in degrees. */
+    val tiltX: Float = 0f,
+    val tiltY: Float = 0f,
+    val shadow: Float = 0f
+)
+
+/** Geometric shapes drawn in code: any colour, outline, corner, number of sides, thickness and view angle. */
+object Shapes {
+    const val SIDE = 640
+    val names = listOf(
+        "مستطیل", "بیضی", "مثلث", "چندضلعی", "ستاره", "لوزی", "فلش", "حلقه", "بعلاوه", "نیم‌دایره", "متوازی‌الاضلاع", "ذوزنقه", "هلال"
+    )
+    private val icons = HashMap<Int, Bitmap>()
+
+    fun icon(kind: Int): Bitmap = icons.getOrPut(kind) { render(ShapeSpec(kind = kind, color = 0xFFC9A6FF.toInt(), sides = if (kind == 3) 6 else 5), 160) }
 
     private fun poly(vararg p: Float): Path = Path().apply {
         moveTo(p[0], p[1])
@@ -110,121 +146,145 @@ object Stickers {
         close()
     }
 
-    /** Draws sticker [kind] into a square of the given size. */
-    fun draw(canvas: Canvas, kind: Int, size: Float, color: Int) {
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color }
-        canvas.save()
-        canvas.scale(size, size)
-        paint.strokeJoin = Paint.Join.ROUND
-        paint.strokeCap = Paint.Cap.ROUND
-        when (kind) {
-            0 -> canvas.drawPath(Path().apply {
-                moveTo(0.5f, 0.88f)
-                cubicTo(0.0f, 0.55f, 0.04f, 0.15f, 0.30f, 0.15f)
-                cubicTo(0.42f, 0.15f, 0.5f, 0.24f, 0.5f, 0.32f)
-                cubicTo(0.5f, 0.24f, 0.58f, 0.15f, 0.70f, 0.15f)
-                cubicTo(0.96f, 0.15f, 1.0f, 0.55f, 0.5f, 0.88f)
-                close()
-            }, paint)
-            1 -> {
-                val p = Path()
-                for (i in 0 until 10) {
-                    val a = Math.toRadians(-90.0 + i * 36.0)
-                    val r = if (i % 2 == 0) 0.48f else 0.2f
-                    val x = 0.5f + (r * Math.cos(a)).toFloat()
-                    val y = 0.52f + (r * Math.sin(a)).toFloat()
-                    if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+    private fun outline(spec: ShapeSpec, w: Float, h: Float): Path {
+        val x = w / 2
+        val y = h / 2
+        return when (spec.kind) {
+            0 -> Path().apply { addRect(-x, -y, x, y, Path.Direction.CW) }
+            1 -> Path().apply { addOval(RectF(-x, -y, x, y), Path.Direction.CW) }
+            2 -> poly(0f, -y, x, y, -x, y)
+            3 -> Path().apply {
+                for (i in 0 until spec.sides) {
+                    val a = Math.toRadians(-90.0 + 360.0 * i / spec.sides)
+                    val px = (x * Math.cos(a)).toFloat()
+                    val py = (y * Math.sin(a)).toFloat()
+                    if (i == 0) moveTo(px, py) else lineTo(px, py)
                 }
-                p.close()
-                canvas.drawPath(p, paint)
-            }
-            2 -> canvas.drawPath(poly(0.58f, 0.04f, 0.2f, 0.56f, 0.46f, 0.56f, 0.36f, 0.96f, 0.8f, 0.4f, 0.54f, 0.4f), paint)
-            3 -> canvas.drawPath(Path().apply {
-                moveTo(0.5f, 0.02f)
-                quadTo(0.55f, 0.45f, 0.98f, 0.5f)
-                quadTo(0.55f, 0.55f, 0.5f, 0.98f)
-                quadTo(0.45f, 0.55f, 0.02f, 0.5f)
-                quadTo(0.45f, 0.45f, 0.5f, 0.02f)
                 close()
-            }, paint)
-            4 -> {
-                paint.style = Paint.Style.STROKE
-                paint.strokeWidth = 0.1f
-                canvas.drawCircle(0.5f, 0.5f, 0.4f, paint)
             }
-            5 -> canvas.drawPath(poly(0.04f, 0.38f, 0.58f, 0.38f, 0.58f, 0.14f, 0.96f, 0.5f, 0.58f, 0.86f, 0.58f, 0.62f, 0.04f, 0.62f), paint)
-            6 -> {
-                canvas.drawRoundRect(0.05f, 0.12f, 0.95f, 0.72f, 0.18f, 0.18f, paint)
-                canvas.drawPath(poly(0.2f, 0.66f, 0.18f, 0.94f, 0.46f, 0.7f), paint)
+            4 -> Path().apply {
+                val n = spec.sides * 2
+                for (i in 0 until n) {
+                    val a = Math.toRadians(-90.0 + 360.0 * i / n)
+                    val r = if (i % 2 == 0) 1f else spec.inner
+                    val px = (x * r * Math.cos(a)).toFloat()
+                    val py = (y * r * Math.sin(a)).toFloat()
+                    if (i == 0) moveTo(px, py) else lineTo(px, py)
+                }
+                close()
             }
-            7 -> canvas.drawPath(poly(0.06f, 0.78f, 0.1f, 0.26f, 0.32f, 0.5f, 0.5f, 0.16f, 0.68f, 0.5f, 0.9f, 0.26f, 0.94f, 0.78f), paint)
+            5 -> poly(0f, -y, x, 0f, 0f, y, -x, 0f)
+            6 -> poly(-x, -h * 0.18f, w * 0.1f, -h * 0.18f, w * 0.1f, -y, x, 0f, w * 0.1f, y, w * 0.1f, h * 0.18f, -x, h * 0.18f)
+            7 -> Path().apply {
+                addOval(RectF(-x, -y, x, y), Path.Direction.CW)
+                val hole = Path().apply { addOval(RectF(-x * spec.inner, -y * spec.inner, x * spec.inner, y * spec.inner), Path.Direction.CW) }
+                op(hole, Path.Op.DIFFERENCE)
+            }
             8 -> {
-                canvas.drawCircle(0.32f, 0.58f, 0.2f, paint)
-                canvas.drawCircle(0.52f, 0.4f, 0.26f, paint)
-                canvas.drawCircle(0.72f, 0.6f, 0.19f, paint)
-                canvas.drawRoundRect(0.14f, 0.56f, 0.86f, 0.79f, 0.1f, 0.1f, paint)
+                val tx = w * 0.17f
+                val ty = h * 0.17f
+                poly(-tx, -y, tx, -y, tx, -ty, x, -ty, x, ty, tx, ty, tx, y, -tx, y, -tx, ty, -x, ty, -x, -ty, -tx, -ty)
             }
-            9 -> canvas.drawPath(Path().apply {
-                moveTo(0.5f, 0.04f)
-                cubicTo(0.5f, 0.04f, 0.14f, 0.46f, 0.14f, 0.64f)
-                cubicTo(0.14f, 0.84f, 0.3f, 0.96f, 0.5f, 0.96f)
-                cubicTo(0.7f, 0.96f, 0.86f, 0.84f, 0.86f, 0.64f)
-                cubicTo(0.86f, 0.46f, 0.5f, 0.04f, 0.5f, 0.04f)
+            9 -> Path().apply {
+                addArc(RectF(-x, -y, x, y), 180f, 180f)
                 close()
-            }, paint)
-            10 -> {
-                paint.style = Paint.Style.STROKE
-                paint.strokeWidth = 0.12f
-                canvas.drawPath(Path().apply { moveTo(0.15f, 0.54f); lineTo(0.4f, 0.78f); lineTo(0.86f, 0.24f) }, paint)
+                offset(0f, h / 4)
             }
-            11 -> {
-                val moon = Path().apply { addCircle(0.5f, 0.5f, 0.42f, Path.Direction.CW) }
-                val cut = Path().apply { addCircle(0.66f, 0.4f, 0.36f, Path.Direction.CW) }
-                moon.op(cut, Path.Op.DIFFERENCE)
-                canvas.drawPath(moon, paint)
-            }
-            12 -> {
-                canvas.drawCircle(0.5f, 0.5f, 0.45f, paint)
-                paint.color = Color.argb(210, 20, 14, 30)
-                canvas.drawCircle(0.35f, 0.4f, 0.06f, paint)
-                canvas.drawCircle(0.65f, 0.4f, 0.06f, paint)
-                paint.style = Paint.Style.STROKE
-                paint.strokeWidth = 0.055f
-                canvas.drawArc(0.27f, 0.3f, 0.73f, 0.74f, 25f, 130f, false, paint)
-            }
-            13 -> canvas.drawPath(poly(0.5f, 0.04f, 0.94f, 0.36f, 0.5f, 0.96f, 0.06f, 0.36f), paint)
-            14 -> {
-                for (i in 0 until 6) {
-                    val a = Math.toRadians(i * 60.0)
-                    canvas.drawCircle(0.5f + (0.24f * Math.cos(a)).toFloat(), 0.5f + (0.24f * Math.sin(a)).toFloat(), 0.17f, paint)
-                }
-                paint.color = Color.argb(230, 255, 224, 74)
-                canvas.drawCircle(0.5f, 0.5f, 0.13f, paint)
-            }
-            15 -> {
-                canvas.drawCircle(0.5f, 0.5f, 0.22f, paint)
-                paint.style = Paint.Style.STROKE
-                paint.strokeWidth = 0.06f
-                for (i in 0 until 8) {
-                    val a = Math.toRadians(i * 45.0)
-                    canvas.drawLine(
-                        0.5f + (0.32f * Math.cos(a)).toFloat(), 0.5f + (0.32f * Math.sin(a)).toFloat(),
-                        0.5f + (0.46f * Math.cos(a)).toFloat(), 0.5f + (0.46f * Math.sin(a)).toFloat(), paint
-                    )
-                }
-            }
-            16 -> canvas.drawPath(poly(0.38f, 0.08f, 0.62f, 0.08f, 0.62f, 0.38f, 0.92f, 0.38f, 0.92f, 0.62f, 0.62f, 0.62f, 0.62f, 0.92f, 0.38f, 0.92f, 0.38f, 0.62f, 0.08f, 0.62f, 0.08f, 0.38f, 0.38f, 0.38f), paint)
-            else -> {
-                canvas.drawPath(poly(0.5f, 0.04f, 0.62f, 0.4f, 0.96f, 0.5f, 0.62f, 0.6f, 0.5f, 0.96f, 0.38f, 0.6f, 0.04f, 0.5f, 0.38f, 0.4f), paint)
+            10 -> poly(-x + w * 0.22f, -y, x, -y, x - w * 0.22f, y, -x, y)
+            11 -> poly(-w * 0.3f, -y, w * 0.3f, -y, x, y, -x, y)
+            else -> Path().apply {
+                addOval(RectF(-x, -y, x, y), Path.Direction.CW)
+                val bite = Path().apply { addOval(RectF(-x * 0.55f + x * spec.inner, -y * 0.92f, x * 1.25f + x * spec.inner, y * 0.92f), Path.Direction.CW) }
+                op(bite, Path.Op.DIFFERENCE)
             }
         }
-        canvas.restore()
     }
 
-    fun bitmap(kind: Int, color: Int, side: Int = 320): Bitmap {
-        val out = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
-        draw(Canvas(out), kind, side.toFloat(), color)
-        return out
+    private fun shade(color: Int, k: Float) = Color.argb(Color.alpha(color), (Color.red(color) * k).toInt(), (Color.green(color) * k).toInt(), (Color.blue(color) * k).toInt())
+
+    fun render(spec: ShapeSpec, side: Int = SIDE): Bitmap {
+        val big = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(big)
+        val s = side.toFloat()
+        val base = s * 0.5f
+        val w = if (spec.aspect >= 1f) base else base * spec.aspect
+        val h = if (spec.aspect >= 1f) base / spec.aspect else base
+        canvas.translate(s / 2, s / 2)
+        if (spec.tiltX != 0f || spec.tiltY != 0f) {
+            val camera = Camera()
+            camera.setLocation(0f, 0f, -s / 72f * 1.6f)
+            camera.rotateX(spec.tiltX)
+            camera.rotateY(spec.tiltY)
+            val m = Matrix()
+            camera.getMatrix(m)
+            canvas.concat(m)
+        }
+        val path = outline(spec, w, h)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        if (spec.corner > 0f && spec.kind != 1) paint.pathEffect = CornerPathEffect(spec.corner * base * 0.25f)
+        val front: Shader? = if (spec.gradient) LinearGradient(-w / 2, -h / 2, w / 2, h / 2, spec.color, spec.color2, Shader.TileMode.CLAMP) else null
+        val wire = spec.outline != 0 || !spec.fill
+        val wireColor = if (spec.outline != 0) spec.outline else spec.color
+        val wireWidth = max(1f, (if (spec.outline != 0) spec.outlineWidth else 0.25f) * base * 0.2f)
+        if (spec.depth > 0f) {
+            val steps = 28
+            val reach = spec.depth * s * 0.0009f * 100f
+            val angle = Math.toRadians(spec.depthAngle.toDouble())
+            val dark = shade(if (spec.gradient) spec.color2 else spec.color, 0.5f)
+            for (i in steps downTo 1) {
+                val t = i / steps.toFloat()
+                canvas.save()
+                canvas.translate((Math.cos(angle) * reach * t).toFloat(), (Math.sin(angle) * reach * t).toFloat())
+                paint.style = Paint.Style.FILL_AND_STROKE
+                paint.strokeWidth = if (wire) wireWidth else 0f
+                paint.color = dark
+                if (i == steps && spec.shadow > 0f) paint.setShadowLayer(spec.shadow * s * 0.05f, s * 0.02f, s * 0.03f, 0xAA000000.toInt())
+                else paint.clearShadowLayer()
+                canvas.drawPath(path, paint)
+                canvas.restore()
+            }
+            paint.clearShadowLayer()
+        } else if (spec.shadow > 0f) {
+            paint.style = Paint.Style.FILL
+            paint.color = spec.color
+            paint.setShadowLayer(spec.shadow * s * 0.05f, s * 0.02f, s * 0.03f, 0xAA000000.toInt())
+            canvas.drawPath(path, paint)
+            paint.clearShadowLayer()
+        }
+        if (spec.fill) {
+            paint.style = Paint.Style.FILL
+            paint.shader = front
+            paint.color = spec.color
+            canvas.drawPath(path, paint)
+            paint.shader = null
+        }
+        if (wire) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = wireWidth
+            paint.strokeJoin = Paint.Join.ROUND
+            paint.color = wireColor
+            canvas.drawPath(path, paint)
+        }
+        return crop(big)
+    }
+
+    /** Takes off the empty edge, so the selection box fits the shape. */
+    private fun crop(source: Bitmap): Bitmap {
+        val w = source.width
+        val h = source.height
+        val px = IntArray(w * h)
+        source.getPixels(px, 0, w, 0, 0, w, h)
+        var x0 = w; var y0 = h; var x1 = -1; var y1 = -1
+        for (y in 0 until h) for (x in 0 until w) if (px[y * w + x] ushr 24 > 8) {
+            if (x < x0) x0 = x
+            if (x > x1) x1 = x
+            if (y < y0) y0 = y
+            if (y > y1) y1 = y
+        }
+        if (x1 < 0) return source
+        val pad = 3
+        x0 = max(0, x0 - pad); y0 = max(0, y0 - pad); x1 = min(w - 1, x1 + pad); y1 = min(h - 1, y1 + pad)
+        return Bitmap.createBitmap(source, x0, y0, x1 - x0 + 1, y1 - y0 + 1)
     }
 }
 
@@ -424,7 +484,7 @@ object PhotoPainter {
     }
 
     fun layerSize(l: PLayer, lay: Lay): Pair<Float, Float> {
-        val w = l.size * lay.cw
+        val w = l.size * lay.cw * (if (l.ref > 0) l.bitmap.width / l.ref.toFloat() else 1f)
         return w to w * l.bitmap.height / l.bitmap.width
     }
 
@@ -475,22 +535,77 @@ object PhotoPainter {
     }
 
     fun drawStroke(canvas: Canvas, s: Stroke, cw: Float, ch: Float) {
+        val width = s.width * cw * (if (s.brush == 1) 1.7f else 1f)
         val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeCap = Paint.Cap.ROUND
+            style = if (s.shape != 0 && s.fill) Paint.Style.FILL_AND_STROKE else Paint.Style.STROKE
+            strokeCap = if (s.brush == 1) Paint.Cap.SQUARE else Paint.Cap.ROUND
             strokeJoin = Paint.Join.ROUND
-            strokeWidth = s.width * cw
+            strokeWidth = width
             color = s.color
-            alpha = (255 * s.alpha).toInt()
+            alpha = (255 * s.alpha * (if (s.brush == 1) 0.55f else 1f)).toInt()
             if (s.erase) xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+            if (s.brush == 3) pathEffect = DashPathEffect(floatArrayOf(width * 2f, width * 1.8f), 0f)
         }
         val path = Path()
+        if (s.shape != 0 && s.points.size >= 2) {
+            val a = s.points.first()
+            val b = s.points.last()
+            val x0 = a.x * cw
+            val y0 = a.y * ch
+            val x1 = b.x * cw
+            val y1 = b.y * ch
+            when (s.shape) {
+                1 -> { path.moveTo(x0, y0); path.lineTo(x1, y1) }
+                2 -> path.addRect(min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1), Path.Direction.CW)
+                3 -> path.addOval(RectF(min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)), Path.Direction.CW)
+                else -> {
+                    path.moveTo(x0, y0)
+                    path.lineTo(x1, y1)
+                    val angle = Math.atan2((y1 - y0).toDouble(), (x1 - x0).toDouble())
+                    val head = max(width * 3f, 12f)
+                    for (side in doubleArrayOf(0.5, -0.5)) {
+                        path.moveTo(x1, y1)
+                        path.lineTo(x1 - (head * Math.cos(angle + side)).toFloat(), y1 - (head * Math.sin(angle + side)).toFloat())
+                    }
+                }
+            }
+            if (s.brush == 2) glow(canvas, path, s, p, width)
+            canvas.drawPath(path, p)
+            return
+        }
         s.points.forEachIndexed { i, pt ->
             val x = pt.x * cw
             val y = pt.y * ch
             if (i == 0) { path.moveTo(x, y); path.lineTo(x + 0.1f, y) } else path.lineTo(x, y)
         }
+        if (s.brush == 4) {
+            // Spray: little dots scattered around the line, the same every time
+            val rnd = java.util.Random(s.points.size.toLong() * 31 + (s.points.firstOrNull()?.x?.times(1000)?.toLong() ?: 0L))
+            p.style = Paint.Style.FILL
+            val radius = max(1f, width * 0.5f)
+            s.points.forEach { pt ->
+                repeat(9) {
+                    val ang = rnd.nextDouble() * Math.PI * 2
+                    val d = rnd.nextFloat() * radius
+                    canvas.drawCircle(pt.x * cw + (Math.cos(ang) * d).toFloat(), pt.y * ch + (Math.sin(ang) * d).toFloat(), max(0.8f, radius * 0.08f), p)
+                }
+            }
+            return
+        }
+        if (s.brush == 2) glow(canvas, path, s, p, width)
         canvas.drawPath(path, p)
+    }
+
+    /** A neon line: a soft wide glow with a bright thin core on top. */
+    private fun glow(canvas: Canvas, path: Path, s: Stroke, line: Paint, width: Float) {
+        val halo = Paint(line).apply {
+            strokeWidth = width * 2.2f
+            alpha = (180 * s.alpha).toInt()
+            maskFilter = BlurMaskFilter(max(1f, width * 1.4f), BlurMaskFilter.Blur.NORMAL)
+        }
+        canvas.drawPath(path, halo)
+        line.color = Color.argb(255, min(255, Color.red(s.color) + 110), min(255, Color.green(s.color) + 110), min(255, Color.blue(s.color) + 110))
+        line.strokeWidth = max(1f, width * 0.45f)
     }
 
     /** The finished picture, at most [maxSide] pixels on its longest side. */
