@@ -427,6 +427,7 @@ class PhotoEditorActivity : AppCompatActivity() {
         thumb = Bitmap.createScaledBitmap(original, 120, max(1, 120 * original.height / original.width), true)
         view = PhotoView(this)
         buildUi()
+        AssistantOverlay.attach(this) { "photo" }
         processed = Processed(original, Bitmap.createScaledBitmap(original, max(1, original.width / 24), max(1, original.height / 24), true))
         view.state = state
         view.processed = processed

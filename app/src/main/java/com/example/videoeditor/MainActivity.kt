@@ -286,6 +286,7 @@ class MainActivity : AppCompatActivity() {
         positionMs = 0
         Media.cleanUp(this, Store.loadAll(this))
         buildUi()
+        AssistantOverlay.attach(this) { if (home.visibility == View.VISIBLE) "home" else "video" }
         player.setVideoTextureView(texture)
         // Gets the next video ready before the cut reaches it
         player.setPreloadConfiguration(ExoPlayer.PreloadConfiguration(4_000_000L))
@@ -891,6 +892,7 @@ class MainActivity : AppCompatActivity() {
         tile("آرت‌ساز", R.drawable.ic_effect, 76, 11f, small, 1f, action = soon)
         tile("ادیت صدا", R.drawable.ic_music, 76, 11f, small, 1f, action = soon)
         tile("انیمیت", R.drawable.ic_key, 76, 11f, small, 1f, action = soon)
+        tile("Creative AI", R.drawable.ic_effect, 76, 11f, small, 1f, "") { startActivity(Intent(this, AssistantActivity::class.java)) }
         tile("ویدیو افقی", R.drawable.ic_resize, 76, 11f, small, 1f, "") { startProject(true) }
         column.addView(small, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
         column.addView(TextView(this).apply {
