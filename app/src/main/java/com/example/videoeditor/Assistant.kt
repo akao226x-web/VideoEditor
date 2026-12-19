@@ -211,74 +211,203 @@ object Assistant {
         return out
     }
 
+    private val greetWords = listOf("سلام", "درود", "hello", "hi", "صبح بخیر", "ظهر بخیر", "عصر بخیر", "شب بخیر", "شبت بخیر", "وقت بخیر", "روز بخیر", "خسته نباشی", "خسته نباشید")
+    private val feelWords = listOf("خوبی", "خوبید", "خوبین", "حالت چطوره", "حال شما", "احوالت", "چه خبر", "چطوری", "چطورین", "چطورید", "حالت خوبه")
+
+    private fun pick(vararg s: String) = s[((System.currentTimeMillis() / 1000) % s.size).toInt()]
+    private fun hour() = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+    private fun exact(q: String, vararg any: String): Boolean {
+        val n = Lang.normalize(q)
+        return any.any { Lang.normalize(it) == n }
+    }
+
+    /** Short message shown beside the floating companion when a section opens. */
+    fun sectionTip(section: String): String = when (section) {
+        "video" -> "اینجا ویرایش ویدیوست. کلیپ‌ها را روی تایم‌لاین می‌چینی و با «برش» تکه‌تکه می‌کنی، متن و آهنگ می‌گذاری، با «افکت» و «تنظیم رنگ» حال‌وهوا می‌دهی و بین کلیپ‌ها انتقال می‌گذاری. با ◆ هم حرکت و محو شدن می‌سازی و آخر کار «خروجی» می‌گیری. برای سؤال، روی همین پیام بزن."
+        "photo" -> "اینجا ویرایش عکسه. با «ابزار» برش و قاب می‌دی، با «فیلتر و افکت» و «تنظیم» رنگ را عوض می‌کنی، «روتوش» پوست را نرم می‌کند، «حذف زمینه» سوژه را جدا می‌کند، و «شکل‌ها»، «متن» و «نقاشی» روی عکس می‌گذاری. آخر هم «ذخیره». برای سؤال، روی همین پیام بزن."
+        else -> "سلام! من همراهتم. هر سؤالی درباره‌ی ابزارها داشتی همین‌جا بپرس."
+    }
+
+    /** Longer description of what a section is for. */
+    fun sectionIntro(section: String): String = when (section) {
+        "video" -> "الان توی «ویرایش ویدیو» هستی.\n\nاینجا پروژه‌ی ویدیویی‌ات را می‌سازی: ویدیو و عکس را از «افزودن» وارد می‌کنی، روی تایم‌لاین می‌چینی، با «برش» تکه می‌کنی و با کشیدن لبه‌ها کوتاه و بلند می‌کنی. «متن» و «آهنگ» برای نوشته و صدا هستند، «افکت» و «تنظیم رنگ» ظاهر تصویر را عوض می‌کنند، «حذف زمینه» پس‌زمینه را برمی‌دارد و کیف‌فریم ◆ به هر چیز حرکت، چرخش، بزرگ و کوچک شدن و محو شدن می‌دهد. بین کلیپ‌ها هم می‌توانی انتقال (کات) بگذاری. وقتی کار تمام شد، «خروجی» ویدیوی نهایی را می‌سازد.\n\nاز هر ابزار که بپرسی، توضیح و مراحلش را می‌گویم."
+        "photo" -> "الان توی «ویرایش عکس» هستی.\n\nاینجا روی یک عکس کار می‌کنی: «ابزار» برای برش، قاب، فیت، چرخش و قرینه است. «فیلتر و افکت» و «تنظیم» رنگ و حال‌وهوا را عوض می‌کنند، «روتوش» لکه و جوش را نرم می‌کند و «حذف زمینه» سوژه را جدا می‌کند. «شکل‌ها» شکل‌های هندسی قابل ویرایش و حتی سه‌بعدی دارد، «متن» استایل و فونت دارد و «نقاشی» پنج قلم، شکل‌کشی و پاک‌کن. با «افزودن عکس» عکس‌های دیگر را روی هم می‌گذاری. در آخر «ذخیره» عکس را در گالری می‌گذارد.\n\nاسم هر ابزار را بپرس تا کامل توضیح بدهم."
+        "home" -> "اینجا صفحه‌ی اصلی Creative است.\n\nاز کارت بزرگ «ساخت ویدیو» یک پروژه‌ی تازه شروع می‌کنی، «ویدیو افقی» برای ویدیوی افقی است و «عکس» ویرایشگر عکس را باز می‌کند. پروژه‌های قبلی‌ات زیر همین کادر چت در «پروژه‌های من» هستند. با من هم می‌توانی درباره‌ی هر ابزار گپ بزنی."
+        else -> "من دستیار Creative هستم و ابزارهای ویرایش ویدیو و عکس را می‌شناسم. بگو کدام بخش یا ابزار را می‌خواهی، یا از «چه ابزارهایی دارم؟» شروع کن."
+    }
+
+    private fun where(section: String) = when (section) {
+        "video" -> "الان توی ویرایش ویدیو هستی. می‌توانم درباره‌ی برش، متن، آهنگ، افکت، انتقال بین کلیپ‌ها، کیف‌فریم و خروجی راهنمایی‌ات کنم."
+        "photo" -> "الان توی ویرایش عکس هستی. می‌توانم درباره‌ی ابزار، فیلتر، روتوش، حذف زمینه، شکل‌ها، متن و نقاشی راهنمایی‌ات کنم."
+        "home" -> "از همین‌جا می‌توانی پروژه‌ی تازه شروع کنی یا ویرایشگر عکس را باز کنی، و هر سؤالی درباره‌ی ابزارها داشتی بپرسی."
+        else -> "درباره‌ی هر ابزار ویدیو یا عکس می‌توانی بپرسی."
+    }
+
+    private fun greeting(q: String, section: String, hasGreet: Boolean, asksFeel: Boolean): Reply {
+        val h = hour()
+        val salam = when {
+            Lang.has(q, "صبح بخیر") -> "صبح شما هم بخیر!"
+            Lang.has(q, "ظهر بخیر") -> "ظهر بخیر!"
+            Lang.has(q, "عصر بخیر") -> "عصر بخیر!"
+            Lang.has(q, "شب بخیر", "شبت بخیر") -> "شب بخیر!"
+            Lang.has(q, "خسته نباشی", "خسته نباشید") -> "ممنون، سلامت باشی!"
+            !hasGreet -> ""
+            h in 5..11 -> "سلام، صبح بخیر!"
+            h in 12..16 -> "سلام، وقت بخیر!"
+            h in 17..20 -> "سلام، عصر بخیر!"
+            else -> "سلام، شب بخیر!"
+        }
+        val feel = if (asksFeel) pick("من خوبم، ممنون که پرسیدی!", "عالی‌ام، مرسی که پرسیدی!", "خوبم و آماده‌ی کمک!") else ""
+        val text = listOf(salam, feel).filter { it.isNotEmpty() }.joinToString(" ") + "\n" + where(section) + "\n" + pick("چه کمکی از دستم برمی‌آید؟", "دنبال چه کاری می‌گردی؟", "بگو چه کاری می‌خواهی انجام بدهی.")
+        return Reply(text.trim(), starters(section), null)
+    }
+
     fun reply(question: String, section: String, memory: Memory): Reply {
         val q = question.trim()
+        var rest = " " + Lang.normalize(q) + " "
+        var hasGreet = false
+        var asksFeel = false
+        for (g in greetWords) {
+            val n = " " + Lang.normalize(g) + " "
+            if (rest.contains(n)) { hasGreet = true; rest = rest.replace(n, " ") }
+        }
+        for (f in feelWords) {
+            val n = " " + Lang.normalize(f) + " "
+            if (rest.contains(n)) { asksFeel = true; rest = rest.replace(n, " ") }
+        }
+        if ((hasGreet || asksFeel) && Lang.tokens(rest).isEmpty()) return greeting(q, section, hasGreet, asksFeel)
+        val inner = answer(if (hasGreet) rest.trim() else q, section, memory)
+        if (!hasGreet) return inner
+        return Reply(pick("سلام! ", "سلام، خوش آمدی! ") + inner.text, inner.suggestions, inner.entry)
+    }
+
+    private fun answer(q: String, section: String, memory: Memory): Reply {
         val here = sectionName(section)
         val chips = starters(section)
+        val results = search(q, section)
+        val best = results.firstOrNull()
+        val strong = best != null && best.second >= 0.12
+        val words = Lang.normalize(q).split(' ').size
+        val short = words <= 5
 
-        // Small talk
-        val short = Lang.normalize(q).split(' ').size <= 4
-        if (short && Lang.has(q, "سلام", "درود", "وقت بخیر", "hello")) {
-            return Reply("سلام! من دستیار Creative هستم. " +
-                (if (section == "chat") "هر چیزی درباره‌ی ابزارهای برنامه می‌خوای بپرس." else "الان توی بخش $here هستی؛ هر چیزی درباره‌ی ابزارهای همین‌جا می‌خوای بپرس."), chips, null)
+        // Small talk (only when the message is not clearly about a tool)
+        if (!strong && short) {
+            if (Lang.has(q, "کی ساخت", "سازنده", "کی ساخته", "تو رو کی", "ساختت")) {
+                return Reply("من را برای برنامه‌ی Creative ساخته‌اند تا کار با ابزارهای ویدیو و عکس راحت‌تر شود. همه‌ی دانشم داخل خود برنامه است، برای همین بدون اینترنت هم جواب می‌دهم.", chips, null)
+            }
+            if (Lang.has(q, "آفلاین", "اینترنت", "بدون نت", "نت میخواد", "نت لازم")) {
+                return Reply("بله، کاملاً آفلاین کار می‌کنم. همه‌ی اطلاعاتم درباره‌ی ابزارها داخل برنامه است و هیچ‌چیزی به اینترنت یا سرور فرستاده نمی‌شود.", chips, null)
+            }
+            if (Lang.has(q, "ساعت چنده", "ساعت چند", "ساعت الان", "ساعت رو بگو")) {
+                val c = java.util.Calendar.getInstance()
+                return Reply("ساعت الان %02d:%02d است.".format(c.get(java.util.Calendar.HOUR_OF_DAY), c.get(java.util.Calendar.MINUTE)), chips, null)
+            }
+            if (Lang.has(q, "جوک", "بخندون", "بگو بخندم", "شوخی")) {
+                return Reply(pick(
+                    "ویرایشگر به ویدیو می‌گوید: «من فقط یه برش کوچیک می‌خوام!» ... و پروژه سه ساعت طول کشید.",
+                    "چرا فیلم‌ساز از تایم‌لاین ناراحت بود؟ چون هیچ‌وقت وقت کافی نداشت!",
+                    "فیلتر به عکس گفت: «تو بدون من هم قشنگی»؛ عکس گفت: «پس چرا هر دفعه منو می‌زنی؟»"
+                ), chips, null)
+            }
+            if (Lang.has(q, "کی هستی", "اسمت", "تو کی", "چیکار میکنی", "چه کار میکنی", "چه کمکی", "میتونی چیکار", "چی بلدی", "چه کارهایی", "چه کار هایی", "بلدی", "کاربردت")) {
+                return Reply("من «Creative AI»، دستیار هوشمند و آفلاین برنامه‌ام.\n\nابزارهای ویرایش ویدیو و عکس را می‌شناسم، می‌توانم برای هر ابزار توضیح و راهنمای مرحله‌به‌مرحله بدهم، فرق ابزارها را بگویم و بر اساس بخشی که در آن هستی جواب بدهم. می‌توانی بپرسی «چه ابزارهایی دارم؟» یا اسم یک ابزار را بنویسی.", chips, null)
+            }
+            if (Lang.has(q, "ممنون", "مرسی", "تشکر", "دمت گرم", "thanks", "مچکر", "عالی", "احسنت", "آفرین", "باحال", "دوستت دارم", "خیلی خوبه", "عالیه")) {
+                return Reply(pick("خواهش می‌کنم! خوشحالم که کمک کرد.", "قابل نداشت! هر وقت سؤالی داشتی من اینجام.", "ممنون از لطفت! اگر کار دیگری هست بگو."), chips, null)
+            }
+            if (Lang.has(q, "خداحافظ", "بای", "فعلا", "شب خوش", "تا بعد")) {
+                return Reply(pick("موفق باشی! هر وقت خواستی من همین‌جا هستم.", "خداحافظ! پروژه‌ات را فراموش نکن؛ خروجی بگیر."), chips, null)
+            }
+            if (exact(q, "باشه", "اوکی", "ok", "okay", "آره", "بله", "نه", "فهمیدم", "حله", "خب", "خوبه", "اها", "آها")) {
+                val m = memory.last
+                return Reply(if (m != null) "خب! اگر خواستی درباره‌ی «${m.title}» بیشتر بگویم بنویس «بیشتر»، یا یک ابزار دیگر بپرس." else "خب! هر سؤالی داشتی بپرس.", chips, null)
+            }
+            if (Lang.has(q, "کار نمیکنه", "کار نمی کنه", "خراب", "مشکل", "باگ", "ایراد", "نمیشه", "نمی شه", "اشکال", "هنگ", "قفل")) {
+                return Reply("متأسفم که مشکل پیش آمده. بگو دقیقاً کدام ابزار و چه اتفاقی می‌افتد (مثلاً کجا گیر می‌کند یا چه چیزی نمایش داده می‌شود) تا قدم‌به‌قدم بررسی کنیم. اگر اسم ابزار را بنویسی، مراحل درست استفاده‌اش را هم یادآوری می‌کنم.", chips, null)
+            }
         }
-        if (short && Lang.has(q, "ممنون", "مرسی", "تشکر", "دمت گرم", "thanks", "مچکر")) {
-            return Reply("خواهش می‌کنم! اگه سؤال دیگه‌ای داری بپرس.", chips, null)
-        }
-        if (Lang.has(q, "کی هستی", "اسمت", "چه کارهایی بلدی", "چیکار میکنی", "چه کار میکنی", "چه کمکی", "میتونی چیکار", "چی بلدی")) {
-            return Reply("من دستیار هوشمند Creative هستم و بدون اینترنت کار می‌کنم. ابزارهای ویرایش ویدیو و عکس رو می‌شناسم و می‌تونم مرحله‌به‌مرحله راهنمایی‌ات کنم. چون می‌دونم الان کجای برنامه‌ای، جواب‌ها رو برای همون بخش انتخاب می‌کنم.", chips, null)
+        if ((!strong || short) && Lang.has(q, "این بخش", "اینجا چیه", "اینجا چه", "اینجا چی", "این صفحه", "این قسمت", "کجام", "کجا هستم", "بخش فعلی")) {
+            return Reply(sectionIntro(section), chips, null)
         }
 
         // Follow-up on the last answer
-        if (memory.last != null && Lang.has(q, "بعدش", "بعد چی", "ادامه", "بیشتر", "مثال", "نکته", "دیگه چی")) {
-            val e = memory.last!!
+        if ((!strong || short) && Lang.has(q, "بعدش", "بعد چی", "ادامه", "بیشتر", "مثال", "نکته", "دیگه چی", "مفصل", "کاملتر", "کامل تر")) {
+            val e = memory.last ?: return Reply("هنوز درباره‌ی ابزار خاصی صحبت نکردیم. اسم یک ابزار را بنویس تا کامل توضیح بدهم.", chips, null)
             val rel = e.related.mapNotNull { byId(it) }
+            val more = AssistantKnowledge.more[e.id].orEmpty()
             val text = buildString {
-                if (e.tip.isNotEmpty()) append("نکته: ${e.tip}\n")
-                if (rel.isNotEmpty()) append((if (isEmpty()) "" else "\n") + "ابزارهای مرتبط: " + rel.joinToString("، ") { it.title })
-                if (isEmpty()) append("درباره‌ی «${e.title}» همین‌قدر می‌دونم. می‌تونی از یک ابزار دیگه بپرسی.")
+                append("«${e.title}» — جزئیات بیشتر:\n")
+                if (more.isNotEmpty()) append("\n$more")
+                if (e.tip.isNotEmpty()) append("\n\nنکته: ${e.tip}")
+                if (rel.isNotEmpty()) append("\n\nابزارهای مرتبط: " + rel.joinToString("، ") { it.title })
+                if (more.isEmpty() && e.tip.isEmpty() && rel.isEmpty()) append("\nهمین‌قدر که گفتم برای این ابزار کافی است. اگر جایی گیر کردی دقیق‌تر بپرس.")
             }
             return Reply(text, rel.map { "چطور از ${it.title} استفاده کنم؟" }.ifEmpty { chips }.take(4), e)
         }
 
         // Listing the tools
         if (Lang.has(q, "چه ابزار", "لیست", "فهرست", "چه قابلیت", "امکانات", "چی داره", "چه امکان", "قابلیتها", "ابزارها")) {
-            val list = AssistantKnowledge.all.filter { it.section == (if (section == "chat" || section == "home") "video" else section) }
-            val name = sectionName(if (section == "chat" || section == "home") "video" else section)
-            return Reply("ابزارهای $name:\n" + list.joinToString("، ") { it.title } + "\n\nاز هرکدوم بپرسی، توضیح و مراحلش رو می‌گم.",
+            val sec = if (section == "chat" || section == "home") "video" else section
+            val list = AssistantKnowledge.all.filter { it.section == sec }
+            return Reply("ابزارهای ${sectionName(sec)}:\n" + list.joinToString("، ") { it.title } + "\n\nاز هرکدام بپرسی توضیح کامل و مراحلش را می‌گویم.",
                 list.take(4).map { "«${it.title}» چیست؟" }, null)
         }
 
-        val results = search(q, section)
-        val best = results.firstOrNull()
         if (best == null || best.second < 0.1) {
-            return Reply("متوجه نشدم دقیقاً کدوم ابزار یا کار رو می‌گی. می‌تونی اسم ابزار رو بگی (مثلاً برش، متن، حذف زمینه) یا بپرسی «چه ابزارهایی دارم؟».", chips, null)
+            val close = results.take(3).filter { it.second > 0.04 }
+            val text = if (close.isNotEmpty())
+                "دقیق متوجه نشدم. منظورت یکی از این‌هاست؟\n" + close.joinToString("\n") { "• ${it.first.title}" } + "\n\nاگر نه، اسم ابزار را کامل‌تر بنویس."
+            else
+                "دقیق متوجه نشدم کدام ابزار یا کار را می‌گویی. می‌توانی اسم ابزار را بنویسی (مثلاً برش، متن، حذف زمینه، کیف‌فریم) یا بپرسی «چه ابزارهایی دارم؟»."
+            return Reply(text, close.map { "«${it.first.title}» چیست؟" }.ifEmpty { chips }, null)
         }
+
+        // Difference between two tools
+        if (Lang.has(q, "فرق", "تفاوت", "مقایسه") && results.size >= 2 && results[1].second > 0.1) {
+            val a = results[0].first
+            val b = results[1].first
+            memory.last = a
+            return Reply("«${a.title}»:\n${a.answer}\n\n«${b.title}»:\n${b.answer}\n\nدر کوتاه: اولی برای «${a.title}» و دومی برای «${b.title}» است. اگر مراحل هرکدام را خواستی بپرس.",
+                listOf("چطور از ${a.title} استفاده کنم؟", "چطور از ${b.title} استفاده کنم؟"), a)
+        }
+
         val e = best.first
         val unsure = best.second < 0.22
         val how = Lang.has(q, "چطور", "چگونه", "چجوری", "چطوری", "چجور", "نحوه", "آموزش", "مراحل", "مرحله", "راهنما", "چه جوری")
         val where = Lang.has(q, "کجا", "کجاست", "کجاس", "پیدا")
-        val what = Lang.has(q, "چیست", "چیه", "یعنی چی", "چه کاری", "به چه دردی", "فرق")
+        val what = Lang.has(q, "چیست", "چیه", "یعنی چی", "چه کاری", "به چه دردی", "کاربرد")
+        val detail = Lang.has(q, "بیشتر", "مفصل", "کامل", "دقیق", "جزئیات", "کاربرد")
+        val complaint = Lang.has(q, "کار نمیکنه", "کار نمی کنه", "نمیشه", "نمی شه", "مشکل", "خراب", "ایراد")
+        val more = AssistantKnowledge.more[e.id].orEmpty()
 
         val text = buildString {
-            if (unsure) append("فکر می‌کنم منظورت «${e.title}» باشه:\n\n")
+            if (complaint) append("متأسفم که مشکل پیش آمده. بیا یک بار مراحل درست «${e.title}» را با هم بررسی کنیم:\n\n")
+            else if (unsure) append("فکر می‌کنم منظورت «${e.title}» باشد:\n\n")
             if (e.section != section && e.section != "all" && section != "chat") {
-                append("این مربوط به بخش ${sectionName(e.section)} است، نه ${here}. ")
+                append("این ابزار مربوط به بخش ${sectionName(e.section)} است، نه ${here}. ")
             }
             when {
-                where && e.where.isNotEmpty() -> append("«${e.title}»: ${e.where}\n\n${e.answer}")
-                what -> append("«${e.title}»\n${e.answer}" + if (e.where.isNotEmpty()) "\n\nجای ابزار: ${e.where}" else "")
-                how || e.steps.isNotEmpty() && !where -> {
-                    append("«${e.title}»\n${e.answer}")
-                    if (e.steps.isNotEmpty()) {
-                        append("\n\nمراحل:\n")
-                        append(e.steps.withIndex().joinToString("\n") { "${it.index + 1}. ${it.value}" })
-                    }
-                    if (e.where.isNotEmpty() && e.steps.isEmpty()) append("\n\nجای ابزار: ${e.where}")
+                where && e.where.isNotEmpty() -> {
+                    append("«${e.title}»: ${e.where}\n\n${e.answer}")
                 }
-                else -> append("«${e.title}»\n${e.answer}")
+                how || complaint || (e.steps.isNotEmpty() && !where && !what && !detail) -> {
+                    append("«${e.title}»\n${e.answer}")
+                    if (e.steps.isNotEmpty()) append("\n\nمراحل:\n" + e.steps.withIndex().joinToString("\n") { "${it.index + 1}. ${it.value}" })
+                    else if (e.where.isNotEmpty()) append("\n\nجای ابزار: ${e.where}")
+                    if (detail && more.isNotEmpty()) append("\n\n$more")
+                }
+                else -> {
+                    append("«${e.title}»\n${e.answer}")
+                    if (more.isNotEmpty()) append("\n\n$more")
+                    if (e.where.isNotEmpty()) append("\n\nجای ابزار: ${e.where}")
+                    if (detail && e.steps.isNotEmpty()) append("\n\nمراحل:\n" + e.steps.withIndex().joinToString("\n") { "${it.index + 1}. ${it.value}" })
+                }
             }
-            if (e.tip.isNotEmpty() && (how || what)) append("\n\nنکته: ${e.tip}")
+            if (e.tip.isNotEmpty() && (how || what || detail || complaint)) append("\n\nنکته: ${e.tip}")
+            if (unsure) {
+                val alt = results.drop(1).take(2).filter { it.second > 0.1 && it.first.id != e.id }
+                if (alt.isNotEmpty()) append("\n\nاگر منظورت چیز دیگری بود: " + alt.joinToString("، ") { it.first.title })
+            }
         }
         memory.last = e
         val sug = ArrayList<String>()
@@ -286,9 +415,15 @@ object Assistant {
         if (e.where.isNotEmpty() && !where) sug.add("«${e.title}» کجاست؟")
         e.related.mapNotNull { byId(it) }.forEach { sug.add("«${it.title}» چیست؟") }
         results.drop(1).take(2).filter { it.second > 0.12 && it.first.id != e.id }.forEach { sug.add("«${it.first.title}» چیست؟") }
-        val draft = text
-        val polished = LocalModels.current?.takeIf { it.ready() }?.let { runCatching { it.rewrite(q, draft, section) }.getOrNull() }
-        return Reply(polished ?: draft, sug.distinct().take(4).ifEmpty { chips }, e)
+        val polished = LocalModels.current?.takeIf { it.ready() }?.let { runCatching { it.rewrite(q, text, section) }.getOrNull() }
+        return Reply(polished ?: text, sug.distinct().take(4).ifEmpty { chips }, e)
+    }
+}
+
+object AssistantPrefs {
+    fun companion(context: Context) = context.applicationContext.getSharedPreferences("creative_ai", Context.MODE_PRIVATE).getBoolean("companion", true)
+    fun setCompanion(context: Context, on: Boolean) {
+        context.applicationContext.getSharedPreferences("creative_ai", Context.MODE_PRIVATE).edit().putBoolean("companion", on).apply()
     }
 }
 

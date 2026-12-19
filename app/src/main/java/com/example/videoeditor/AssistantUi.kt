@@ -299,6 +299,15 @@ class ChatPanel(context: Context, private val section: () -> String) : LinearLay
         handler.removeCallbacksAndMessages(null)
         super.onDetachedFromWindow()
     }
+
+    private var ready = false
+
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        if (isVisible && ready) reload()
+    }
+
+    init { ready = true }
 }
 
 private fun headerButton(context: Context, label: String, action: () -> Unit) = TextView(context).apply {
@@ -320,7 +329,154 @@ private fun confirmDialog(context: Context, title: String, yes: String, action: 
         .show()
 }
 
-/** Floating assistant: attaches to any activity and opens a compact chat on top of the current screen. */
+/** Small translucent black message next to the companion. Tap it to answer; it fades away if left alone. */
+private class TipBubble(
+    private val activity: AppCompatActivity,
+    private val content: ViewGroup,
+    private val orb: View,
+    private val section: () -> String
+) {
+    private val handler = Handler(Looper.getMainLooper())
+    private val root = LinearLayout(activity)
+    private val scroll = ScrollView(activity)
+    private val message = TextView(activity)
+    private val replyRow = LinearLayout(activity)
+    private val input = EditText(activity)
+    private var expanded = false
+    private var width = 0
+    private val dismissTask = Runnable { onTimeout() }
+
+    init {
+        root.orientation = LinearLayout.VERTICAL
+        root.background = round(0xCC000000.toInt(), activity.px(16).toFloat(), 0x558E5CFF)
+        root.setPadding(activity.px(12), activity.px(10), activity.px(12), activity.px(10))
+        root.alpha = 0f
+        message.setTextColor(Color.WHITE)
+        message.textSize = 12.5f
+        message.setLineSpacing(0f, 1.15f)
+        message.setOnClickListener { expand() }
+        scroll.isVerticalScrollBarEnabled = false
+        scroll.addView(message)
+        root.addView(scroll, LinearLayout.LayoutParams(-1, -2))
+        replyRow.gravity = Gravity.CENTER_VERTICAL
+        replyRow.visibility = View.GONE
+        input.hint = "جواب یا سؤالت..."
+        input.setHintTextColor(0x88FFFFFF.toInt())
+        input.setTextColor(Color.WHITE)
+        input.textSize = 13f
+        input.setLines(1)
+        input.imeOptions = EditorInfo.IME_ACTION_SEND
+        input.setPadding(activity.px(12), activity.px(6), activity.px(12), activity.px(6))
+        input.background = round(0x66FFFFFF.and(0x33FFFFFF), activity.px(16).toFloat(), 0x558E5CFF)
+        input.setOnEditorActionListener { _, id, _ -> if (id == EditorInfo.IME_ACTION_SEND) { send(); true } else false }
+        input.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) { schedule(12000) }
+            override fun afterTextChanged(s: android.text.Editable?) {}
+        })
+        replyRow.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
+        replyRow.addView(TextView(activity).apply {
+            text = "ارسال"
+            textSize = 12f
+            setTextColor(Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            background = round(VIOLET, activity.px(16).toFloat())
+            setPadding(activity.px(12), activity.px(7), activity.px(12), activity.px(7))
+            setOnClickListener { send() }
+        }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = activity.px(6) })
+        root.addView(replyRow, LinearLayout.LayoutParams(-1, -2).apply { topMargin = activity.px(8) })
+    }
+
+    val visible get() = root.parent != null
+
+    private fun place() {
+        width = min(activity.px(270), (content.width * 0.72f).toInt())
+        val cap = (content.height * 0.36f).toInt()
+        message.measure(View.MeasureSpec.makeMeasureSpec(width - activity.px(24), View.MeasureSpec.EXACTLY), View.MeasureSpec.UNSPECIFIED)
+        val mh = message.measuredHeight
+        val lp = scroll.layoutParams as LinearLayout.LayoutParams
+        lp.height = if (mh > cap) cap else ViewGroup.LayoutParams.WRAP_CONTENT
+        scroll.layoutParams = lp
+        val bh = min(mh, cap) + activity.px(20) + (if (expanded) activity.px(48) else 0)
+        val size = orb.width.takeIf { it > 0 } ?: activity.px(50)
+        val orbLeft = content.width - size + orb.translationX
+        val onRight = orbLeft + size / 2f > content.width / 2f
+        var x = if (onRight) orbLeft - width - activity.px(8) else orbLeft + size + activity.px(8)
+        x = x.coerceIn(activity.px(6).toFloat(), (content.width - width - activity.px(6)).toFloat().coerceAtLeast(activity.px(6).toFloat()))
+        val maxBottom = if (expanded) content.height * 0.5f else content.height - activity.px(16).toFloat()
+        val y = min(orb.translationY, maxBottom - bh).coerceAtLeast(activity.px(8).toFloat())
+        if (root.parent == null) content.addView(root, FrameLayout.LayoutParams(width, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.LEFT or Gravity.TOP))
+        else {
+            val rp = root.layoutParams as FrameLayout.LayoutParams
+            if (rp.width != width) { rp.width = width; root.layoutParams = rp }
+        }
+        root.translationX = x
+        root.translationY = y
+    }
+
+    private fun schedule(ms: Long) {
+        handler.removeCallbacks(dismissTask)
+        handler.postDelayed(dismissTask, ms)
+    }
+
+    private fun lifetime(text: String) = (6000L + text.length * 45L).coerceAtMost(16000L)
+
+    fun show(text: String) {
+        expanded = false
+        replyRow.visibility = View.GONE
+        message.text = text
+        place()
+        root.animate().alpha(1f).setDuration(220).start()
+        schedule(lifetime(text))
+    }
+
+    private fun expand() {
+        if (expanded) return
+        expanded = true
+        replyRow.visibility = View.VISIBLE
+        place()
+        schedule(12000)
+        input.requestFocus()
+        (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+    }
+
+    private fun send() {
+        val text = input.text.toString().trim()
+        if (text.isEmpty()) return
+        input.setText("")
+        ChatStore.add(activity, true, text)
+        val reply = Assistant.reply(text, section(), ChatStore.memory)
+        ChatStore.add(activity, false, reply.text)
+        message.text = reply.text
+        place()
+        schedule((9000L + reply.text.length * 50L).coerceAtMost(30000L))
+    }
+
+    private fun onTimeout() {
+        if (input.hasFocus() && input.text.isNotEmpty()) { schedule(10000); return }
+        dismiss()
+    }
+
+    fun dismiss() {
+        handler.removeCallbacks(dismissTask)
+        if (root.parent == null) return
+        (activity.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).hideSoftInputFromWindow(root.windowToken, 0)
+        input.clearFocus()
+        root.animate().alpha(0f).setDuration(260).withEndAction { dismissNow() }.start()
+    }
+
+    fun dismissNow() {
+        handler.removeCallbacks(dismissTask)
+        root.animate().cancel()
+        (root.parent as? ViewGroup)?.removeView(root)
+        root.alpha = 0f
+        expanded = false
+        replyRow.visibility = View.GONE
+    }
+}
+
+/** Floating assistant ("companion"): follows the user into the editors and opens a compact chat on top of the screen. */
 object AssistantOverlay {
     fun attach(activity: AppCompatActivity, section: () -> String) {
         val content = activity.findViewById<ViewGroup>(android.R.id.content) ?: return
@@ -328,19 +484,40 @@ object AssistantOverlay {
         val size = activity.px(50)
         val orb = GalaxyOrb(activity)
         orb.tag = "creative_ai_orb"
+        orb.visibility = View.GONE
         content.addView(orb, FrameLayout.LayoutParams(size, size, Gravity.RIGHT or Gravity.TOP))
         content.post {
             orb.translationY = content.height * 0.42f
             orb.translationX = -activity.px(4).toFloat()
         }
+        val handler = Handler(Looper.getMainLooper())
+        val tip = TipBubble(activity, content, orb, section)
         var scrim: FrameLayout? = null
         val back = object : OnBackPressedCallback(false) {
             override fun handleOnBackPressed() { close(activity, content, orb, scrim) { scrim = null; isEnabled = false } }
         }
         activity.onBackPressedDispatcher.addCallback(activity, back)
 
+        var lastSection = ""
+        var lastOn = false
+        content.viewTreeObserver.addOnGlobalLayoutListener {
+            val s = section()
+            val on = AssistantPrefs.companion(activity)
+            val wanted = on && s != "home" && s != "chat"
+            if (scrim == null) {
+                val target = if (wanted) View.VISIBLE else View.GONE
+                if (orb.visibility != target) orb.visibility = target
+            }
+            if (s != lastSection || on != lastOn) {
+                lastSection = s
+                lastOn = on
+                if (wanted && scrim == null) handler.post { tip.show(Assistant.sectionTip(s)) } else handler.post { tip.dismissNow() }
+            }
+        }
+
         fun open() {
             if (scrim != null) return
+            tip.dismissNow()
             val s = FrameLayout(activity)
             s.setBackgroundColor(0x99000000.toInt())
             s.isClickable = true
@@ -390,9 +567,9 @@ object AssistantOverlay {
                     val dx = ev.rawX - downX; val dy = ev.rawY - downY
                     if (abs(dx) > slop || abs(dy) > slop) moved = true
                     if (moved) {
-                        val minX = -(content.width - size).toFloat(); val minY = 0f
+                        val minX = -(content.width - size).toFloat()
                         v.translationX = (startTx + dx).coerceIn(minX, 0f)
-                        v.translationY = (startTy + dy).coerceIn(minY, (content.height - size).toFloat())
+                        v.translationY = (startTy + dy).coerceIn(0f, (content.height - size).toFloat())
                     }
                 }
                 MotionEvent.ACTION_UP -> {
@@ -413,6 +590,44 @@ object AssistantOverlay {
         orb.visibility = View.VISIBLE
         done()
     }
+}
+
+/** The chat card shown on the home screen, under the buttons, with the "همراه" switch. */
+fun assistantHomeCard(activity: AppCompatActivity): View {
+    val card = FrameLayout(activity)
+    card.clipToOutline = true
+    card.outlineProvider = object : ViewOutlineProvider() {
+        override fun getOutline(view: View, outline: Outline) { outline.setRoundRect(0, 0, view.width, view.height, activity.px(22).toFloat()) }
+    }
+    card.background = round(DEEP, activity.px(22).toFloat(), 0x558E5CFF)
+    card.addView(GalaxyBg(activity), FrameLayout.LayoutParams(-1, -1))
+    val column = LinearLayout(activity)
+    column.orientation = LinearLayout.VERTICAL
+    val head = LinearLayout(activity)
+    head.gravity = Gravity.CENTER_VERTICAL
+    head.setPadding(activity.px(14), activity.px(10), activity.px(10), activity.px(2))
+    head.addView(TextView(activity).apply { text = "✦ Creative AI"; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD; textSize = 15f },
+        LinearLayout.LayoutParams(0, -2, 1f))
+    val toggle = TextView(activity)
+    fun style() {
+        val on = AssistantPrefs.companion(activity)
+        toggle.text = if (on) "● همراه" else "○ همراه"
+        toggle.setTextColor(if (on) Color.WHITE else LILAC)
+        toggle.background = if (on) round(VIOLET, activity.px(14).toFloat()) else round(0x551C1428, activity.px(14).toFloat(), 0x668E5CFF)
+    }
+    toggle.textSize = 12f
+    toggle.typeface = Typeface.DEFAULT_BOLD
+    toggle.gravity = Gravity.CENTER
+    toggle.setPadding(activity.px(12), activity.px(6), activity.px(12), activity.px(6))
+    toggle.setOnClickListener { AssistantPrefs.setCompanion(activity, !AssistantPrefs.companion(activity)); style() }
+    style()
+    head.addView(toggle)
+    head.addView(headerButton(activity, "گفتگوی کامل") { activity.startActivity(android.content.Intent(activity, AssistantActivity::class.java)) },
+        LinearLayout.LayoutParams(-2, -2).apply { marginStart = activity.px(6) })
+    column.addView(head)
+    column.addView(ChatPanel(activity) { "home" }, LinearLayout.LayoutParams(-1, 0, 1f))
+    card.addView(column, FrameLayout.LayoutParams(-1, -1))
+    return card
 }
 
 /** Full-screen Creative AI chat with conversation history. */
