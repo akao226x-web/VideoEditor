@@ -326,6 +326,10 @@ object Assistant {
                 return Reply("متأسفم که مشکل پیش آمده. بگو دقیقاً کدام ابزار و چه اتفاقی می‌افتد (مثلاً کجا گیر می‌کند یا چه چیزی نمایش داده می‌شود) تا قدم‌به‌قدم بررسی کنیم. اگر اسم ابزار را بنویسی، مراحل درست استفاده‌اش را هم یادآوری می‌کنم.", chips, null)
             }
         }
+        if (Lang.has(q, "گزارش خطا", "گزارش کرش", "آخرین کرش", "آخرین خطا")) {
+            val f = java.io.File(ChatStore.dir, "last_crash.txt")
+            return Reply(if (f.exists()) "آخرین خطای ثبت‌شده:\n\n" + f.readText() else "خطایی ثبت نشده است.", chips, null)
+        }
         if ((!strong || short) && Lang.has(q, "این بخش", "اینجا چیه", "اینجا چه", "اینجا چی", "این صفحه", "این قسمت", "کجام", "کجا هستم", "بخش فعلی")) {
             return Reply(sectionIntro(section), chips, null)
         }
@@ -437,11 +441,13 @@ object ChatStore {
     private var loaded = false
     private val io = Executors.newSingleThreadExecutor()
     val memory = Assistant.Memory()
+    var dir: File = File("/")
 
     @Synchronized
     private fun ensure(context: Context) {
         if (loaded) return
         loaded = true
+        dir = context.applicationContext.filesDir
         runCatching {
             val f = File(context.applicationContext.filesDir, "assistant.json")
             if (f.exists()) {

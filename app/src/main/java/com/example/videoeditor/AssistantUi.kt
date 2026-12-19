@@ -86,11 +86,12 @@ class GalaxyBg(context: Context) : View(context) {
 /** The floating round assistant button: a small glowing planet with a ring orbiting it. */
 class GalaxyOrb(context: Context) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private var angle = 0f
+    private var angle = 38f
     private var animator: ValueAnimator? = null
     private val sparkle = Path()
 
     private fun start() {
+        if (true) return
         if (animator != null || visibility != VISIBLE) return
         animator = ValueAnimator.ofFloat(0f, 360f).apply {
             duration = 9000
@@ -422,7 +423,9 @@ private class TipBubble(
 
     private fun lifetime(text: String) = (6000L + text.length * 45L).coerceAtMost(16000L)
 
-    fun show(text: String) {
+    fun show(text: String) = runCatching { showUnsafe(text) }
+
+    private fun showUnsafe(text: String) {
         expanded = false
         replyRow.visibility = View.GONE
         message.text = text
@@ -478,7 +481,21 @@ private class TipBubble(
 
 /** Floating assistant ("companion"): follows the user into the editors and opens a compact chat on top of the screen. */
 object AssistantOverlay {
+    private var crashHook = false
+
+    private fun installCrashLog(activity: AppCompatActivity) {
+        if (crashHook) return
+        crashHook = true
+        val old = Thread.getDefaultUncaughtExceptionHandler()
+        val dir = activity.applicationContext.filesDir
+        Thread.setDefaultUncaughtExceptionHandler { t, e ->
+            runCatching { java.io.File(dir, "last_crash.txt").writeText(android.util.Log.getStackTraceString(e).take(3500)) }
+            old?.uncaughtException(t, e)
+        }
+    }
+
     fun attach(activity: AppCompatActivity, section: () -> String) {
+        installCrashLog(activity)
         val content = activity.findViewById<ViewGroup>(android.R.id.content) ?: return
         if (content.findViewWithTag<View>("creative_ai_orb") != null) return
         val size = activity.px(50)
@@ -500,18 +517,28 @@ object AssistantOverlay {
 
         var lastSection = ""
         var lastOn = false
-        content.viewTreeObserver.addOnGlobalLayoutListener {
-            val s = section()
-            val on = AssistantPrefs.companion(activity)
-            val wanted = on && s != "home" && s != "chat"
-            if (scrim == null) {
-                val target = if (wanted) View.VISIBLE else View.GONE
-                if (orb.visibility != target) orb.visibility = target
+        var pending = false
+        fun evaluate() {
+            pending = false
+            runCatching {
+                val s = section()
+                val on = AssistantPrefs.companion(activity)
+                val wanted = on && s != "home" && s != "chat"
+                if (scrim == null) {
+                    val target = if (wanted) View.VISIBLE else View.GONE
+                    if (orb.visibility != target) orb.visibility = target
+                }
+                if (s != lastSection || on != lastOn) {
+                    lastSection = s
+                    lastOn = on
+                    if (wanted && scrim == null) tip.show(Assistant.sectionTip(s)) else tip.dismissNow()
+                }
             }
-            if (s != lastSection || on != lastOn) {
-                lastSection = s
-                lastOn = on
-                if (wanted && scrim == null) handler.post { tip.show(Assistant.sectionTip(s)) } else handler.post { tip.dismissNow() }
+        }
+        content.viewTreeObserver.addOnGlobalLayoutListener {
+            if (!pending) {
+                pending = true
+                handler.postDelayed({ evaluate() }, 300)
             }
         }
 
@@ -592,42 +619,57 @@ object AssistantOverlay {
     }
 }
 
-/** The chat card shown on the home screen, under the buttons, with the "همراه" switch. */
+/** Home screen: just a writing field (plus the "همراه" switch). Sending opens the full chat with the question. */
 fun assistantHomeCard(activity: AppCompatActivity): View {
-    val card = FrameLayout(activity)
-    card.clipToOutline = true
-    card.outlineProvider = object : ViewOutlineProvider() {
-        override fun getOutline(view: View, outline: Outline) { outline.setRoundRect(0, 0, view.width, view.height, activity.px(22).toFloat()) }
-    }
-    card.background = round(DEEP, activity.px(22).toFloat(), 0x558E5CFF)
-    card.addView(GalaxyBg(activity), FrameLayout.LayoutParams(-1, -1))
-    val column = LinearLayout(activity)
-    column.orientation = LinearLayout.VERTICAL
-    val head = LinearLayout(activity)
-    head.gravity = Gravity.CENTER_VERTICAL
-    head.setPadding(activity.px(14), activity.px(10), activity.px(10), activity.px(2))
-    head.addView(TextView(activity).apply { text = "✦ Creative AI"; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD; textSize = 15f },
-        LinearLayout.LayoutParams(0, -2, 1f))
+    val bar = LinearLayout(activity)
+    bar.gravity = Gravity.CENTER_VERTICAL
+    bar.setPadding(activity.px(8), activity.px(6), activity.px(8), activity.px(6))
+    bar.background = round(0xFF0E0820.toInt(), activity.px(26).toFloat(), 0x668E5CFF)
     val toggle = TextView(activity)
     fun style() {
         val on = AssistantPrefs.companion(activity)
         toggle.text = if (on) "● همراه" else "○ همراه"
         toggle.setTextColor(if (on) Color.WHITE else LILAC)
-        toggle.background = if (on) round(VIOLET, activity.px(14).toFloat()) else round(0x551C1428, activity.px(14).toFloat(), 0x668E5CFF)
+        toggle.background = if (on) round(VIOLET, activity.px(18).toFloat()) else round(0x551C1428, activity.px(18).toFloat(), 0x668E5CFF)
     }
     toggle.textSize = 12f
     toggle.typeface = Typeface.DEFAULT_BOLD
     toggle.gravity = Gravity.CENTER
-    toggle.setPadding(activity.px(12), activity.px(6), activity.px(12), activity.px(6))
+    toggle.setPadding(activity.px(12), activity.px(9), activity.px(12), activity.px(9))
     toggle.setOnClickListener { AssistantPrefs.setCompanion(activity, !AssistantPrefs.companion(activity)); style() }
     style()
-    head.addView(toggle)
-    head.addView(headerButton(activity, "گفتگوی کامل") { activity.startActivity(android.content.Intent(activity, AssistantActivity::class.java)) },
-        LinearLayout.LayoutParams(-2, -2).apply { marginStart = activity.px(6) })
-    column.addView(head)
-    column.addView(ChatPanel(activity) { "home" }, LinearLayout.LayoutParams(-1, 0, 1f))
-    card.addView(column, FrameLayout.LayoutParams(-1, -1))
-    return card
+    val input = EditText(activity)
+    input.hint = "✦ از Creative AI بپرس..."
+    input.setHintTextColor(0x99C9A6FF.toInt())
+    input.setTextColor(Color.WHITE)
+    input.textSize = 14f
+    input.setLines(1)
+    input.setHorizontallyScrolling(false)
+    input.imeOptions = EditorInfo.IME_ACTION_SEND
+    input.background = null
+    input.setPadding(activity.px(10), activity.px(8), activity.px(10), activity.px(8))
+    fun go() {
+        val text = input.text.toString().trim()
+        if (text.isEmpty()) return
+        input.setText("")
+        val i = android.content.Intent(activity, AssistantActivity::class.java)
+        i.putExtra("ask", text)
+        activity.startActivity(i)
+    }
+    input.setOnEditorActionListener { _, id, _ -> if (id == EditorInfo.IME_ACTION_SEND) { go(); true } else false }
+    val send = TextView(activity)
+    send.text = "ارسال"
+    send.textSize = 12f
+    send.setTextColor(Color.WHITE)
+    send.typeface = Typeface.DEFAULT_BOLD
+    send.gravity = Gravity.CENTER
+    send.background = round(VIOLET, activity.px(18).toFloat())
+    send.setPadding(activity.px(14), activity.px(9), activity.px(14), activity.px(9))
+    send.setOnClickListener { go() }
+    bar.addView(toggle)
+    bar.addView(input, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = activity.px(6) })
+    bar.addView(send)
+    return bar
 }
 
 /** Full-screen Creative AI chat with conversation history. */
@@ -657,6 +699,11 @@ class AssistantActivity : AppCompatActivity() {
         root.addView(column, FrameLayout.LayoutParams(-1, -1))
         setContentView(root)
         window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        intent.getStringExtra("ask")?.takeIf { it.isNotBlank() && savedInstanceState == null }?.let { q ->
+            ChatStore.newConversation(this)
+            chat.reload()
+            root.post { chat.send(q) }
+        }
     }
 
     private fun showHistory() {

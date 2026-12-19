@@ -895,7 +895,7 @@ class MainActivity : AppCompatActivity() {
         tile("انیمیت", R.drawable.ic_key, 76, 11f, small, 1f, action = soon)
         tile("ویدیو افقی", R.drawable.ic_resize, 76, 11f, small, 1f, "") { startProject(true) }
         column.addView(small, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
-        column.addView(assistantHomeCard(this), LinearLayout.LayoutParams(MATCH_PARENT, dp(230)).apply { topMargin = dp(12) })
+        column.addView(assistantHomeCard(this), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
         column.addView(TextView(this).apply {
             text = "پروژه‌های من"
             setTextColor(0xFFC9B2FF.toInt())
