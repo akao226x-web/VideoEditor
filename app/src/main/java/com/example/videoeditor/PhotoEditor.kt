@@ -1,0 +1,1231 @@
+package com.example.videoeditor
+
+import android.content.ContentValues
+import android.content.Context
+import android.content.res.Configuration
+import android.graphics.*
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Bundle
+import android.provider.MediaStore
+import android.text.InputType
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.*
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.segmentation.Segmentation
+import com.google.mlkit.vision.segmentation.selfie.SelfieSegmenterOptions
+import java.util.concurrent.Executors
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+private const val INK = 0xFF07050B.toInt()
+private const val SURFACE = 0xFF1C1428.toInt()
+private const val ACCENT = 0xFFC9A6FF.toInt()
+private const val VIOLET = 0xFF8E5CFF.toInt()
+private const val RED = 0xFFFF3B5C.toInt()
+
+/** The picture with everything laid on it; touches move layers, draw lines, retouch and crop. */
+class PhotoView(context: Context) : View(context) {
+    enum class Mode { NONE, LAYERS, DRAW, RETOUCH, CROP }
+
+    private val dp = resources.displayMetrics.density
+    var state: PState? = null
+        set(value) { field = value; invalidate() }
+    var processed: Processed? = null
+        set(value) { field = value; invalidate() }
+    var mode = Mode.NONE
+        set(value) { field = value; live.clear(); invalidate() }
+    var selectedId: Long? = null
+        set(value) { field = value; invalidate() }
+    var brushColor = Color.WHITE
+    var brushSize = 0.02f
+    var brushAlpha = 1f
+    var eraser = false
+    var onLayer: ((PLayer) -> Unit)? = null
+    var onLayerDone: (() -> Unit)? = null
+    var onSelect: ((Long?) -> Unit)? = null
+    var onStroke: ((Stroke) -> Unit)? = null
+    var cropRatio = 0f
+    val crop = RectF(0f, 0f, 1f, 1f)
+
+    private val live = ArrayList<PointF>()
+    private var k = 1f
+    private var ox = 0f
+    private var oy = 0f
+    private var lay: PhotoPainter.Lay? = null
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    fun resetCrop(ratio: Float) {
+        cropRatio = ratio
+        val st = state ?: return
+        val iw = st.base.width.toFloat()
+        val ih = st.base.height.toFloat()
+        crop.set(0f, 0f, 1f, 1f)
+        if (ratio > 0f) {
+            val wantedH = iw / ratio / ih
+            if (wantedH <= 1f) {
+                crop.top = (1f - wantedH) / 2
+                crop.bottom = crop.top + wantedH
+            } else {
+                val wantedW = ih * ratio / iw
+                crop.left = (1f - wantedW) / 2
+                crop.right = crop.left + wantedW
+            }
+        }
+        invalidate()
+    }
+
+    private fun geometry(st: PState): PhotoPainter.Lay {
+        val l = if (mode == Mode.CROP) {
+            val w = st.base.width.toFloat()
+            val h = st.base.height.toFloat()
+            PhotoPainter.Lay(w, h, RectF(0f, 0f, w, h), null)
+        } else PhotoPainter.layout(st)
+        val pad = 10 * dp
+        k = min((width - 2 * pad) / l.cw, (height - 2 * pad) / l.ch)
+        ox = (width - l.cw * k) / 2
+        oy = (height - l.ch * k) / 2
+        lay = l
+        return l
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val st = state ?: return
+        val pr = processed ?: return
+        canvas.drawColor(0xFF120D1C.toInt())
+        val l = geometry(st)
+        canvas.save()
+        canvas.translate(ox, oy)
+        canvas.scale(k, k)
+        canvas.save()
+        canvas.clipRect(0f, 0f, l.cw, l.ch)
+        PhotoPainter.draw(canvas, st, pr, l, true, plain = mode == Mode.CROP)
+        canvas.restore()
+        if (live.size > 1 || live.size == 1) {
+            if (mode == Mode.DRAW) {
+                PhotoPainter.drawStroke(canvas, Stroke(live.toList(), if (eraser) 0x66FFFFFF else brushColor, brushSize, brushAlpha), l.cw, l.ch)
+            } else if (mode == Mode.RETOUCH) {
+                canvas.save()
+                canvas.translate(l.img.left, l.img.top)
+                PhotoPainter.drawStroke(canvas, Stroke(live.toList(), 0x66FFFFFF, brushSize, 1f), l.img.width(), l.img.height())
+                canvas.restore()
+            }
+        }
+        if (mode == Mode.LAYERS) {
+            val sel = st.layers.find { it.id == selectedId }
+            if (sel != null) {
+                val (w, h) = PhotoPainter.layerSize(sel, l)
+                canvas.save()
+                canvas.translate(sel.x * l.cw, sel.y * l.ch)
+                canvas.rotate(sel.rotation)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 2 * dp / k
+                paint.color = Color.WHITE
+                paint.pathEffect = DashPathEffect(floatArrayOf(8 * dp / k, 6 * dp / k), 0f)
+                canvas.drawRect(-w / 2, -h / 2, w / 2, h / 2, paint)
+                paint.pathEffect = null
+                paint.style = Paint.Style.FILL
+                paint.color = VIOLET
+                for (cx in floatArrayOf(-w / 2, w / 2)) for (cy in floatArrayOf(-h / 2, h / 2)) canvas.drawCircle(cx, cy, 6 * dp / k, paint)
+                canvas.restore()
+            }
+        }
+        canvas.restore()
+        if (mode == Mode.CROP) {
+            val r = cropOnScreen(st)
+            paint.style = Paint.Style.FILL
+            paint.color = 0xAA000000.toInt()
+            val top = oy
+            val bottom = oy + l.ch * k
+            val left = ox
+            val right = ox + l.cw * k
+            canvas.drawRect(left, top, right, r.top, paint)
+            canvas.drawRect(left, r.bottom, right, bottom, paint)
+            canvas.drawRect(left, r.top, r.left, r.bottom, paint)
+            canvas.drawRect(r.right, r.top, right, r.bottom, paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 1.5f * dp
+            paint.color = Color.WHITE
+            canvas.drawRect(r, paint)
+            paint.strokeWidth = 0.8f * dp
+            paint.color = 0x88FFFFFF.toInt()
+            for (i in 1..2) {
+                canvas.drawLine(r.left + r.width() * i / 3, r.top, r.left + r.width() * i / 3, r.bottom, paint)
+                canvas.drawLine(r.left, r.top + r.height() * i / 3, r.right, r.top + r.height() * i / 3, paint)
+            }
+            paint.style = Paint.Style.FILL
+            paint.color = Color.WHITE
+            for (cx in floatArrayOf(r.left, r.right)) for (cy in floatArrayOf(r.top, r.bottom)) canvas.drawCircle(cx, cy, 7 * dp, paint)
+        }
+    }
+
+    private fun cropOnScreen(st: PState): RectF {
+        val iw = st.base.width * k
+        val ih = st.base.height * k
+        return RectF(ox + crop.left * iw, oy + crop.top * ih, ox + crop.right * iw, oy + crop.bottom * ih)
+    }
+
+    // ---------- touches ----------
+
+    private var lastX = 0f
+    private var lastY = 0f
+    private var startDist = 1f
+    private var startAngle = 0f
+    private var startSize = 0.4f
+    private var startRot = 0f
+    private var grab = 0
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        val st = state ?: return false
+        geometry(st)
+        return when (mode) {
+            Mode.LAYERS -> layerTouch(e, st)
+            Mode.DRAW, Mode.RETOUCH -> brushTouch(e)
+            Mode.CROP -> cropTouch(e, st)
+            else -> false
+        }
+    }
+
+    private fun hit(x: Float, y: Float, st: PState): PLayer? {
+        val l = lay ?: return null
+        val cx = (x - ox) / k
+        val cy = (y - oy) / k
+        for (layer in st.layers.asReversed()) {
+            val (w, h) = PhotoPainter.layerSize(layer, l)
+            val dx = cx - layer.x * l.cw
+            val dy = cy - layer.y * l.ch
+            val a = Math.toRadians(layer.rotation.toDouble())
+            val lx = dx * cos(a) + dy * sin(a)
+            val ly = -dx * sin(a) + dy * cos(a)
+            val slack = 12 * dp / k
+            if (abs(lx) <= w / 2 + slack && abs(ly) <= h / 2 + slack) return layer
+        }
+        return null
+    }
+
+    private fun layerTouch(e: MotionEvent, st: PState): Boolean {
+        val l = lay ?: return false
+        fun selected() = st.layers.find { it.id == selectedId }
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                val found = hit(e.x, e.y, st)
+                selectedId = found?.id
+                onSelect?.invoke(found?.id)
+                lastX = e.x
+                lastY = e.y
+            }
+            MotionEvent.ACTION_POINTER_DOWN -> if (e.pointerCount == 2) {
+                selected()?.let {
+                    startDist = max(1f, hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1)))
+                    startAngle = Math.toDegrees(atan2((e.getY(1) - e.getY(0)).toDouble(), (e.getX(1) - e.getX(0)).toDouble())).toFloat()
+                    startSize = it.size
+                    startRot = it.rotation
+                }
+            }
+            MotionEvent.ACTION_POINTER_UP -> {
+                val rest = if (e.actionIndex == 0) 1 else 0
+                lastX = e.getX(rest)
+                lastY = e.getY(rest)
+            }
+            MotionEvent.ACTION_MOVE -> selected()?.let { layer ->
+                if (e.pointerCount >= 2) {
+                    val dist = hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1))
+                    val angle = Math.toDegrees(atan2((e.getY(1) - e.getY(0)).toDouble(), (e.getX(1) - e.getX(0)).toDouble())).toFloat()
+                    onLayer?.invoke(layer.copy(size = (startSize * dist / startDist).coerceIn(0.04f, 3f), rotation = startRot + angle - startAngle))
+                } else {
+                    val dx = (e.x - lastX) / k / l.cw
+                    val dy = (e.y - lastY) / k / l.ch
+                    lastX = e.x
+                    lastY = e.y
+                    onLayer?.invoke(layer.copy(x = layer.x + dx, y = layer.y + dy))
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> onLayerDone?.invoke()
+        }
+        return true
+    }
+
+    private fun brushTouch(e: MotionEvent): Boolean {
+        val l = lay ?: return false
+        fun point(): PointF {
+            val x = (e.x - ox) / k
+            val y = (e.y - oy) / k
+            return if (mode == Mode.DRAW) PointF(x / l.cw, y / l.ch)
+            else PointF((x - l.img.left) / l.img.width(), (y - l.img.top) / l.img.height())
+        }
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { live.clear(); live.add(point()) }
+            MotionEvent.ACTION_MOVE -> { live.add(point()) }
+            MotionEvent.ACTION_UP -> {
+                if (live.isNotEmpty()) {
+                    val s = Stroke(live.toList(), brushColor, brushSize, brushAlpha, eraser)
+                    live.clear()
+                    onStroke?.invoke(s)
+                }
+            }
+            MotionEvent.ACTION_CANCEL -> live.clear()
+        }
+        invalidate()
+        return true
+    }
+
+    private fun cropTouch(e: MotionEvent, st: PState): Boolean {
+        val r = cropOnScreen(st)
+        val reach = 34 * dp
+        val iw = st.base.width.toFloat()
+        val ih = st.base.height.toFloat()
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                lastX = e.x
+                lastY = e.y
+                grab = 0
+                if (abs(e.x - r.left) < reach) grab = grab or 1
+                if (abs(e.x - r.right) < reach) grab = grab or 2
+                if (abs(e.y - r.top) < reach) grab = grab or 4
+                if (abs(e.y - r.bottom) < reach) grab = grab or 8
+                if (grab == 0 && r.contains(e.x, e.y)) grab = 16
+                if (grab and 3 == 3) grab = grab and 2.inv()
+                if (grab and 12 == 12) grab = grab and 8.inv()
+            }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = (e.x - lastX) / (iw * k)
+                val dy = (e.y - lastY) / (ih * k)
+                lastX = e.x
+                lastY = e.y
+                if (grab == 16) {
+                    val w = crop.width()
+                    val h = crop.height()
+                    crop.left = (crop.left + dx).coerceIn(0f, 1f - w)
+                    crop.top = (crop.top + dy).coerceIn(0f, 1f - h)
+                    crop.right = crop.left + w
+                    crop.bottom = crop.top + h
+                } else if (grab != 0) {
+                    val minSize = 0.08f
+                    if (grab and 1 != 0) crop.left = (crop.left + dx).coerceIn(0f, crop.right - minSize)
+                    if (grab and 2 != 0) crop.right = (crop.right + dx).coerceIn(crop.left + minSize, 1f)
+                    if (grab and 4 != 0) crop.top = (crop.top + dy).coerceIn(0f, crop.bottom - minSize)
+                    if (grab and 8 != 0) crop.bottom = (crop.bottom + dy).coerceIn(crop.top + minSize, 1f)
+                    if (cropRatio > 0f) keepRatio(iw, ih)
+                }
+                invalidate()
+            }
+        }
+        return true
+    }
+
+    /** With a fixed shape the side that was not dragged follows the one that was. */
+    private fun keepRatio(iw: Float, ih: Float) {
+        val horizontal = grab and 3 != 0
+        if (horizontal) {
+            val h = crop.width() * iw / cropRatio / ih
+            if (grab and 8 != 0 || grab and 4 == 0) crop.bottom = (crop.top + h).coerceAtMost(1f) else crop.top = (crop.bottom - h).coerceAtLeast(0f)
+            if (crop.height() < h - 0.001f) {
+                val w = crop.height() * ih * cropRatio / iw
+                if (grab and 1 != 0) crop.left = crop.right - w else crop.right = crop.left + w
+            }
+        } else {
+            val w = crop.height() * ih * cropRatio / iw
+            val cx = (crop.left + crop.right) / 2
+            crop.left = (cx - w / 2).coerceAtLeast(0f)
+            crop.right = (cx + w / 2).coerceAtMost(1f)
+        }
+    }
+}
+
+/** A thumbnail of the user's own picture seen through a filter. */
+class LookTile(context: Context, private val name: String, private val thumb: Bitmap, matrix: ColorMatrix, var chosen: Boolean) : View(context) {
+    private val dp = resources.displayMetrics.density
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val filter = ColorMatrixColorFilter(matrix)
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) =
+        setMeasuredDimension((76 * dp).toInt(), (98 * dp).toInt())
+
+    override fun onDraw(canvas: Canvas) {
+        val side = 68 * dp
+        val box = RectF(4 * dp, 2 * dp, 4 * dp + side, 2 * dp + side)
+        canvas.save()
+        canvas.clipPath(Path().apply { addRoundRect(box, 14 * dp, 14 * dp, Path.Direction.CW) })
+        paint.colorFilter = filter
+        val s = max(side / thumb.width, side / thumb.height)
+        val w = thumb.width * s
+        val h = thumb.height * s
+        canvas.drawBitmap(thumb, null, RectF(box.centerX() - w / 2, box.centerY() - h / 2, box.centerX() + w / 2, box.centerY() + h / 2), paint)
+        paint.colorFilter = null
+        canvas.restore()
+        if (chosen) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 2.5f * dp
+            paint.color = Color.WHITE
+            canvas.drawRoundRect(box, 14 * dp, 14 * dp, paint)
+            paint.style = Paint.Style.FILL
+        }
+        paint.color = if (chosen) Color.WHITE else 0xFFC9B8E8.toInt()
+        paint.textSize = 11 * dp
+        paint.textAlign = Paint.Align.CENTER
+        canvas.drawText(name, box.centerX(), box.bottom + 17 * dp, paint)
+    }
+}
+
+class PhotoEditorActivity : AppCompatActivity() {
+    private val dp get() = resources.displayMetrics.density
+    private fun dp(v: Int) = (v * dp).toInt()
+
+    private lateinit var state: PState
+    private lateinit var original: Bitmap
+    private lateinit var thumb: Bitmap
+    private val history = ArrayList<PState>()
+    private val redo = ArrayList<PState>()
+    private lateinit var view: PhotoView
+    private var processed: Processed? = null
+    private var lastKey: List<Any>? = null
+    private var generation = 0
+    private val worker = Executors.newSingleThreadExecutor()
+    private var busy = false
+
+    private lateinit var root: LinearLayout
+    private lateinit var bottomHost: FrameLayout
+    private lateinit var toolbar: View
+    private lateinit var undoButton: ImageView
+    private lateinit var redoButton: ImageView
+    private lateinit var saveButton: TextView
+    private var panelOpen = false
+    private var before: PState? = null
+    private var nextId = 1L
+    private var addingPhoto = false
+
+    private val photoPicker = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) addPhotoLayer(uri)
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val uri = intent.data
+        if (uri == null) {
+            finish()
+            return
+        }
+        original = runCatching { Media.picture(this, uri, 1600) }.getOrNull() ?: run { finish(); return }
+        state = PState(base = original)
+        thumb = Bitmap.createScaledBitmap(original, 120, max(1, 120 * original.height / original.width), true)
+        view = PhotoView(this)
+        buildUi()
+        processed = Processed(original, Bitmap.createScaledBitmap(original, max(1, original.width / 24), max(1, original.height / 24), true))
+        view.state = state
+        view.processed = processed
+        lastKey = state.lookKey()
+        syncHistoryButtons()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (panelOpen) closePanel(true)
+        buildUi()
+        view.state = state
+        view.processed = processed
+    }
+
+    override fun onDestroy() {
+        worker.shutdownNow()
+        super.onDestroy()
+    }
+
+    // ---------- helpers ----------
+
+    private fun rounded(color: Int, radius: Int) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = dp(radius).toFloat()
+    }
+
+    private fun chip(text: String, on: Boolean, click: () -> Unit) = TextView(this).apply {
+        this.text = text
+        textSize = 13f
+        setTextColor(if (on) Color.WHITE else 0xFFC9B8E8.toInt())
+        background = rounded(if (on) 0xFF5B3BA8.toInt() else SURFACE, 16).apply { setStroke(dp(1), 0x44C9A6FF) }
+        setPadding(dp(13), dp(7), dp(13), dp(7))
+        setOnClickListener { click() }
+    }
+
+    private fun strip(views: List<View>): View = HorizontalScrollView(this).apply {
+        isHorizontalScrollBarEnabled = false
+        addView(LinearLayout(context).apply {
+            views.forEach {
+                addView(it, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(6); topMargin = dp(4); bottomMargin = dp(4) })
+            }
+        })
+    }
+
+    private fun label(text: String) = TextView(this).apply {
+        this.text = text
+        textSize = 12f
+        setTextColor(ACCENT)
+        setPadding(dp(2), dp(8), 0, dp(2))
+    }
+
+    /** A slider from 0 to 100 with its name and number. */
+    private fun slider(name: String, value: Int, min: Int = 0, max: Int = 100, onChange: (Int) -> Unit): View {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(2), dp(4), dp(2), 0) }
+        val shown = TextView(this).apply { textSize = 12f; setTextColor(ACCENT); text = value.toString() }
+        val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        head.addView(TextView(this).apply { text = name; textSize = 13f; setTextColor(Color.WHITE) }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        head.addView(shown)
+        box.addView(head)
+        val bar = SeekBar(this).apply {
+            this.max = max - min
+            progress = value - min
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            progressTintList = android.content.res.ColorStateList.valueOf(VIOLET)
+            thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    shown.text = (p + min).toString()
+                    onChange(p + min)
+                }
+                override fun onStartTrackingTouch(s: SeekBar) {}
+                override fun onStopTrackingTouch(s: SeekBar) {}
+            })
+        }
+        box.addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        return box
+    }
+
+    private val palette = intArrayOf(
+        Color.WHITE, Color.BLACK, 0xFFFF3B5C.toInt(), 0xFFFF9A3D.toInt(), 0xFFFFE04A.toInt(), 0xFF5CFF8A.toInt(),
+        0xFF3DDCFF.toInt(), 0xFF3D7BFF.toInt(), 0xFF8E5CFF.toInt(), 0xFFFF5CD6.toInt(), 0xFFC9A6FF.toInt(), 0xFF8A8A8A.toInt()
+    )
+
+    private fun swatches(current: Int, pick: (Int) -> Unit): View {
+        val items = palette.map { c ->
+            View(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(c)
+                    setStroke(dp(if (c == current) 3 else 1), if (c == current) VIOLET else 0x66FFFFFF)
+                }
+                layoutParams = LinearLayout.LayoutParams(dp(30), dp(30))
+                setOnClickListener { pick(c) }
+            }
+        }
+        return strip(items)
+    }
+
+    private fun iconButton(icon: Int, click: () -> Unit) = ImageView(this).apply {
+        setImageResource(icon)
+        setPadding(dp(10), dp(10), dp(10), dp(10))
+        background = rounded(SURFACE, 20)
+        setOnClickListener { click() }
+    }
+
+    // ---------- layout ----------
+
+    private fun buildUi() {
+        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        root = LinearLayout(this).apply {
+            orientation = if (landscape) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            setBackgroundColor(INK)
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+        }
+        val top = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(8), dp(10), dp(6))
+        }
+        top.addView(TextView(this).apply {
+            text = "‹"
+            textSize = 26f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = rounded(SURFACE, 20)
+            setOnClickListener { finish() }
+        }, LinearLayout.LayoutParams(dp(40), dp(40)))
+        undoButton = iconButton(R.drawable.ic_undo) { undo() }
+        redoButton = iconButton(R.drawable.ic_redo) { redo() }
+        top.addView(undoButton, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginStart = dp(8) })
+        top.addView(redoButton, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginStart = dp(6) })
+        top.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        saveButton = TextView(this).apply {
+            text = "ذخیره"
+            textSize = 14f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(VIOLET, RED)).apply { cornerRadius = dp(20).toFloat() }
+            setPadding(dp(20), dp(9), dp(20), dp(9))
+            setOnClickListener { save() }
+        }
+        top.addView(saveButton)
+
+        bottomHost = FrameLayout(this)
+        toolbar = buildToolbar(landscape)
+        bottomHost.addView(toolbar)
+        (view.parent as? android.view.ViewGroup)?.removeView(view)
+        if (landscape) {
+            root.addView(view, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+            val side = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+            side.addView(top)
+            side.addView(View(this), LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            side.addView(bottomHost, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            root.addView(side, LinearLayout.LayoutParams(dp(330), MATCH_PARENT))
+        } else {
+            root.addView(top)
+            root.addView(view, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            root.addView(bottomHost, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+        setContentView(root)
+        view.onLayer = { layer -> state = state.copy(layers = state.layers.map { if (it.id == layer.id) layer else it }); view.state = state }
+        view.onLayerDone = { }
+        view.onSelect = { id -> selectionChanged(id) }
+        view.onStroke = { stroke -> strokeDone(stroke) }
+        syncHistoryButtons()
+    }
+
+    private data class Tool(val icon: Int, val name: String, val open: () -> Unit)
+
+    private fun buildToolbar(landscape: Boolean): View {
+        val tools = listOf(
+            Tool(R.drawable.ic_crop, "ابزار") { openTools() },
+            Tool(R.drawable.ic_effect, "افکت") { openEffects() },
+            Tool(R.drawable.ic_retouch, "روتوش") { openRetouch() },
+            Tool(R.drawable.ic_cutout, "حذف زمینه") { openRemoveBackground() },
+            Tool(R.drawable.ic_sticker, "استیکر") { openStickers() },
+            Tool(R.drawable.ic_text, "متن") { openText() },
+            Tool(R.drawable.ic_photo, "افزودن عکس") { openAddPhoto() },
+            Tool(R.drawable.ic_adjust, "تنظیم") { openAdjust() },
+            Tool(R.drawable.ic_filter, "فیلتر") { openFilters() },
+            Tool(R.drawable.ic_draw, "نقاشی") { openDraw() },
+            Tool(R.drawable.ic_border, "قاب") { openBorder() },
+            Tool(R.drawable.ic_fit, "فیت") { openFit() }
+        )
+        val row = LinearLayout(this).apply { setPadding(dp(6), dp(4), dp(6), dp(10)) }
+        tools.forEach { tool ->
+            row.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(4), dp(4), dp(4), dp(2))
+                addView(ImageView(this@PhotoEditorActivity).apply {
+                    setImageResource(tool.icon)
+                    setPadding(dp(11), dp(11), dp(11), dp(11))
+                    background = rounded(SURFACE, 16).also { (it as GradientDrawable).setStroke(dp(1), 0x33C9A6FF) }
+                }, LinearLayout.LayoutParams(dp(50), dp(50)))
+                addView(TextView(this@PhotoEditorActivity).apply {
+                    text = tool.name
+                    textSize = 10.5f
+                    gravity = Gravity.CENTER
+                    setTextColor(0xFFD9CCF2.toInt())
+                    maxLines = 1
+                    setPadding(0, dp(3), 0, 0)
+                })
+                setOnClickListener { tool.open() }
+            }, LinearLayout.LayoutParams(dp(64), WRAP_CONTENT))
+        }
+        return HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(row)
+        }
+    }
+
+    // ---------- state, history, processing ----------
+
+    private fun syncHistoryButtons() {
+        undoButton.alpha = if (history.isEmpty()) 0.35f else 1f
+        redoButton.alpha = if (redo.isEmpty()) 0.35f else 1f
+    }
+
+    private fun apply(new: PState) {
+        state = new
+        view.state = new
+        requestProcess()
+    }
+
+    private fun commit(old: PState) {
+        history.add(old)
+        if (history.size > 14) history.removeAt(0)
+        redo.clear()
+        syncHistoryButtons()
+    }
+
+    private fun undo() {
+        if (panelOpen || history.isEmpty()) return
+        redo.add(state)
+        apply(history.removeAt(history.lastIndex))
+        syncHistoryButtons()
+    }
+
+    private fun redo() {
+        if (panelOpen || redo.isEmpty()) return
+        history.add(state)
+        apply(redo.removeAt(redo.lastIndex))
+        syncHistoryButtons()
+    }
+
+    /** Colour, effects and retouching are computed away from the screen; the rest is drawn live. */
+    private fun requestProcess() {
+        val key = state.lookKey()
+        if (key == lastKey) return
+        lastKey = key
+        val wanted = ++generation
+        val snapshot = state
+        if (busy) return
+        busy = true
+        worker.execute {
+            val result = runCatching { PhotoProcessor.process(snapshot) }.getOrNull()
+            runOnUiThread {
+                busy = false
+                if (result != null && wanted == generation) {
+                    processed = result
+                    view.processed = result
+                } else if (wanted != generation) {
+                    lastKey = null
+                    requestProcess()
+                }
+            }
+        }
+    }
+
+    // ---------- panels ----------
+
+    private lateinit var content: LinearLayout
+
+    /** Opens a tool: its controls replace the toolbar, with a cross to throw the changes away and a tick to keep them. */
+    private fun openPanel(title: String, mode: PhotoView.Mode, build: (LinearLayout) -> Unit, onApply: () -> Unit = {}) {
+        panelOpen = true
+        before = state
+        view.mode = mode
+        content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(4), dp(12), dp(8))
+        }
+        val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        head.addView(TextView(this).apply {
+            text = "✕"
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = rounded(SURFACE, 18)
+            setOnClickListener { closePanel(false) }
+        }, LinearLayout.LayoutParams(dp(38), dp(38)))
+        head.addView(TextView(this).apply {
+            text = title
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD
+        }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        head.addView(TextView(this).apply {
+            text = "✓"
+            textSize = 18f
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(VIOLET, RED)).apply { cornerRadius = dp(18).toFloat() }
+            setOnClickListener {
+                onApply()
+                closePanel(true)
+            }
+        }, LinearLayout.LayoutParams(dp(38), dp(38)))
+        content.addView(head)
+        build(content)
+        val limit = (resources.displayMetrics.heightPixels * 0.42f).toInt()
+        val scroller = object : ScrollView(this) {
+            override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, MeasureSpec.makeMeasureSpec(limit, MeasureSpec.AT_MOST))
+        }.apply {
+            isVerticalScrollBarEnabled = false
+            addView(content)
+            setBackgroundColor(0xFF110B1B.toInt())
+        }
+        bottomHost.removeAllViews()
+        bottomHost.addView(scroller)
+    }
+
+    private fun closePanel(keep: Boolean) {
+        if (!panelOpen) return
+        panelOpen = false
+        val old = before
+        if (keep) {
+            if (old != null && old != state) commit(old)
+        } else if (old != null) {
+            apply(old)
+        }
+        before = null
+        layerPanel = null
+        view.mode = PhotoView.Mode.NONE
+        view.selectedId = null
+        bottomHost.removeAllViews()
+        toolbar = buildToolbar(resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
+        bottomHost.addView(toolbar)
+        syncHistoryButtons()
+    }
+
+    /** Rebuilds the controls of the open panel after a change that shows in them. */
+    private fun rebuild(build: (LinearLayout) -> Unit) {
+        while (content.childCount > 1) content.removeViewAt(content.childCount - 1)
+        build(content)
+    }
+
+    private fun openTools() {
+        var ratioIndex = 0
+        var cropping = false
+        lateinit var build: (LinearLayout) -> Unit
+        build = { box ->
+            if (!cropping) {
+                box.addView(strip(listOf(
+                    chip("برش", false) {
+                        cropping = true
+                        view.mode = PhotoView.Mode.CROP
+                        view.resetCrop(0f)
+                        rebuild(build)
+                    },
+                    chip("چرخش ۹۰°", false) { transformBase { Matrix().apply { postRotate(90f) } } },
+                    chip("قرینه افقی", false) { transformBase { Matrix().apply { postScale(-1f, 1f) } } },
+                    chip("قرینه عمودی", false) { transformBase { Matrix().apply { postScale(1f, -1f) } } }
+                )))
+            } else {
+                box.addView(label("شکل برش"))
+                box.addView(strip(PhotoPainter.ratioNames.mapIndexed { i, name ->
+                    chip(if (i == 0) "آزاد" else name, i == ratioIndex) {
+                        ratioIndex = i
+                        view.resetCrop(PhotoPainter.ratios[i])
+                        rebuild(build)
+                    }
+                }))
+                box.addView(chip("اعمال برش", true) {
+                    val c = view.crop
+                    val b = state.base
+                    val x = (c.left * b.width).roundToInt().coerceIn(0, b.width - 2)
+                    val y = (c.top * b.height).roundToInt().coerceIn(0, b.height - 2)
+                    val w = (c.width() * b.width).roundToInt().coerceIn(2, b.width - x)
+                    val h = (c.height() * b.height).roundToInt().coerceIn(2, b.height - y)
+                    apply(state.copy(base = Bitmap.createBitmap(b, x, y, w, h), retouch = emptyList()))
+                    cropping = false
+                    view.mode = PhotoView.Mode.NONE
+                    rebuild(build)
+                }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(6) })
+            }
+        }
+        openPanel("ابزار", PhotoView.Mode.NONE, build)
+    }
+
+    private fun transformBase(matrix: () -> Matrix) {
+        val b = state.base
+        val out = Bitmap.createBitmap(b, 0, 0, b.width, b.height, matrix(), true)
+        apply(state.copy(base = out, retouch = emptyList()))
+    }
+
+    private val effectNames = listOf("بدون", "وینیت", "دانه", "بلور", "پیکسل", "جدایی RGB", "درخشش", "گلیچ")
+
+    private fun openEffects() {
+        lateinit var build: (LinearLayout) -> Unit
+        build = { box ->
+            box.addView(strip(effectNames.mapIndexed { i, name ->
+                chip(name, state.effect == i) {
+                    apply(state.copy(effect = i))
+                    rebuild(build)
+                }
+            }))
+            if (state.effect != 0) box.addView(slider("شدت", (state.effectAmount * 100).roundToInt()) { v ->
+                apply(state.copy(effectAmount = v / 100f))
+            })
+        }
+        openPanel("افکت", PhotoView.Mode.NONE, build)
+    }
+
+    private fun openRetouch() {
+        var brush = false
+        var size = 4
+        lateinit var build: (LinearLayout) -> Unit
+        build = { box ->
+            box.addView(slider("نرمی پوست", (state.smooth * 100).roundToInt()) { v -> apply(state.copy(smooth = v / 100f)) })
+            box.addView(slider("وضوح", (state.sharpen * 100).roundToInt()) { v -> apply(state.copy(sharpen = v / 100f)) })
+            box.addView(label("قلم نرم‌کننده؛ روی جاهایی که می‌خواهی نرم شود بکش"))
+            box.addView(strip(listOf(
+                chip(if (brush) "قلم روشن ✓" else "قلم خاموش", brush) {
+                    brush = !brush
+                    view.mode = if (brush) PhotoView.Mode.RETOUCH else PhotoView.Mode.NONE
+                    view.brushSize = size / 100f
+                    rebuild(build)
+                },
+                chip("پاک کردن خط‌ها", false) {
+                    apply(state.copy(retouch = emptyList()))
+                }
+            )))
+            if (brush) box.addView(slider("اندازه قلم", size, 1, 15) { v ->
+                size = v
+                view.brushSize = v / 100f
+            })
+        }
+        openPanel("روتوش", PhotoView.Mode.NONE, build)
+    }
+
+    private fun openRemoveBackground() {
+        var running = false
+        lateinit var build: (LinearLayout) -> Unit
+        build = { box ->
+            box.addView(label("آدم یا سوژه روشن و واضح را نگه می‌دارد و پس‌زمینه را شفاف می‌کند. رنگ پشت آن را از بخش «فیت» می‌توانی عوض کنی."))
+            box.addView(strip(listOf(
+                chip(if (running) "در حال انجام…" else "حذف خودکار زمینه", true) {
+                    if (running) return@chip
+                    running = true
+                    rebuild(build)
+                    val source = state.base
+                    worker.execute {
+                        val result = runCatching { removeBackground(source) }.getOrNull()
+                        runOnUiThread {
+                            running = false
+                            if (result != null && panelOpen) apply(state.copy(base = result, retouch = emptyList()))
+                            if (panelOpen) rebuild(build)
+                        }
+                    }
+                },
+                chip("برگرداندن عکس اصلی", false) { apply(state.copy(base = original, retouch = emptyList())) }
+            )))
+        }
+        openPanel("حذف زمینه", PhotoView.Mode.NONE, build)
+    }
+
+    private fun removeBackground(source: Bitmap): Bitmap {
+        val segmenter = Segmentation.getClient(
+            SelfieSegmenterOptions.Builder().setDetectorMode(SelfieSegmenterOptions.SINGLE_IMAGE_MODE).build()
+        )
+        val small = Bitmap.createScaledBitmap(source, 256, max(64, 256 * source.height / source.width), true)
+        val result = Tasks.await(segmenter.process(InputImage.fromBitmap(small, 0)))
+        val buffer = result.buffer
+        buffer.rewind()
+        val pixels = IntArray(result.width * result.height) {
+            val v = ((buffer.getFloat() - 0.35f) / 0.3f).coerceIn(0f, 1f)
+            Color.argb((v * 255).toInt(), 255, 255, 255)
+        }
+        val mask = Bitmap.createScaledBitmap(
+            Bitmap.createBitmap(pixels, result.width, result.height, Bitmap.Config.ARGB_8888), source.width, source.height, true
+        )
+        val out = source.copy(Bitmap.Config.ARGB_8888, true)
+        Canvas(out).drawBitmap(mask, 0f, 0f, Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) })
+        return out
+    }
+
+    // ----- layers: stickers, text and photos -----
+
+    private fun selectionChanged(id: Long?) {
+        if (panelOpen && layerPanel != null) layerPanel?.invoke()
+    }
+
+    private var layerPanel: (() -> Unit)? = null
+
+    private fun selectedLayer() = state.layers.find { it.id == view.selectedId }
+
+    private fun layerActions(box: LinearLayout) {
+        val sel = selectedLayer() ?: return
+        box.addView(label("لایه انتخاب‌شده"))
+        box.addView(strip(listOf(
+            chip("تکثیر", false) {
+                val copy = sel.copy(id = nextId++, x = (sel.x + 0.05f).coerceAtMost(1f), y = (sel.y + 0.05f).coerceAtMost(1f))
+                apply(state.copy(layers = state.layers + copy))
+                view.selectedId = copy.id
+            },
+            chip("قرینه", false) {
+                apply(state.copy(layers = state.layers.map { if (it.id == sel.id) it.copy(flip = !it.flip) else it }))
+            },
+            chip("بالاتر", false) {
+                val list = state.layers.toMutableList()
+                list.remove(sel)
+                list.add(sel)
+                apply(state.copy(layers = list))
+            },
+            chip("حذف", false) {
+                apply(state.copy(layers = state.layers.filter { it.id != sel.id }))
+                view.selectedId = null
+                layerPanel?.invoke()
+            }
+        )))
+        box.addView(slider("شفافیت", (sel.alpha * 100).roundToInt()) { v ->
+            apply(state.copy(layers = state.layers.map { if (it.id == sel.id) it.copy(alpha = v / 100f) else it }))
+        })
+    }
+
+    private fun openStickers() {
+        var color = Color.WHITE
+        lateinit var build: (LinearLayout) -> Unit
+        build = { box ->
+            box.addView(strip(Stickers.names.indices.map { i ->
+                ImageView(this).apply {
+                    setImageBitmap(Stickers.bitmap(i, color, 120))
+                    setPadding(dp(8), dp(8), dp(8), dp(8))
+                    background = rounded(SURFACE, 14)
+                    layoutParams = LinearLayout.LayoutParams(dp(56), dp(56))
+                    setOnClickListener {
+                        val layer = PLayer(nextId++, PLayer.STICKER, Stickers.bitmap(i, color), size = 0.3f, sticker = i, color = color)
+                        apply(state.copy(layers = state.layers + layer))
+                        view.selectedId = layer.id
+                        rebuild(build)
+                    }
+                }
+            }))
+            box.addView(label("رنگ"))
+            val current = selectedLayer()?.takeIf { it.kind == PLayer.STICKER }?.color ?: color
+            box.addView(swatches(current) { c ->
+                color = c
+                val sel = selectedLayer()
+                if (sel != null && sel.kind == PLayer.STICKER) {
+                    apply(state.copy(layers = state.layers.map { if (it.id == sel.id) it.copy(color = c, bitmap = Stickers.bitmap(sel.sticker, c)) else it }))
+                }
+                rebuild(build)
+            })
+            layerActions(box)
+        }
+        layerPanel = { rebuild(build) }
+        openPanel("استیکر", PhotoView.Mode.LAYERS, build) { layerPanel = null }
+    }
+
+    private fun renderText(layer: TextLayer) = TextRender.bitmap(this, layer, 1080)
+
+    private fun askText(initial: String, done: (String) -> Unit) {
+        val input = EditText(this).apply {
+            setText(initial)
+            setTextColor(Color.WHITE)
+            setHintTextColor(0xFF9D93B5.toInt())
+            hint = "متن"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            background = rounded(SURFACE, 14)
+        }
+        val box = FrameLayout(this).apply {
+            setPadding(dp(20), dp(10), dp(20), 0)
+            addView(input)
+        }
+        androidx.appcompat.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setView(box)
+            .setPositiveButton("تأیید") { _, _ -> input.text.toString().trim().takeIf { it.isNotEmpty() }?.let(done) }
+            .setNegativeButton("لغو", null)
+            .show()
+    }
+
+    private fun openText() {
+        lateinit var build: (LinearLayout) -> Unit
+        fun updateText(change: (TextLayer) -> TextLayer) {
+            val sel = selectedLayer()?.takeIf { it.kind == PLayer.TEXT } ?: return
+            val text = change(sel.text ?: return)
+            apply(state.copy(layers = state.layers.map { if (it.id == sel.id) it.copy(text = text, bitmap = renderText(text)) else it }))
+        }
+        build = { box ->
+            val sel = selectedLayer()?.takeIf { it.kind == PLayer.TEXT }
+            box.addView(strip(listOf(
+                chip("متن تازه", true) {
+                    askText("") { content ->
+                        val text = TextLayer(content, nextId, 0, 1000, size = 80f, background = 0, color = Color.WHITE)
+                        val layer = PLayer(nextId++, PLayer.TEXT, renderText(text), size = 0.6f, text = text)
+                        apply(state.copy(layers = state.layers + layer))
+                        view.selectedId = layer.id
+                        rebuild(build)
+                    }
+                },
+                chip("ویرایش نوشته", false) {
+                    sel?.text?.let { current -> askText(current.content) { content -> updateText { it.copy(content = content) } } }
+                }
+            )))
+            if (sel != null) {
+                box.addView(label("استایل"))
+                box.addView(strip(listOf(chip("ساده", (sel.text?.style ?: 0) == 0) {
+                    updateText { TextStyles.plain(it) }
+                    rebuild(build)
+                }) + TextStyles.styles.mapIndexed { i, style ->
+                    chip(style.name, (sel.text?.style ?: 0) == i + 1) {
+                        updateText { TextStyles.apply(it, i) }
+                        rebuild(build)
+                    }
+                }))
+                if ((sel.text?.style ?: 0) == 0) {
+                    box.addView(label("رنگ نوشته"))
+                    box.addView(swatches(sel.text?.color ?: Color.WHITE) { c ->
+                        updateText { it.copy(color = c) }
+                        rebuild(build)
+                    })
+                }
+            }
+            layerActions(box)
+        }
+        layerPanel = { rebuild(build) }
+        openPanel("متن", PhotoView.Mode.LAYERS, build) { layerPanel = null }
+    }
+
+    private fun openAddPhoto() {
+        lateinit var build: (LinearLayout) -> Unit
+        build = { box ->
+            box.addView(strip(listOf(chip("انتخاب عکس از گالری", true) {
+                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            })))
+            layerActions(box)
+        }
+        layerPanel = { rebuild(build) }
+        addingPhoto = true
+        openPanel("افزودن عکس", PhotoView.Mode.LAYERS, build) { layerPanel = null }
+    }
+
+    private fun addPhotoLayer(uri: Uri) {
+        if (!panelOpen) return
+        val bitmap = runCatching { Media.picture(this, uri, 1024) }.getOrNull() ?: return
+        val layer = PLayer(nextId++, PLayer.PHOTO, bitmap, size = 0.5f)
+        apply(state.copy(layers = state.layers + layer))
+        view.selectedId = layer.id
+        layerPanel?.invoke()
+    }
+
+    // ----- colour -----
+
+    private fun openAdjust() {
+        openPanel("تنظیم", PhotoView.Mode.NONE, { box -> buildAdjust(box) })
+    }
+
+    private fun buildAdjust(box: LinearLayout) {
+        val a = state.adjust
+        fun row(name: String, value: Float, vararg colors: Long, change: (Adjust, Float) -> Adjust) {
+            box.addView(gradientSlider(this, name, (value * 100).roundToInt(), colors.map { it.toInt() }.toIntArray(),
+                { v -> apply(state.copy(adjust = change(state.adjust, v / 100f))) },
+                {
+                    apply(state.copy(adjust = change(state.adjust, 0f)))
+                    rebuild { b -> buildAdjust(b) }
+                }))
+        }
+        row("نور", a.brightness, 0xFF0B0B10, 0xFFFFFFFF) { x, v -> x.copy(brightness = v) }
+        row("نوردهی", a.exposure, 0xFF1B1B2E, 0xFFFFF2B0) { x, v -> x.copy(exposure = v) }
+        row("کنتراست", a.contrast, 0xFF8A8A8A, 0xFF111111, 0xFFFFFFFF) { x, v -> x.copy(contrast = v) }
+        row("شدت رنگ", a.saturation, 0xFF8A8A8A, 0xFFFF3B5C, 0xFFFFB02E) { x, v -> x.copy(saturation = v) }
+        row("دما", a.warmth, 0xFF3DA5FF, 0xFFFFFFFF, 0xFFFF9A3D) { x, v -> x.copy(warmth = v) }
+        row("تینت", a.tint, 0xFF5CFF8A, 0xFFFFFFFF, 0xFFC04DFF) { x, v -> x.copy(tint = v) }
+        row("محو شدن سیاهی", a.fade, 0xFF000000, 0xFF8A8AA0) { x, v -> x.copy(fade = v) }
+        row("چرخش رنگ", a.hue, 0xFFFF3B5C, 0xFFFFE04A, 0xFF5CFF8A, 0xFF3DDCFF, 0xFF8E5CFF, 0xFFFF3B5C) { x, v -> x.copy(hue = v) }
+    }
+
+    private fun openFilters() {
+        lateinit var build: (LinearLayout) -> Unit
+        build = { box ->
+            val tiles = (0..PhotoFilters.specs.size).map { i ->
+                LookTile(this, if (i == 0) "بدون" else PhotoFilters.specs[i - 1].name, thumb, PhotoFilters.matrix(i, 1f), state.filter == i).apply {
+                    setOnClickListener {
+                        apply(state.copy(filter = i))
+                        rebuild(build)
+                    }
+                }
+            }
+            box.addView(HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(LinearLayout(context).apply { tiles.forEach { addView(it) } })
+            })
+            if (state.filter != 0) box.addView(slider("میزان فیلتر", (state.filterAmount * 100).roundToInt()) { v ->
+                apply(state.copy(filterAmount = v / 100f))
+            })
+        }
+        openPanel("فیلتر", PhotoView.Mode.NONE, build)
+    }
+
+    // ----- draw, border, fit -----
+
+    private fun strokeDone(stroke: Stroke) {
+        if (view.mode == PhotoView.Mode.DRAW) apply(state.copy(strokes = state.strokes + stroke))
+        else if (view.mode == PhotoView.Mode.RETOUCH) apply(state.copy(retouch = state.retouch + stroke))
+    }
+
+    private fun openDraw() {
+        lateinit var build: (LinearLayout) -> Unit
+        build = { box ->
+            box.addView(strip(listOf(
+                chip("قلم", !view.eraser) { view.eraser = false; rebuild(build) },
+                chip("پاک‌کن", view.eraser) { view.eraser = true; rebuild(build) },
+                chip("پاک کردن همه", false) { apply(state.copy(strokes = emptyList())) }
+            )))
+            box.addView(swatches(view.brushColor) { c ->
+                view.brushColor = c
+                view.eraser = false
+                rebuild(build)
+            })
+            box.addView(slider("اندازه", (view.brushSize * 1000).roundToInt().coerceIn(2, 100), 2, 100) { v -> view.brushSize = v / 1000f })
+            box.addView(slider("شفافیت", (view.brushAlpha * 100).roundToInt(), 10, 100) { v -> view.brushAlpha = v / 100f })
+        }
+        view.brushSize = 0.012f
+        view.brushAlpha = 1f
+        view.eraser = false
+        openPanel("نقاشی", PhotoView.Mode.DRAW, build)
+    }
+
+    private fun openBorder() {
+        lateinit var build: (LinearLayout) -> Unit
+        build = { box ->
+            box.addView(slider("ضخامت قاب", (state.borderWidth * 400).roundToInt(), 0, 100) { v -> apply(state.copy(borderWidth = v / 400f)) })
+            box.addView(slider("گردی گوشه", (state.borderRadius * 100).roundToInt()) { v -> apply(state.copy(borderRadius = v / 100f)) })
+            box.addView(label("رنگ قاب"))
+            box.addView(swatches(state.borderColor) { c ->
+                apply(state.copy(borderColor = c))
+                rebuild(build)
+            })
+        }
+        openPanel("قاب", PhotoView.Mode.NONE, build)
+    }
+
+    private fun openFit() {
+        lateinit var build: (LinearLayout) -> Unit
+        build = { box ->
+            box.addView(label("شکل بوم"))
+            box.addView(strip(PhotoPainter.ratioNames.mapIndexed { i, name ->
+                chip(name, state.fitRatio == i) {
+                    apply(state.copy(fitRatio = i))
+                    rebuild(build)
+                }
+            }))
+            if (state.fitRatio != 0) {
+                box.addView(label("پس‌زمینه"))
+                box.addView(strip(listOf(
+                    chip("رنگ", !state.fitBlur) { apply(state.copy(fitBlur = false)); rebuild(build) },
+                    chip("تار", state.fitBlur) { apply(state.copy(fitBlur = true)); rebuild(build) }
+                )))
+                if (!state.fitBlur) box.addView(swatches(state.fitColor) { c ->
+                    apply(state.copy(fitColor = c))
+                    rebuild(build)
+                })
+                box.addView(slider("فاصله از لبه", (state.fitPad * 400).roundToInt(), 0, 100) { v -> apply(state.copy(fitPad = v / 400f)) })
+            }
+        }
+        openPanel("فیت", PhotoView.Mode.NONE, build)
+    }
+
+    // ---------- save ----------
+
+    private fun save() {
+        if (panelOpen) closePanel(true)
+        val st = state
+        val pr = processed ?: return
+        saveButton.text = "…"
+        worker.execute {
+            val ok = runCatching {
+                // The saved picture is worked out again from the full-size original so nothing is lost to the screen copy
+                val full = PhotoProcessor.process(st)
+                val bitmap = PhotoPainter.render(st, full)
+                val transparent = st.base.hasAlpha() && st.fitRatio == 0 && st.borderWidth == 0f
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, "Creative_${System.currentTimeMillis()}.${if (transparent) "png" else "jpg"}")
+                    put(MediaStore.Images.Media.MIME_TYPE, if (transparent) "image/png" else "image/jpeg")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Creative")
+                }
+                val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)!!
+                contentResolver.openOutputStream(uri)!!.use {
+                    if (transparent) bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) else {
+                        val flat = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
+                        Canvas(flat).apply { drawColor(Color.WHITE); drawBitmap(bitmap, 0f, 0f, null) }
+                        flat.compress(Bitmap.CompressFormat.JPEG, 95, it)
+                    }
+                }
+            }.isSuccess
+            runOnUiThread { saveButton.text = if (ok) "ذخیره شد ✓" else "ناموفق"; saveButton.postDelayed({ saveButton.text = "ذخیره" }, 2200) }
+        }
+    }
+}

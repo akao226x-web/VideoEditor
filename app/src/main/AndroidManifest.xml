@@ -9,6 +9,10 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.VideoEditor">
         <activity
+            android:name=".PhotoEditorActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode" />
+        <activity
             android:name=".MainActivity"
             android:exported="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode">

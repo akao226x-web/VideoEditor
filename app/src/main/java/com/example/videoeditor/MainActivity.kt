@@ -214,6 +214,16 @@ class MainActivity : AppCompatActivity() {
     private var exporter: Exporter? = null
     private val handler = Handler(Looper.getMainLooper())
 
+    private val photoEditPicker =
+        registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+            if (uri == null) return@registerForActivityResult
+            thread {
+                val local = Media.import(this, uri)
+                runOnUiThread {
+                    if (local != null) startActivity(android.content.Intent(this, PhotoEditorActivity::class.java).setData(local))
+                }
+            }
+        }
     private val mixedPicker =
         registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(30)) { uris ->
             uris.forEach { uri ->
@@ -874,14 +884,14 @@ class MainActivity : AppCompatActivity() {
             })
             row.addView(box, LinearLayout.LayoutParams(0, dp(height), weight).apply { setMargins(dp(3), 0, dp(3), 0) })
         }
-        tile("عکس", R.drawable.ic_layer, 104, 17f, top, 1f, action = soon)
+        tile("عکس", R.drawable.ic_layer, 104, 17f, top, 1f, "") { photoEditPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
         column.addView(top)
         // Under them: four smaller options in a row
         val small = LinearLayout(this)
         tile("آرت‌ساز", R.drawable.ic_effect, 76, 11f, small, 1f, action = soon)
         tile("ادیت صدا", R.drawable.ic_music, 76, 11f, small, 1f, action = soon)
         tile("انیمیت", R.drawable.ic_key, 76, 11f, small, 1f, action = soon)
-        tile("ویدیو عمودی", R.drawable.ic_resize, 76, 11f, small, 1f, "") { startProject(true) }
+        tile("ویدیو افقی", R.drawable.ic_resize, 76, 11f, small, 1f, "") { startProject(true) }
         column.addView(small, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
         column.addView(TextView(this).apply {
             text = "پروژه‌های من"
@@ -996,13 +1006,13 @@ class MainActivity : AppCompatActivity() {
                 setOnClickListener { view ->
                     PopupMenu(this@MainActivity, view).apply {
                         menu.add("ویرایش")
-                        menu.add("ویرایش عمودی")
+                        menu.add("ویرایش افقی")
                         menu.add("دسته‌بندی")
                         menu.add("حذف")
                         setOnMenuItemClickListener { choice ->
                             when (choice.title.toString()) {
                                 "ویرایش" -> openProject(info.id)
-                "ویرایش عمودی" -> openProject(info.id, true)
+                "ویرایش افقی" -> openProject(info.id, true)
                                 "دسته‌بندی" -> chooseCategory(info)
                                 else -> confirmDelete(info)
                             }
@@ -4086,10 +4096,22 @@ class MainActivity : AppCompatActivity() {
     // ---------- Preview ----------
 
     /** Reloads the players after the project changes. */
+    private val saver = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val saveRun = Runnable {
+        val snapshot = project
+        saver.execute { runCatching { Store.save(this, snapshot) } }
+    }
+
+    /** Saving the project writes every text and effect, so it waits for a quiet moment and runs away from the screen thread. */
+    private fun saveSoon() {
+        handler.removeCallbacks(saveRun)
+        handler.postDelayed(saveRun, 600)
+    }
+
     private fun refresh() {
         pause()
         timeline.project = project
-        Store.save(this, project)
+        saveSoon()
         loadWaveforms()
         segments = buildSegments()
         // Texts, effects and volumes do not change the video itself, so the player is left alone
@@ -4502,6 +4524,14 @@ class MainActivity : AppCompatActivity() {
             ) {
                 view.setImageDrawable(null)
                 holder.drawn = null
+            }
+            if (view.visibility != View.VISIBLE) {
+                // A text that is not on screen is not drawn at all, and gives its picture back when far away
+                if (item is TextLayer && holder.drawn != null && (item.endMs < positionMs - 3000 || item.atMs > positionMs + 3000)) {
+                    view.setImageDrawable(null)
+                    holder.drawn = null
+                }
+                return@forEachIndexed
             }
             val border = if (item.id == editingId || item.id == selected) editBorder else null
             if (view.foreground !== border) view.foreground = border
