@@ -165,6 +165,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var toolRow: LinearLayout
     private val toolItems = ArrayList<Pair<View, Boolean>>()
     private lateinit var curveButton: View
+    private lateinit var audioButton: View
     private lateinit var layerButton: View
     private lateinit var sizeButton: View
     private lateinit var quickStrip: View
@@ -213,6 +214,17 @@ class MainActivity : AppCompatActivity() {
     private var exporter: Exporter? = null
     private val handler = Handler(Looper.getMainLooper())
 
+    private val mixedPicker =
+        registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(30)) { uris ->
+            uris.forEach { uri ->
+                if (contentResolver.getType(uri)?.startsWith("video") == true) addVideo(uri) else addMainPhoto(uri)
+            }
+        }
+    private val galleryPermission =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+            if (granted.values.any { it }) showGallery()
+            else mixedPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
+        }
     private val videoPicker =
         registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             if (uri != null) addVideo(uri)
@@ -608,7 +620,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun fillQuickBox() {
         quickBox.removeAllViews()
-        listOf(keyButton, curveButton, layerButton, sizeButton).forEachIndexed { i, b ->
+        listOf(keyButton, audioButton, curveButton, layerButton, sizeButton).forEachIndexed { i, b ->
             detach(b)
             quickBox.addView(b, LinearLayout.LayoutParams(dp(36), dp(36)).apply { if (i > 0) leftMargin = dp(6) })
         }
@@ -697,7 +709,7 @@ class MainActivity : AppCompatActivity() {
             setMargins(dp(4), dp(4), 0, dp(WIDE_TIMELINE + 6))
         })
         // The keyframe, curve, layer and frame size buttons sit in the control row
-        listOf(keyButton, curveButton).forEach {
+        listOf(keyButton, audioButton, curveButton).forEach {
             detach(it)
             underLeft.addView(it, LinearLayout.LayoutParams(dp(36), dp(36)).apply { leftMargin = dp(5) })
         }
@@ -721,6 +733,7 @@ class MainActivity : AppCompatActivity() {
             button, LinearLayout.LayoutParams(dp(36), dp(36)).apply { if (!first) leftMargin = dp(6) }
         )
         curveButton = roundButton(R.drawable.ic_curve, closes = false) { curvePanel() }
+        audioButton = roundButton(R.drawable.ic_music, closes = false) { videoToSound() }
         layerButton = roundButton(R.drawable.ic_layer) { setQuick(false); chooseLayer() }
         sizeButton = roundButton(R.drawable.ic_resize) { setQuick(false); aspectPanel() }
         fillQuickBox()
@@ -1233,6 +1246,172 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun galleryPermissions(): Array<String> =
+        if (android.os.Build.VERSION.SDK_INT >= 33) arrayOf(
+            android.Manifest.permission.READ_MEDIA_IMAGES, android.Manifest.permission.READ_MEDIA_VIDEO
+        ) else arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+
+    private fun openGallery() {
+        val allowed = galleryPermissions().all {
+            checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        }
+        if (allowed) showGallery() else galleryPermission.launch(galleryPermissions())
+    }
+
+    private class GalleryItem(val uri: Uri, val video: Boolean, val added: Long, val durationMs: Long)
+
+    /** The gallery of the app: every video and picture of the phone, tap several and add them together. */
+    private fun showGallery() {
+        val dialog = android.app.Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val items = ArrayList<GalleryItem>()
+        val shown = ArrayList<GalleryItem>()
+        val chosen = ArrayList<GalleryItem>()
+        var filter = 0
+        val thumbs = android.util.LruCache<Uri, Bitmap>(160)
+        val loader = Executors.newFixedThreadPool(2)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(INK)
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+        val head = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(6))
+        }
+        head.addView(TextView(this).apply {
+            text = "گالری"
+            textSize = 18f
+            setTextColor(Color.WHITE)
+        }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        head.addView(button("بستن ✕") { dialog.dismiss() })
+        root.addView(head)
+        val grid = android.widget.GridView(this).apply {
+            numColumns = 3
+            horizontalSpacing = dp(3)
+            verticalSpacing = dp(3)
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            selector = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT)
+        }
+        val confirm = button("افزودن", primary = true) {
+            val list = chosen.toList()
+            dialog.dismiss()
+            list.forEach { if (it.video) addVideo(it.uri) else addMainPhoto(it.uri) }
+        } as TextView
+        fun updateConfirm() {
+            confirm.text = if (chosen.isEmpty()) "افزودن" else "افزودن (${chosen.size})"
+            confirm.alpha = if (chosen.isEmpty()) 0.4f else 1f
+            confirm.isEnabled = chosen.isNotEmpty()
+        }
+        val side = resources.displayMetrics.widthPixels / 3
+        val adapter = object : android.widget.BaseAdapter() {
+            override fun getCount() = shown.size
+            override fun getItem(i: Int) = shown[i]
+            override fun getItemId(i: Int) = i.toLong()
+            override fun getView(i: Int, old: View?, parent: android.view.ViewGroup): View {
+                val item = shown[i]
+                val cell = (old as? FrameLayout) ?: FrameLayout(this@MainActivity).apply {
+                    addView(ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(SURFACE) },
+                        FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+                    addView(TextView(context).apply {
+                        setTextColor(Color.WHITE); textSize = 11f
+                        setPadding(dp(5), dp(1), dp(5), dp(1))
+                        background = rounded(0x99000000.toInt(), 8)
+                    }, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.LEFT).apply { setMargins(dp(4), 0, 0, dp(4)) })
+                    addView(TextView(context).apply {
+                        setTextColor(Color.WHITE); textSize = 12f; gravity = Gravity.CENTER
+                    }, FrameLayout.LayoutParams(dp(24), dp(24), Gravity.TOP or Gravity.RIGHT).apply { setMargins(0, dp(4), dp(4), 0) })
+                    layoutParams = android.widget.AbsListView.LayoutParams(side, side)
+                }
+                val image = cell.getChildAt(0) as ImageView
+                val length = cell.getChildAt(1) as TextView
+                val mark = cell.getChildAt(2) as TextView
+                image.tag = item.uri
+                val cached = thumbs.get(item.uri)
+                if (cached != null) image.setImageBitmap(cached) else {
+                    image.setImageDrawable(null)
+                    loader.execute {
+                        val bitmap = runCatching {
+                            contentResolver.loadThumbnail(item.uri, android.util.Size(240, 240), null)
+                        }.getOrNull()
+                        if (bitmap != null) {
+                            thumbs.put(item.uri, bitmap)
+                            runOnUiThread { if (image.tag == item.uri) image.setImageBitmap(bitmap) }
+                        }
+                    }
+                }
+                length.visibility = if (item.video) View.VISIBLE else View.GONE
+                length.text = "%d:%02d".format(item.durationMs / 60000, item.durationMs / 1000 % 60)
+                val order = chosen.indexOf(item)
+                mark.text = if (order >= 0) (order + 1).toString() else ""
+                mark.background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    if (order >= 0) setColor(VIOLET) else { setColor(0x55000000); setStroke(dp(2), Color.WHITE) }
+                }
+                return cell
+            }
+        }
+        grid.adapter = adapter
+        grid.setOnItemClickListener { _, _, i, _ ->
+            val item = shown[i]
+            if (!chosen.remove(item)) chosen.add(item)
+            adapter.notifyDataSetChanged()
+            updateConfirm()
+        }
+        fun apply() {
+            shown.clear()
+            shown.addAll(items.filter { filter == 0 || (filter == 1 && it.video) || (filter == 2 && !it.video) })
+            adapter.notifyDataSetChanged()
+        }
+        val chips = LinearLayout(this).apply { setPadding(dp(8), 0, dp(8), dp(4)) }
+        fun showChips() {
+            chips.removeAllViews()
+            listOf("همه", "ویدیو", "عکس").forEachIndexed { i, name ->
+                chips.addView(TextView(this).apply {
+                    text = name
+                    textSize = 13f
+                    val on = filter == i
+                    setTextColor(if (on) Color.WHITE else 0xFFC9B8E8.toInt())
+                    background = rounded(if (on) 0xFF5B3BA8.toInt() else SURFACE, 16).apply { setStroke(dp(1), 0x44C9A6FF) }
+                    setPadding(dp(14), dp(6), dp(14), dp(6))
+                    setOnClickListener { filter = i; showChips(); apply() }
+                }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(6) })
+            }
+        }
+        showChips()
+        root.addView(chips)
+        root.addView(grid, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        root.addView(confirm, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { setMargins(dp(12), dp(6), dp(12), dp(10)) })
+        updateConfirm()
+        dialog.setContentView(root)
+        dialog.setOnDismissListener { loader.shutdownNow() }
+        dialog.show()
+        thread {
+            val found = ArrayList<GalleryItem>()
+            fun read(collection: Uri, video: Boolean) {
+                val columns = if (video) arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DATE_ADDED, MediaStore.Video.VideoColumns.DURATION)
+                else arrayOf(MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DATE_ADDED)
+                runCatching {
+                    contentResolver.query(collection, columns, null, null, MediaStore.MediaColumns.DATE_ADDED + " DESC")?.use { c ->
+                        var n = 0
+                        while (c.moveToNext() && n++ < 500) {
+                            found.add(
+                                GalleryItem(
+                                    android.content.ContentUris.withAppendedId(collection, c.getLong(0)), video,
+                                    c.getLong(1), if (video) c.getLong(2) else 0L
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+            read(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, false)
+            read(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true)
+            found.sortByDescending { it.added }
+            runOnUiThread { items.addAll(found); apply() }
+        }
+    }
+
     private fun buildToolbar(): View {
         val row = LinearLayout(this).apply { setPadding(dp(8), dp(6), dp(8), dp(8)) }
         toolRow = row
@@ -1266,13 +1445,9 @@ class MainActivity : AppCompatActivity() {
             }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
             toolItems.add(item to right)
         }
-        tool(R.drawable.ic_add, "ویدیو") {
-            videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly))
-        }
-        tool(R.drawable.ic_photo, "عکس") {
-            mainPhotoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-        }
+        tool(R.drawable.ic_add, "افزودن") { openGallery() }
         tool(R.drawable.ic_cut, "برش") { split() }
+        tool(R.drawable.ic_freeze, "فریز") { freezeFrame() }
         tool(R.drawable.ic_delete, "حذف") { delete() }
         tool(R.drawable.ic_copy, "کپی") { copyItem() }
         tool(R.drawable.ic_layers, "لایه") { layerPanel() }
@@ -1338,6 +1513,7 @@ class MainActivity : AppCompatActivity() {
             "چیدمان" to listOf(FX_TILES),
             "نور و فلاش" to listOf(FX_LEAK, FX_STROBE, FX_BLINK),
             "لنز و ترند" to listOf(FX_FISHEYE, FX_KALEIDO, FX_RIPPLE, FX_SWIRL),
+            "لبه و انیمه" to listOf(FX_NEON, FX_EDGEDET, FX_MANGA),
             "قدیمی" to listOf(FX_VHS, FX_GRAIN),
             "لرزش و حرکت" to listOf(FX_SHAKE, FX_QUAKE, FX_HAND, FX_HIT, FX_VELOCITY),
             "ذرات" to listOf(FX_LIGHT, FX_SMOKE, FX_LIGHTNING, FX_ENERGY, FX_FLOAT),
@@ -1775,8 +1951,8 @@ class MainActivity : AppCompatActivity() {
         selected = id
         timeline.selected = id
         remember()
-        val hasColor = fx.kind == FX_AURA || fx.kind == FX_EDGE || fx.kind == FX_RAYS || isParticle(fx.kind)
-        openPanel(dp(if (isParticle(fx.kind)) 340 else if (hasColor || fx.kind == FX_TILES) 270 else 210))
+        val hasColor = fx.kind == FX_AURA || fx.kind == FX_EDGE || fx.kind == FX_NEON || fx.kind == FX_RAYS || isParticle(fx.kind)
+        openPanel(dp(if (isParticle(fx.kind)) 340 else if (hasColor || fx.kind == FX_TILES || fx.kind == FX_EDGEDET) 270 else 210))
         fun edit(change: (Fx) -> Fx) {
             val current = project.find(id) as? Fx ?: return
             project = project.replace(change(current))
@@ -1843,9 +2019,10 @@ class MainActivity : AppCompatActivity() {
                 addView(row)
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
         }
-        if (fx.kind == FX_TILES) {
+        if (fx.kind == FX_TILES || fx.kind == FX_EDGEDET) {
             lateinit var toggle: TextView
-            fun name(on: Boolean) = if (on) "آینه: روشن ✓" else "آینه: خاموش"
+            fun name(on: Boolean) = if (fx.kind == FX_TILES) (if (on) "آینه: روشن ✓" else "آینه: خاموش")
+            else (if (on) "خط تیره روی زمینه روشن ✓" else "خط روشن روی زمینه تیره")
             toggle = button(name(fx.option == 1)) {
                 val on = (project.find(id) as? Fx)?.option != 1
                 edit { it.copy(option = if (on) 1 else 0) }
@@ -3239,6 +3416,70 @@ class MainActivity : AppCompatActivity() {
         clips[index] = clip.copy(endMs = at)
         clips.add(index + 1, clip.copy(startMs = at, transition = 0))
         change(project.copy(clips = clips))
+    }
+
+    /** The sound of the video piece under the white line becomes a song bar; the piece itself goes quiet. */
+    private fun videoToSound() {
+        val index = currentIndex() ?: return toast("اول یک ویدیو اضافه کن")
+        val clip = project.clips[index]
+        if (clip.photo) return toast("عکس صدا ندارد")
+        if (clip.volume <= 0f && clip.volumeKeys.isEmpty()) return toast("صدای این تکه قبلاً جدا شده")
+        val at = project.startOf(index)
+        val sound = Sound(newId(), clip.uri, clip.sourceDurationMs, at, at + clip.lengthMs, clip.startMs, clip.volume)
+        val clips = project.clips.toMutableList()
+        clips[index] = clip.copy(volume = 0f, volumeKeys = emptyList())
+        change(project.copy(clips = clips).add(sound))
+        select(sound.id)
+        toast(if (clip.speed != 1f) "صدا جدا شد (با سرعت عادی پخش می‌شود)" else "صدا جدا شد و روی نوار آهنگ آمد")
+    }
+
+    /** Stops the picture of the video piece for 2 seconds: the frame under the white line becomes a picture in between. */
+    private fun freezeFrame() {
+        val index = currentIndex() ?: return toast("اول یک ویدیو اضافه کن")
+        val clip = project.clips[index]
+        if (clip.photo || positionMs >= project.videoMs) return toast("خط سفید را روی یک ویدیو ببر")
+        val at = sourceTime(index)
+        pause()
+        loading.visibility = View.VISIBLE
+        thread {
+            val result = runCatching {
+                val retriever = MediaMetadataRetriever()
+                val bitmap = try {
+                    retriever.setDataSource(this, clip.uri)
+                    retriever.getFrameAtTime(at * 1000, MediaMetadataRetriever.OPTION_CLOSEST)!!
+                } finally {
+                    runCatching { retriever.release() }
+                }
+                val file = java.io.File(filesDir, "freeze_${newId()}.jpg")
+                file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+                Triple(Uri.fromFile(file), bitmap.width, bitmap.height)
+            }
+            runOnUiThread {
+                loading.visibility = View.GONE
+                result.fold({ (uri, w, h) ->
+                    val still = Clip(
+                        uri, 600_000, w, h, 0, 2000, rotation = clip.rotation, photo = true,
+                        adjust = clip.adjust, base = clip.base.copy(timeMs = 0)
+                    )
+                    val clips = project.clips.toMutableList()
+                    val place: Int
+                    if (at - clip.startMs < 200) place = index
+                    else if (clip.endMs - at < 200) place = index + 1
+                    else {
+                        clips[index] = clip.copy(endMs = at)
+                        clips.add(index + 1, clip.copy(startMs = at, transition = 0))
+                        place = index + 1
+                    }
+                    clips.add(place, still)
+                    positionMs = project.startOf(index).let { start ->
+                        // The white line goes to the start of the frozen picture
+                        start + clips.take(place).sumOf { it.lengthMs } - clips.take(index).sumOf { it.lengthMs }
+                    }
+                    change(project.copy(clips = clips))
+                    toast("فریم ثابت شد. لبه‌ها را بکش تا مدتش تغییر کند")
+                }, { toast("فریم گرفته نشد") })
+            }
+        }
     }
 
     /** Copies the chosen text, picture, video, song or effect to the white line. */

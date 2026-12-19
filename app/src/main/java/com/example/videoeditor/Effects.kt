@@ -264,6 +264,8 @@ object Transitions {
         Spec(104, "هل‌دادن", "پایه", direction = true),
         Spec(105, "ویپ‌پن", "دوربین", direction = true, shader = true),
         Spec(106, "لرزش دوربین", "دوربین"),
+        Spec(121, "زوم و لرزش", "دوربین", shader = true),
+        Spec(122, "لرزش ضربه‌ای", "دوربین", shader = true),
         Spec(107, "چرخش و زوم", "دوربین", direction = true, shader = true),
         Spec(108, "زوم ضربه‌ای", "دوربین", shader = true),
         Spec(109, "فلش سفید", "فلش"),
@@ -441,6 +443,33 @@ object Transitions {
                     burst = p, seed = (p * 12).toInt().toFloat(),
                     newDx = kotlin.math.sin(p * 80f) * shake, newDy = kotlin.math.cos(p * 70f) * shake,
                     newScaleX = 1 + 0.15f * amt * (1 - p), newScaleY = 1 + 0.15f * amt * (1 - p)
+                )
+            }
+            // The picture pulses in and out several times while the camera shakes
+            121 -> {
+                val pulse = abs(kotlin.math.sin(p * 3.14159f * 3f))
+                val s = 1 + 0.25f * amt * pulse
+                val shake = bump * 0.02f * amt
+                val sx = kotlin.math.sin(p * 140f) * shake
+                val sy = kotlin.math.cos(p * 110f) * shake
+                Look(
+                    newScaleX = s, newScaleY = s, newDx = sx, newDy = sy,
+                    oldScaleX = s, oldScaleY = s, oldDx = sx, oldDy = sy,
+                    oldAlpha = if (p < 0.5f) 1f else 0f, blur = pulse * 0.1f * amt
+                )
+            }
+            // A hard hit at the join: the shake is strongest at once and dies away quickly
+            122 -> {
+                val decay = kotlin.math.exp(-p * 6f)
+                val shake = decay * 0.07f * amt
+                val sx = kotlin.math.sin(p * 150f) * shake
+                val sy = kotlin.math.cos(p * 130f) * shake
+                val s = 1 + 0.12f * amt * decay
+                Look(
+                    newScaleX = s, newScaleY = s, newDx = sx, newDy = sy,
+                    oldScaleX = s, oldScaleY = s, oldDx = sx, oldDy = sy,
+                    oldAlpha = if (p < 0.08f) 1f else 0f,
+                    cover = (1 - p * 8f).coerceAtLeast(0f) * 0.5f, coverWhite = true, blur = decay * 0.1f * amt
                 )
             }
             else -> Look()

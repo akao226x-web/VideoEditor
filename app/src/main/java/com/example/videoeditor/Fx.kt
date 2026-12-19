@@ -63,6 +63,9 @@ const val FX_FISHEYE = 47
 const val FX_KALEIDO = 48
 const val FX_RIPPLE = 49
 const val FX_SWIRL = 50
+const val FX_NEON = 51
+const val FX_EDGEDET = 52
+const val FX_MANGA = 53
 val FX_NAMES = listOf(
     "سیاه‌وسفید", "لرزش", "هاله‌ی سیاه", "درخشش", "گلیچ",
     "RGB Split", "بلور شعاعی", "بلور جهت‌دار", "دیسپلیس", "ولاسیتی", "سینمایی",
@@ -71,7 +74,8 @@ val FX_NAMES = listOf(
     "هاله‌ی انرژی", "ماندگاری تصویر", "درخشش لبه", "موشن بلور جهت‌دار", "کلون", "رنگ داغ", "کاشی",
     "زوم‌این", "زوم‌اوت", "لرزش زلزله", "لرزش دست", "لرزش ضربه",
     "ذرات نور", "آتش", "دود", "برق", "انرژی", "ذرات شناور",
-    "فلش سیاه", "لنز ماهی", "کالیدوسکوپ", "موج آب", "گرداب"
+    "فلش سیاه", "لنز ماهی", "کالیدوسکوپ", "موج آب", "گرداب",
+    "نئون لبه", "تشخیص لبه", "مانگا"
 )
 
 /** English names too, so the search finds an effect by either. */
@@ -84,7 +88,8 @@ val FX_ALIASES = mapOf(
     FX_LIGHT to "light particles sparkle", FX_FIRE to "fire flame", FX_SMOKE to "smoke", FX_LIGHTNING to "lightning thunder",
     FX_ENERGY to "energy", FX_FLOAT to "floating particles bokeh",
     FX_BLINK to "black flash blink eye", FX_FISHEYE to "fisheye lens bulge", FX_KALEIDO to "kaleidoscope",
-    FX_RIPPLE to "water ripple wave", FX_SWIRL to "swirl twirl vortex"
+    FX_RIPPLE to "water ripple wave", FX_SWIRL to "swirl twirl vortex",
+    FX_NEON to "neon edge", FX_EDGEDET to "edge detection", FX_MANGA to "manga comic halftone"
 )
 
 /** Colours the person can pick for the aura, the edge glow and the rays. */
@@ -173,7 +178,13 @@ data class FxState(
     val lensSpeed: Float = 0.5f,
     /** The black flash: the picture closes like an eyelid and opens again. */
     val blink: Float = 0f,
-    val blinkSpeed: Float = 0.5f
+    val blinkSpeed: Float = 0.5f,
+    val neon: Float = 0f,
+    val neonColor: Int = 0,
+    val edgeDet: Float = 0f,
+    /** Dark lines on a light picture instead of light lines on a dark one. */
+    val edgeLight: Boolean = false,
+    val manga: Float = 0f
 ) {
     /** How far the eyelids are shut (0 open, 1 closed): a quick blink every second or two. */
     fun blinkAt(time: Long): Float {
@@ -370,7 +381,7 @@ data class FxState(
         get() = glow > 0f || glitch > 0f || rgb > 0f || radial > 0f || directional > 0f || displace > 0f || velocity > 0f ||
             vhs > 0f || pixel > 0f || mirror > 0f || digital > 0f || tape > 0f || sort > 0f || rays > 0f || dof > 0f ||
             impact > 0f || aura > 0f || ghost > 0f || edge > 0f || mblur > 0f || copies > 0f || tiles > 0f ||
-            fisheye > 0f || kaleido > 0f || ripple > 0f || swirl > 0f
+            fisheye > 0f || kaleido > 0f || ripple > 0f || swirl > 0f || neon > 0f || edgeDet > 0f || manga > 0f
 }
 
 fun Project.fxAt(time: Long): FxState {
@@ -418,7 +429,10 @@ fun Project.fxAt(time: Long): FxState {
         mblurAngle = of(FX_MBLUR)?.speed ?: 0f,
         fisheye = power(FX_FISHEYE), kaleido = power(FX_KALEIDO), ripple = power(FX_RIPPLE), swirl = power(FX_SWIRL),
         lensSpeed = of(FX_RIPPLE)?.speed ?: of(FX_KALEIDO)?.speed ?: of(FX_SWIRL)?.speed ?: 0.5f,
-        blink = power(FX_BLINK), blinkSpeed = of(FX_BLINK)?.speed ?: 0.5f
+        blink = power(FX_BLINK), blinkSpeed = of(FX_BLINK)?.speed ?: 0.5f,
+        neon = power(FX_NEON), neonColor = of(FX_NEON)?.option ?: 0,
+        edgeDet = power(FX_EDGEDET), edgeLight = (of(FX_EDGEDET)?.option ?: 0) == 1,
+        manga = power(FX_MANGA)
     )
 }
 
@@ -488,7 +502,8 @@ uniform sampler2D uTex;
 uniform float uGray, uVignette, uGlow, uDx, uDy, uZoom, uSplit, uRadial, uWarp, uPhase, uCinema, uBar;
 uniform float uVhs, uFlash, uCells, uMirror, uGrain, uSeed, uLeak, uLeakPos, uAspect;
 uniform float uDig, uTape, uTapePos, uSort, uRays, uDof, uLines, uImpact, uAura, uGhost, uEdge, uClone, uTiles, uTileMirror;
-uniform float uFish, uKal, uRip, uSwirl, uLens, uBlink;
+uniform float uFish, uKal, uRip, uSwirl, uLens, uBlink, uNeon, uEdgeDet, uEdgeLight, uManga;
+uniform vec3 uNeonCol;
 uniform vec3 uRaysCol, uAuraCol, uEdgeCol;
 uniform vec2 uGhostDir;
 uniform vec3 uRowR, uRowG, uRowB, uOff;
@@ -656,6 +671,37 @@ void main() {
     float e = smoothstep(0.04, 0.22, length(vec2(gx, gy)));
     c = c * (1.0 - 0.4 * uEdge) + uEdgeCol * e * 1.6 * uEdge;
   }
+  if (uNeon > 0.0 || uEdgeDet > 0.0 || uManga > 0.0) {
+    vec2 o = vec2(0.0035, 0.0035 * uAspect);
+    float sa = lum(pick(p + vec2(-o.x, -o.y)));
+    float sb = lum(pick(p + vec2(0.0, -o.y)));
+    float sc = lum(pick(p + vec2(o.x, -o.y)));
+    float sd = lum(pick(p + vec2(-o.x, 0.0)));
+    float sf = lum(pick(p + vec2(o.x, 0.0)));
+    float sg = lum(pick(p + vec2(-o.x, o.y)));
+    float sh = lum(pick(p + vec2(0.0, o.y)));
+    float si = lum(pick(p + o));
+    float gx = (sc + 2.0 * sf + si) - (sa + 2.0 * sd + sg);
+    float gy = (sg + 2.0 * sh + si) - (sa + 2.0 * sb + sc);
+    float e = clamp(length(vec2(gx, gy)), 0.0, 1.0);
+    if (uNeon > 0.0) {
+      vec3 n = uNeonCol * smoothstep(0.05, 0.45, e) * 2.2;
+      c = mix(c, c * 0.1 + n, min(uNeon, 1.0));
+    }
+    if (uEdgeDet > 0.0) {
+      float l = smoothstep(0.06, 0.4, e);
+      vec3 line = uEdgeLight > 0.5 ? vec3(1.0 - l) : vec3(l);
+      c = mix(c, line, min(uEdgeDet, 1.0));
+    }
+    if (uManga > 0.0) {
+      float lm = lum(c);
+      vec2 rot = vec2(p.x * 0.7071 + p.y * 0.7071, -p.x * 0.7071 + p.y * 0.7071) * 70.0;
+      float dots = step(length(fract(rot) - 0.5), (1.0 - lm) * 0.7);
+      float m = lm > 0.72 ? 1.0 : (lm < 0.22 ? 0.0 : 1.0 - dots);
+      m = min(m, 1.0 - smoothstep(0.1, 0.4, e));
+      c = mix(c, vec3(m), min(uManga, 1.0));
+    }
+  }
   if (uGlow > 0.0) {
     // Bloom: the bright parts spread wide and soft, and the whole picture goes a little dreamy
     vec3 bloom = vec3(0.0);
@@ -818,6 +864,11 @@ class FxEffect(project: Project, timelineStart: Long) : PassEffect(VERTEX, FRAGM
     program.setFloatUniform("uKal", state.kaleido)
     program.setFloatUniform("uRip", state.ripple)
     program.setFloatUniform("uSwirl", state.swirl)
+    program.setFloatUniform("uNeon", state.neon)
+    program.setFloatsUniform("uNeonCol", fxRgb(state.neonColor))
+    program.setFloatUniform("uEdgeDet", state.edgeDet)
+    program.setFloatUniform("uEdgeLight", if (state.edgeLight) 1f else 0f)
+    program.setFloatUniform("uManga", state.manga)
     program.setFloatUniform("uLens", state.lensPhase(time))
     program.setFloatUniform("uBlink", state.blinkAt(time))
     program.setFloatUniform("uPhase", state.warpPhase(time))
@@ -1181,6 +1232,43 @@ class FxLayer(context: Context) : View(context) {
             canvas.drawBitmap(source, inner, RectF(all).apply { offset(d, 0f) }, plain)
             canvas.drawBitmap(source, inner, RectF(all).apply { offset(-d, 0f) }, difference)
             canvas.restore()
+        }
+        if (state.neon > 0f || state.edgeDet > 0f) {
+            val dark = state.edgeDet > 0f
+            val amount = if (dark) state.edgeDet else state.neon
+            val color = if (dark) Color.WHITE else FX_COLORS[state.neonColor.coerceIn(0, FX_COLORS.size - 1)]
+            val r = Color.red(color) / 255f * 6f * amount
+            val g = Color.green(color) / 255f * 6f * amount
+            val b = Color.blue(color) / 255f * 6f * amount
+            canvas.drawColor(if (dark) Color.BLACK else 0xE6000000.toInt())
+            val layer = Paint().apply {
+                xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD)
+                colorFilter = ColorMatrixColorFilter(floatArrayOf(
+                    0.3f * r, 0.6f * r, 0.1f * r, 0f, 0f,
+                    0.3f * g, 0.6f * g, 0.1f * g, 0f, 0f,
+                    0.3f * b, 0.6f * b, 0.1f * b, 0f, 0f,
+                    0f, 0f, 0f, 1f, 0f
+                ))
+            }
+            val d = w * 0.004f
+            canvas.saveLayer(all, layer)
+            canvas.drawColor(Color.BLACK)
+            canvas.drawBitmap(source, inner, RectF(all).apply { offset(d, 0f) }, plain)
+            canvas.drawBitmap(source, inner, RectF(all).apply { offset(-d, 0f) }, difference)
+            canvas.restore()
+            if (dark && state.edgeLight) canvas.drawColor(Color.WHITE, PorterDuff.Mode.DIFFERENCE)
+        }
+        if (state.manga > 0f) {
+            val contrast = Paint().apply {
+                colorFilter = ColorMatrixColorFilter(floatArrayOf(
+                    0.9f, 1.8f, 0.3f, 0f, -255f,
+                    0.9f, 1.8f, 0.3f, 0f, -255f,
+                    0.9f, 1.8f, 0.3f, 0f, -255f,
+                    0f, 0f, 0f, 1f, 0f
+                ))
+                alpha = (255 * state.manga.coerceAtMost(1f)).toInt()
+            }
+            canvas.drawBitmap(source, inner, all, contrast)
         }
         if (state.ghost > 0f) {
             val dir = state.ghostDir(time)

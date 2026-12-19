@@ -545,7 +545,20 @@ class Card(
                         canvas.restore()
                     }
                 }
-                FX_EDGE -> {
+                FX_MANGA -> {
+                    paint.color = Color.WHITE
+                    canvas.drawRect(0f, 0f, side, side, paint)
+                    paint.color = Color.BLACK
+                    for (gy in 0 until 6) for (gx in 0 until 6) {
+                        val rr = side / 24 * (0.3f + 0.7f * (gx + gy) / 10f)
+                        canvas.drawCircle((gx + 0.5f) * side / 6, (gy + 0.5f) * side / 6, rr, paint)
+                    }
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = side / 28
+                    canvas.drawLine(0f, side * 0.9f, side * 0.7f, side * 0.1f, paint)
+                    paint.style = Paint.Style.FILL
+                }
+                FX_EDGE, FX_NEON, FX_EDGEDET -> {
                     paint.color = Color.rgb(8, 6, 16)
                     canvas.drawRect(0f, 0f, side, side, paint)
                     paint.style = Paint.Style.STROKE
