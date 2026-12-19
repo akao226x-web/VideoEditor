@@ -1256,7 +1256,7 @@ class FxLayer(context: Context) : View(context) {
             canvas.drawBitmap(source, inner, RectF(all).apply { offset(d, 0f) }, plain)
             canvas.drawBitmap(source, inner, RectF(all).apply { offset(-d, 0f) }, difference)
             canvas.restore()
-            if (dark && state.edgeLight) canvas.drawColor(Color.WHITE, PorterDuff.Mode.DIFFERENCE)
+            if (dark && state.edgeLight) canvas.drawColor(Color.WHITE, BlendMode.DIFFERENCE)
         }
         if (state.manga > 0f) {
             val contrast = Paint().apply {
