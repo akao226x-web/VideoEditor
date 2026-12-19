@@ -1412,6 +1412,42 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** A small menu that opens right above a button of the tool row. */
+    private fun showToolMenu(anchor: View, entries: List<Triple<Int, String, () -> Unit>>) {
+        lateinit var window: PopupWindow
+        val list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            background = rounded(0xFF1C1428.toInt(), 18).apply { setStroke(dp(1), 0x558E5CFF) }
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+        }
+        entries.forEach { (icon, name, action) ->
+            list.addView(LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(10), dp(16), dp(10))
+                addView(ImageView(this@MainActivity).apply {
+                    setImageResource(icon)
+                    setColorFilter(ACCENT)
+                }, LinearLayout.LayoutParams(dp(22), dp(22)))
+                addView(TextView(this@MainActivity).apply {
+                    text = name
+                    textSize = 14f
+                    setTextColor(Color.WHITE)
+                }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(12) })
+                setOnClickListener {
+                    window.dismiss()
+                    action()
+                }
+            }, LinearLayout.LayoutParams(dp(170), WRAP_CONTENT))
+        }
+        window = PopupWindow(list, WRAP_CONTENT, WRAP_CONTENT, true).apply {
+            setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            elevation = dp(8).toFloat()
+        }
+        list.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED)
+        window.showAsDropDown(anchor, -(list.measuredWidth - anchor.width) / 2, -(anchor.height + list.measuredHeight + dp(8)))
+    }
+
     private fun buildToolbar(): View {
         val row = LinearLayout(this).apply { setPadding(dp(8), dp(6), dp(8), dp(8)) }
         toolRow = row
@@ -1446,8 +1482,8 @@ class MainActivity : AppCompatActivity() {
             toolItems.add(item to right)
         }
         tool(R.drawable.ic_add, "افزودن") { openGallery() }
+        tool(R.drawable.ic_effect, "افکت") { openEffects() }
         tool(R.drawable.ic_cut, "برش") { split() }
-        tool(R.drawable.ic_freeze, "فریز") { freezeFrame() }
         tool(R.drawable.ic_delete, "حذف") { delete() }
         tool(R.drawable.ic_copy, "کپی") { copyItem() }
         tool(R.drawable.ic_layers, "لایه") { layerPanel() }
@@ -1455,14 +1491,23 @@ class MainActivity : AppCompatActivity() {
         tool(R.drawable.ic_text, "متن") { if (currentIndex() != null) textDialog(null) }
         tool(R.drawable.ic_music, "آهنگ") { if (currentIndex() != null) musicPicker.launch(arrayOf("audio/*")) }
         tool(R.drawable.ic_volume, "صدا", true) { volumePanel() }
-        tool(R.drawable.ic_effect, "افکت", true) { openEffects() }
         tool(R.drawable.ic_speed, "سرعت", true) { speedPanel() }
-        tool(R.drawable.ic_cutout, "حذف بک‌گراند", true) { cutoutTool() }
-        tool(R.drawable.ic_chroma, "حذف رنگ", true) { chromaPanel() }
+        // Two buttons that open a small menu above the row
+        fun menuTool(icon: Int, label: String, right: Boolean, entries: List<Triple<Int, String, () -> Unit>>) {
+            val position = toolItems.size
+            tool(icon, label, right) { showToolMenu(toolItems[position].first, entries) }
+        }
+        menuTool(R.drawable.ic_cutout, "حذف زمینه", true, listOf(
+            Triple(R.drawable.ic_chroma, "حذف رنگ") { chromaPanel() },
+            Triple(R.drawable.ic_cutout, "حذف بک‌گراند") { cutoutTool() }
+        ))
         tool(R.drawable.ic_adjust, "تنظیم رنگ", true) { adjustPanel() }
-        tool(R.drawable.ic_target, "تعقیب سوژه", true) { enterPick(1) }
-        tool(R.drawable.ic_rotate, "چرخش", true) { editClip { it.copy(rotation = (it.rotation + 90) % 360) } }
-        tool(R.drawable.ic_reset, "اندازه اول", true) { editClip { it.copy(keyframes = emptyList(), base = Keyframe(0)) } }
+        menuTool(R.drawable.ic_expand, "بیشتر", true, listOf(
+            Triple(R.drawable.ic_freeze, "فریز") { freezeFrame() },
+            Triple(R.drawable.ic_rotate, "چرخش") { editClip { it.copy(rotation = (it.rotation + 90) % 360) } },
+            Triple(R.drawable.ic_reset, "اندازه اول") { editClip { it.copy(keyframes = emptyList(), base = Keyframe(0)) } },
+            Triple(R.drawable.ic_target, "تعقیب سوژه") { enterPick(1) }
+        ))
         fillToolRow()
         return HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
@@ -3649,36 +3694,79 @@ class MainActivity : AppCompatActivity() {
         }
         val now = currentAdjust()
         openPanel(dp(430), 0.62f)
-        panel.addView(label("آماده"))
-        strip(Adjust.presets.map { (name, preset) ->
-            button(name) {
-                editAdjust { preset }
-                adjustPanel(false)
-            }
-        })
-        val rows = listOf<Triple<String, Float, (Adjust, Float) -> Adjust>>(
-            Triple("نور", now.brightness) { a, v -> a.copy(brightness = v) },
-            Triple("نوردهی", now.exposure) { a, v -> a.copy(exposure = v) },
-            Triple("کنتراست", now.contrast) { a, v -> a.copy(contrast = v) },
-            Triple("شدت رنگ", now.saturation) { a, v -> a.copy(saturation = v) },
-            Triple("دما (سرد تا گرم)", now.warmth) { a, v -> a.copy(warmth = v) },
-            Triple("تینت (سبز تا بنفش)", now.tint) { a, v -> a.copy(tint = v) },
-            Triple("محو شدن سیاهی", now.fade) { a, v -> a.copy(fade = v) },
-            Triple("چرخش رنگ", now.hue) { a, v -> a.copy(hue = v) }
-        )
-        for ((name, value, change) in rows) {
-            slider(name, -100, 100, (value * 100).roundToInt()) { v -> editAdjust { change(it, v / 100f) } }
-        }
-        val actions = LinearLayout(this)
-        actions.addSpaced(button("تأیید ✓", primary = true) {
-            closePanel()
-            refresh()
-        })
-        actions.addSpaced(button("از اول") {
+        // Head: the name with a line of colour under it, and the two buttons
+        val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        head.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(TextView(this@MainActivity).apply {
+                text = "تنظیم رنگ"
+                textSize = 18f
+                setTextColor(Color.WHITE)
+                typeface = Typeface.DEFAULT_BOLD
+            })
+            addView(View(this@MainActivity).apply {
+                background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(VIOLET, 0xFFB43C9E.toInt(), RED)).apply { cornerRadius = dp(2).toFloat() }
+            }, LinearLayout.LayoutParams(dp(64), dp(3)).apply { topMargin = dp(3) })
+        }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        head.addView(button("از اول") {
             editAdjust { Adjust() }
             adjustPanel(false)
         })
-        panel.addView(actions)
+        head.addView(button("تأیید ✓", primary = true) {
+            closePanel()
+            refresh()
+        }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(6) })
+        panel.addView(head)
+        panel.addView(label("حالت آماده"))
+        val tiles = LinearLayout(this)
+        Adjust.presets.forEach { (name, preset) ->
+            tiles.addView(PresetTile(this, name, preset, preset == now).apply {
+                setOnClickListener {
+                    editAdjust { preset }
+                    adjustPanel(false)
+                }
+            })
+        }
+        panel.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(tiles)
+        })
+        fun section(title: String, rows: List<Triple<String, Float, Pair<IntArray, (Adjust, Float) -> Adjust>>>) {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = rounded(0xFF1A1229.toInt(), 18).apply { setStroke(dp(1), 0x338E5CFF) }
+                setPadding(dp(12), dp(8), dp(12), dp(8))
+            }
+            card.addView(TextView(this).apply {
+                text = title
+                textSize = 12f
+                setTextColor(0xFFC9A6FF.toInt())
+            })
+            for ((name, value, spec) in rows) {
+                val (colors, change) = spec
+                card.addView(gradientSlider(this, name, (value * 100).roundToInt(), colors,
+                    { v -> editAdjust { change(it, v / 100f) } },
+                    {
+                        editAdjust { change(it, 0f) }
+                        adjustPanel(false)
+                    }))
+            }
+            panel.addView(card, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
+        }
+        fun row(name: String, value: Float, vararg colors: Long, change: (Adjust, Float) -> Adjust) =
+            Triple(name, value, colors.map { it.toInt() }.toIntArray() to change)
+        section("نور", listOf(
+            row("نور", now.brightness, 0xFF0B0B10, 0xFFFFFFFF) { a, v -> a.copy(brightness = v) },
+            row("نوردهی", now.exposure, 0xFF1B1B2E, 0xFFFFF2B0) { a, v -> a.copy(exposure = v) },
+            row("کنتراست", now.contrast, 0xFF8A8A8A, 0xFF111111, 0xFFFFFFFF) { a, v -> a.copy(contrast = v) },
+            row("محو شدن سیاهی", now.fade, 0xFF000000, 0xFF8A8AA0) { a, v -> a.copy(fade = v) }
+        ))
+        section("رنگ", listOf(
+            row("شدت رنگ", now.saturation, 0xFF8A8A8A, 0xFFFF3B5C, 0xFFFFB02E) { a, v -> a.copy(saturation = v) },
+            row("دما (سرد تا گرم)", now.warmth, 0xFF3DA5FF, 0xFFFFFFFF, 0xFFFF9A3D) { a, v -> a.copy(warmth = v) },
+            row("تینت (سبز تا بنفش)", now.tint, 0xFF5CFF8A, 0xFFFFFFFF, 0xFFC04DFF) { a, v -> a.copy(tint = v) },
+            row("چرخش رنگ", now.hue, 0xFFFF3B5C, 0xFFFFE04A, 0xFF5CFF8A, 0xFF3DDCFF, 0xFF8E5CFF, 0xFFFF3B5C) { a, v -> a.copy(hue = v) }
+        ))
     }
 
     private var chromaTarget: Long? = null
@@ -4682,9 +4770,9 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun toast(message: String) {
-        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
-    }
+    /** Nothing is written over the screen any more. */
+    @Suppress("UNUSED_PARAMETER")
+    private fun toast(message: String) {}
 
     override fun onStart() {
         super.onStart()
