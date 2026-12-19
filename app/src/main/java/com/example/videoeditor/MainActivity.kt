@@ -525,10 +525,20 @@ class MainActivity : AppCompatActivity() {
             override fun onReorder(from: Int, to: Int) {
                 val list = project.clips.toMutableList()
                 if (from == to || from !in list.indices) return
+                val joints = list.map { it }
                 val piece = list.removeAt(from)
                 val place = to.coerceIn(0, list.size)
                 list.add(place, piece)
-                project = project.copy(clips = list)
+                // The cuts stay on the joints between positions, not on the pieces that moved
+                val moved = list.mapIndexed { i, c ->
+                    val j = joints[i]
+                    if (i == 0) c.copy(transition = 0)
+                    else c.copy(
+                        transition = j.transition, transitionMs = j.transitionMs, transitionPower = j.transitionPower,
+                        transitionAmount = j.transitionAmount, transitionDir = j.transitionDir
+                    )
+                }
+                project = project.copy(clips = moved)
                 refresh()
                 seek(project.startOf(place))
                 toast("جای تکه عوض شد")
@@ -2476,6 +2486,17 @@ class MainActivity : AppCompatActivity() {
 
     // ---------- Transitions ----------
 
+    private var cutCategory: String? = null
+
+    private fun favoriteCuts(): Set<Int> =
+        getSharedPreferences("favorites", MODE_PRIVATE).getStringSet("cuts", emptySet())!!.mapNotNull { it.toIntOrNull() }.toSet()
+
+    private fun toggleFavoriteCut(id: Int) {
+        val now = favoriteCuts().toMutableSet()
+        if (!now.add(id)) now.remove(id)
+        getSharedPreferences("favorites", MODE_PRIVATE).edit().putStringSet("cuts", now.map { it.toString() }.toSet()).apply()
+    }
+
     private fun transitionPanel(index: Int) {
         pause()
         closePanel()
@@ -2486,23 +2507,94 @@ class MainActivity : AppCompatActivity() {
             replaceClip(index, change(project.clips[index]))
             timeline.project = project
         }
-        val clip = project.clips[index]
         done()
+        var query = ""
         val holder = FrameLayout(this)
-        fun showTransitions(query: String) {
+        val chips = LinearLayout(this)
+        var fixed = 0
+        lateinit var showTransitions: () -> Unit
+
+        fun settings() {
+            while (panel.childCount > fixed) panel.removeViewAt(panel.childCount - 1)
+            val clip = project.clips[index]
+            val spec = Transitions.spec(clip.transition) ?: return
+            if (spec.direction) {
+                val row = LinearLayout(this)
+                listOf("چپ", "راست", "بالا", "پایین").forEachIndexed { dir, name ->
+                    row.addView(TextView(this).apply {
+                        text = name
+                        textSize = 13f
+                        val on = clip.transitionDir == dir
+                        setTextColor(if (on) Color.WHITE else 0xFFC9B8E8.toInt())
+                        background = rounded(if (on) 0xFF5B3BA8.toInt() else SURFACE, 16).apply { setStroke(dp(1), 0x44C9A6FF) }
+                        setPadding(dp(14), dp(6), dp(14), dp(6))
+                        setOnClickListener {
+                            edit { it.copy(transitionDir = dir) }
+                            settings()
+                            previewCut(index)
+                        }
+                    }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(6); topMargin = dp(6) })
+                }
+                panel.addView(label("جهت"))
+                panel.addView(row)
+            }
+            slider("شدت", 0, 100, (clip.transitionAmount * 100).roundToInt(), onRelease = { previewCut(index) }) { v ->
+                edit { it.copy(transitionAmount = v / 100f) }
+            }
+            slider("تندی حرکت", 0, 100, (clip.transitionPower * 100).roundToInt(), onRelease = { previewCut(index) }) { v ->
+                edit { it.copy(transitionPower = v / 100f) }
+            }
+            slider("مدت", 1, 10, clip.transitionMs / 100, ::seconds, { previewCut(index) }) { v ->
+                edit { it.copy(transitionMs = v * 100) }
+            }
+        }
+
+        fun showChips() {
+            chips.removeAllViews()
+            fun chip(name: String, value: String?) = chips.addView(TextView(this).apply {
+                text = name
+                textSize = 13f
+                val on = cutCategory == value
+                setTextColor(if (on) Color.WHITE else 0xFFC9B8E8.toInt())
+                background = rounded(if (on) 0xFF5B3BA8.toInt() else SURFACE, 16).apply { setStroke(dp(1), 0x44C9A6FF) }
+                setPadding(dp(12), dp(6), dp(12), dp(6))
+                setOnClickListener {
+                    cutCategory = value
+                    showChips()
+                    showTransitions()
+                }
+            }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(6) })
+            chip("همه", null)
+            chip("⭐", "⭐")
+            Transitions.categories.forEach { chip(it, it) }
+        }
+
+        showTransitions = {
             holder.removeAllViews()
-            val kinds = Transitions.names.indices.filter { it !in 1..4 }.filter { query.isBlank() || Transitions.names[it].contains(query.trim()) }
-            val views = kinds.map { kind ->
-                Card(this, Transitions.names[kind].removePrefix("کشیدن به "), Card.transition(kind)).apply {
-                    chosen = kind == project.clips[index].transition
+            val favorites = favoriteCuts()
+            val found = Transitions.specs.filter { spec ->
+                (query.isBlank() || spec.name.contains(query.trim())) &&
+                    (cutCategory == null || (cutCategory == "⭐" && spec.id in favorites) || spec.category == cutCategory)
+            }
+            val ids = (if (query.isBlank() && cutCategory == null) listOf(0) else emptyList()) + found.map { it.id }
+            val views = ids.map { id ->
+                Card(this, if (id == 0) "بدون" else Transitions.spec(id)!!.name, Card.transition(id)).apply {
+                    chosen = id == project.clips[index].transition
                 }
             }
             views.forEachIndexed { i, card ->
                 card.setOnClickListener {
                     views.forEach { it.chosen = false }
                     card.chosen = true
-                    edit { it.copy(transition = kinds[i]) }
+                    edit { it.copy(transition = ids[i]) }
+                    settings()
                     previewCut(index)
+                }
+                if (ids[i] != 0) card.setOnLongClickListener {
+                    toggleFavoriteCut(ids[i])
+                    toast(if (ids[i] in favoriteCuts()) "به علاقه‌مندی‌ها اضافه شد" else "از علاقه‌مندی‌ها برداشته شد")
+                    if (cutCategory == "⭐") showTransitions()
+                    true
                 }
             }
             val row = LinearLayout(this)
@@ -2512,16 +2604,17 @@ class MainActivity : AppCompatActivity() {
                 addView(row)
             })
         }
-        panel.addView(searchField("جستجوی ترنزیشن…") { showTransitions(it) },
+        panel.addView(searchField("جستجوی ترنزیشن…") { query = it; showTransitions() },
             LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(4) })
+        panel.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(chips)
+        })
         panel.addView(holder)
-        showTransitions("")
-        slider("مدت", 1, 10, clip.transitionMs / 100, ::seconds, { previewCut(index) }) { v ->
-            edit { it.copy(transitionMs = v * 100) }
-        }
-        slider("شدت", 0, 100, (clip.transitionPower * 100).roundToInt(), onRelease = { previewCut(index) }) { v ->
-            edit { it.copy(transitionPower = v / 100f) }
-        }
+        fixed = panel.childCount
+        showChips()
+        showTransitions()
+        settings()
         seek(project.startOf(index))
     }
 
@@ -3904,7 +3997,7 @@ class MainActivity : AppCompatActivity() {
         var alpha = 1f
         val index = project.indexAt(positionMs)
         val clip = project.clips[index]
-        val p = if (index > 0 && clip.transition in 6..8 && positionMs <= project.videoMs) {
+        val p = if (false) {
             Transitions.progress(clip, positionMs - project.startOf(index))
         } else null
         if (p != null) {
@@ -3999,9 +4092,9 @@ class MainActivity : AppCompatActivity() {
     private fun cutLook(): Transitions.Look? {
         val index = project.indexAt(positionMs)
         val clip = project.clips[index]
-        if (index == 0 || clip.transition < 9 || positionMs > project.videoMs) return null
+        if (index == 0 || clip.transition == 0 || positionMs > project.videoMs) return null
         val p = Transitions.progress(clip, positionMs - project.startOf(index)) ?: return null
-        return Transitions.look(clip.transition, p)
+        return Transitions.look(clip, p)
     }
 
     /** Where the incoming picture is during a swipe, as fractions of the frame. */
@@ -4034,15 +4127,14 @@ class MainActivity : AppCompatActivity() {
         val clip = project.clips[index]
         val previous = project.clips.getOrNull(index - 1)
         val p = if (previous == null) null else Transitions.progress(clip, positionMs - project.startOf(index))
-        val look = if (previous != null && p != null && clip.transition >= 9) Transitions.look(clip.transition, p) else null
+        val look = if (previous != null && p != null && clip.transition != 0) Transitions.look(clip, p) else null
         if (look == null || look.cover <= 0f) cover.visibility = View.GONE
         else {
             cover.setBackgroundColor(if (look.coverWhite) Color.WHITE else Color.BLACK)
             cover.alpha = look.cover
             cover.visibility = View.VISIBLE
         }
-        if (previous == null || p == null || (clip.transition in 6..8 && p >= 0.5f) ||
-            (look != null && look.oldAlpha <= 0.003f)
+        if (previous == null || p == null || (look != null && look.oldAlpha <= 0.003f)
         ) {
             swipeView.visibility = View.GONE
             return

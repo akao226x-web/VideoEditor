@@ -1342,3 +1342,103 @@ class VignetteView(context: Context) : View(context) {
         paint.shader = null
     }
 }
+
+
+private const val CUT_FRAGMENT = """
+precision mediump float;
+uniform sampler2D uTex;
+uniform float uAspect, uBlur, uSpin, uStreak, uRgb, uGlitch, uPixel, uManga, uLines, uBurst, uSeed;
+uniform vec2 uDir;
+varying vec2 vTex;
+
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7)) + uSeed * 17.3) * 43758.5453); }
+
+vec3 pick(vec2 q) {
+  vec3 c = texture2D(uTex, clamp(q, 0.001, 0.999)).rgb;
+  return c;
+}
+
+vec3 take(vec2 q) {
+  if (uRgb > 0.001) {
+    vec2 o = uDir * uRgb;
+    return vec3(pick(q + o).r, pick(q).g, pick(q - o).b);
+  }
+  return pick(q);
+}
+
+void main() {
+  vec2 uv = vTex;
+  vec2 d0 = (uv - 0.5) * vec2(uAspect, 1.0);
+  float r0 = length(d0);
+  if (uBurst >= 0.0) {
+    float ring0 = exp(-pow((r0 - uBurst * 1.3) * 7.0, 2.0));
+    uv += normalize(d0 + 0.0001) / vec2(uAspect, 1.0) * ring0 * 0.04;
+  }
+  if (uPixel > 0.01) {
+    float n = mix(240.0, 16.0, clamp(uPixel * 0.7, 0.0, 1.0));
+    vec2 cells = vec2(n * uAspect, n);
+    vec2 cell = floor(uv * cells);
+    float h = hash(floor(cell / 3.0));
+    if (h > 0.7) uv.x += (hash(cell.yy) - 0.5) * 0.25 * uPixel;
+    uv = (floor(uv * cells) + 0.5) / cells;
+  }
+  if (uGlitch > 0.01) {
+    float strip = floor(uv.y * 16.0);
+    if (hash(vec2(strip, 3.0)) < 0.5 * uGlitch) uv.x = fract(uv.x + (hash(vec2(strip, 9.0)) - 0.5) * 0.3 * uGlitch);
+  }
+  vec3 col;
+  if (uBlur + uSpin + uStreak > 0.002) {
+    col = vec3(0.0);
+    for (int i = 0; i < 8; i++) {
+      float t = float(i) / 7.0;
+      vec2 q = vec2(0.5) + (uv - 0.5) * (1.0 - uBlur * t);
+      vec2 d = (q - 0.5) * vec2(uAspect, 1.0);
+      float a = uSpin * (t - 0.5) * 0.6;
+      d = vec2(d.x * cos(a) - d.y * sin(a), d.x * sin(a) + d.y * cos(a));
+      q = vec2(0.5) + d / vec2(uAspect, 1.0) + uDir * uStreak * (t - 0.5);
+      col += take(q);
+    }
+    col /= 8.0;
+  } else {
+    col = take(uv);
+  }
+  if (uManga > 0.01) {
+    float l = dot(col, vec3(0.299, 0.587, 0.114));
+    vec2 g = vec2(uv.x * uAspect + uv.y, uv.y - uv.x * uAspect) * 60.0;
+    float dots = step(length(fract(g) - 0.5), (1.0 - l) * 0.75);
+    float m = l > 0.72 ? 1.0 : (l < 0.22 ? 0.0 : 1.0 - dots);
+    col = mix(col, vec3(m), uManga);
+  }
+  vec2 d = (vTex - 0.5) * vec2(uAspect, 1.0);
+  float r = length(d);
+  if (uLines > 0.01) {
+    float ang = atan(d.y, d.x);
+    float line = step(0.55, hash(vec2(floor(ang * 45.0), 5.0))) * smoothstep(0.12, 0.5, r) * uLines;
+    col = mix(col * (1.0 - 0.25 * uLines * (1.0 - smoothstep(0.0, 0.6, r))), vec3(1.0), line);
+  }
+  if (uBurst >= 0.0) {
+    float ring = exp(-pow((r - uBurst * 1.3) * 9.0, 2.0));
+    float ray = pow(max(0.0, sin(atan(d.y, d.x) * 14.0 + uSeed)), 8.0) * exp(-r * 2.5) * (1.0 - uBurst);
+    col += vec3(0.75, 0.55, 1.0) * ring * 1.4 + vec3(1.0) * ring * 0.5 + vec3(0.9, 0.8, 1.0) * ray * 0.8;
+  }
+  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+"""
+
+/** Blur, colour split, glitch, manga, speed lines and energy of the new cuts, on the two pictures laid over each other. */
+@OptIn(UnstableApi::class)
+class CutEffect(clip: Clip) : PassEffect(VERTEX, CUT_FRAGMENT, { program, since, aspect ->
+    val look = Transitions.progress(clip, since)?.let { Transitions.look(clip, it) }
+    program.setFloatUniform("uAspect", aspect)
+    program.setFloatUniform("uBlur", look?.blur ?: 0f)
+    program.setFloatUniform("uSpin", look?.spin ?: 0f)
+    program.setFloatUniform("uStreak", look?.streak ?: 0f)
+    program.setFloatUniform("uRgb", look?.rgb ?: 0f)
+    program.setFloatUniform("uGlitch", look?.glitch ?: 0f)
+    program.setFloatUniform("uPixel", look?.pixel ?: 0f)
+    program.setFloatUniform("uManga", look?.manga ?: 0f)
+    program.setFloatUniform("uLines", look?.lines ?: 0f)
+    program.setFloatUniform("uBurst", look?.burst ?: -1f)
+    program.setFloatUniform("uSeed", look?.seed ?: 0f)
+    program.setFloatsUniform("uDir", floatArrayOf(look?.dirX ?: 1f, look?.dirY ?: 0f))
+})

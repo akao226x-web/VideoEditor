@@ -136,6 +136,7 @@ object Store {
                 .put("keys", JSONArray().apply { c.keyframes.forEach { put(key(it)) } })
                 .put("base", key(c.base)).put("transition", c.transition)
                 .put("swipeMs", c.transitionMs).put("swipePower", c.transitionPower.toDouble())
+                .put("swipeAmount", c.transitionAmount.toDouble()).put("swipeDir", c.transitionDir)
                 .put("volKeys", keys(c.volumeKeys))
                 .put("cutout", cutoutJson(c.cutout))
                 .put("chroma", chromaJson(c.chroma))
@@ -240,7 +241,16 @@ object Store {
                 chromaOf(o.optJSONObject("chroma")),
                 o.optBoolean("photo"),
                 adjustOf(o.optJSONObject("adjust"))
-            )
+            ).let { c ->
+                if (c.transition in 1..99) {
+                    // The cuts of the old versions become the nearest new ones
+                    val (id, dir) = Transitions.migrate(c.transition)
+                    c.copy(transition = id, transitionDir = dir)
+                } else c.copy(
+                    transitionAmount = o.optDouble("swipeAmount", 0.5).toFloat(),
+                    transitionDir = o.optInt("swipeDir", 0)
+                )
+            }
         }
         val videoMs = clips.sumOf { it.lengthMs }
         var sounds = read(json, "sounds") {

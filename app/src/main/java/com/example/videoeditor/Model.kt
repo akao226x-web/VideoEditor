@@ -138,7 +138,11 @@ data class Clip(
     val chroma: Chroma? = null,
     /** A picture on the main line; it lasts from startMs to endMs and has no sound. */
     val photo: Boolean = false,
-    val adjust: Adjust? = null
+    val adjust: Adjust? = null,
+    /** 0..1: how strong the cut is (zoom, shake, flash, blur ...), see Transitions.Spec. */
+    val transitionAmount: Float = 0.5f,
+    /** Where the old picture goes: 0 left, 1 right, 2 up, 3 down. */
+    val transitionDir: Int = 0
 ) {
     fun volumeAt(sourceMs: Long): Float = ramp(volumeKeys, sourceMs, volume)
 

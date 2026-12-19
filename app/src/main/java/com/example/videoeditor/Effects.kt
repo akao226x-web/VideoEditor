@@ -245,92 +245,210 @@ object Velocity {
     }
 }
 
-/** A quick swipe that joins a clip to the one before it. */
+/** The cuts that join a clip to the one before it. Every cut is one entry of [specs]. */
 object Transitions {
-    val names = listOf(
-        "بدون", "کشیدن به بالا", "کشیدن به پایین", "کشیدن به چپ", "کشیدن به راست",
-        "بلور سوایپ", "لرزش", "چرخش", "گلیچ",
-        "محو", "زوم‌این", "زوم‌اوت", "فلش سفید", "چرخش‌محو", "پاپ", "ورق‌زدن", "مارپیچ", "مورب", "سیاه‌شدن",
-        "وایپ چپ", "وایپ راست", "وایپ بالا", "وایپ پایین", "فلش و لرزش"
+    class Spec(
+        val id: Int, val name: String, val category: String,
+        /** The cut has a direction the person can choose. */
+        val direction: Boolean = false,
+        /** A shader treats the picture in the export (blur, colour split, glitch ...). */
+        val shader: Boolean = false
     )
 
-    /** How both pictures of a cut look at one moment, for the cuts from kind 9 on. Rotation is clockwise degrees. */
+    val categories = listOf("پایه", "دوربین", "فلش", "گلیچ", "تاری", "انیمه و سینمایی")
+
+    val specs = listOf(
+        Spec(101, "محو تدریجی", "پایه"),
+        Spec(102, "زوم‌این", "پایه"),
+        Spec(103, "اسلاید", "پایه", direction = true),
+        Spec(104, "هل‌دادن", "پایه", direction = true),
+        Spec(105, "ویپ‌پن", "دوربین", direction = true, shader = true),
+        Spec(106, "لرزش دوربین", "دوربین"),
+        Spec(107, "چرخش و زوم", "دوربین", direction = true, shader = true),
+        Spec(108, "زوم ضربه‌ای", "دوربین", shader = true),
+        Spec(109, "فلش سفید", "فلش"),
+        Spec(110, "فلش RGB", "فلش", direction = true, shader = true),
+        Spec(111, "فلش و لرزش", "فلش"),
+        Spec(112, "گلیچ دیجیتال", "گلیچ", shader = true),
+        Spec(113, "جدایی RGB", "گلیچ", direction = true, shader = true),
+        Spec(114, "گلیچ پیکسلی", "گلیچ", shader = true),
+        Spec(115, "زوم گلیچ", "گلیچ", shader = true),
+        Spec(116, "زوم بلور", "تاری", shader = true),
+        Spec(117, "بلور شعاعی", "تاری", direction = true, shader = true),
+        Spec(118, "فلش مانگا", "انیمه و سینمایی", shader = true),
+        Spec(119, "خطوط سرعت", "انیمه و سینمایی", shader = true),
+        Spec(120, "انفجار انرژی", "انیمه و سینمایی", shader = true)
+    )
+
+    fun spec(id: Int): Spec? = specs.find { it.id == id }
+
+    /** The cuts of the old versions (1..23) and the new cut with a direction that replaces each. */
+    fun migrate(old: Int): Pair<Int, Int> = when (old) {
+        1 -> 103 to 2
+        2 -> 103 to 3
+        3 -> 103 to 0
+        4 -> 103 to 1
+        5 -> 105 to 0
+        6 -> 106 to 0
+        7, 13, 16 -> 107 to 0
+        8 -> 112 to 0
+        9, 18 -> 101 to 0
+        10 -> 102 to 0
+        11, 14 -> 108 to 0
+        12 -> 109 to 0
+        15, 17 -> 104 to 0
+        19 -> 104 to 1
+        20 -> 104 to 0
+        21 -> 104 to 2
+        22 -> 104 to 3
+        23 -> 111 to 0
+        else -> 101 to 0
+    }
+
+    /**
+     * How both pictures of a cut look at one moment. Rotation is clockwise degrees, moves are fractions of the frame.
+     * The last fields are for the export shader; the preview shows the picture moves and the flash only.
+     */
     class Look(
         val newScaleX: Float = 1f, val newScaleY: Float = 1f, val newRotation: Float = 0f,
         val newDx: Float = 0f, val newDy: Float = 0f,
         val oldScaleX: Float = 1f, val oldScaleY: Float = 1f, val oldRotation: Float = 0f,
         val oldDx: Float = 0f, val oldDy: Float = 0f, val oldAlpha: Float = 1f,
         /** A black or white sheet over everything, 0..1. */
-        val cover: Float = 0f, val coverWhite: Boolean = false
+        val cover: Float = 0f, val coverWhite: Boolean = false,
+        val blur: Float = 0f, val spin: Float = 0f, val streak: Float = 0f, val rgb: Float = 0f,
+        val glitch: Float = 0f, val pixel: Float = 0f, val manga: Float = 0f, val lines: Float = 0f,
+        val burst: Float = -1f, val seed: Float = 0f, val dirX: Float = -1f, val dirY: Float = 0f
     )
 
-    /** p is the progress of the cut (0 to 1). The old picture lies over the new one. */
-    fun look(kind: Int, p: Float): Look {
-        val back = p - 1
+    fun look(clip: Clip, p: Float) = look(clip.transition, p, clip.transitionAmount, clip.transitionDir)
+
+    private fun noise(step: Int, salt: Int): Float {
+        val v = kotlin.math.sin((step * 91.7 + salt * 13.3)) * 437.5
+        return (v - kotlin.math.floor(v)).toFloat() - 0.5f
+    }
+
+    /** p is the progress of the cut (0 to 1). The old picture lies over the new one. amount 0..1 (0.5 is the usual), dir see Clip. */
+    fun look(kind: Int, p: Float, amount: Float = 0.5f, dir: Int = 0): Look {
+        val amt = amount * 2f
+        val ux = when (dir) { 0 -> -1f; 1 -> 1f; else -> 0f }
+        val uy = when (dir) { 2 -> -1f; 3 -> 1f; else -> 0f }
+        val sign = if (ux + uy >= 0) 1f else -1f
+        val bump = 1f - abs(2 * p - 1)
         return when (kind) {
-            9 -> Look(oldAlpha = 1 - p)
-            10 -> Look(
-                newScaleX = 0.85f + 0.15f * p, newScaleY = 0.85f + 0.15f * p,
-                oldScaleX = 1 + 1.6f * p, oldScaleY = 1 + 1.6f * p, oldAlpha = 1 - p
+            101 -> Look(oldAlpha = 1 - p)
+            102 -> Look(
+                newScaleX = 1 + 0.5f * amt * (1 - p), newScaleY = 1 + 0.5f * amt * (1 - p),
+                oldScaleX = 1 + 1.5f * amt * p, oldScaleY = 1 + 1.5f * amt * p, oldAlpha = (1 - 1.3f * p).coerceAtLeast(0f)
             )
-            11 -> Look(
-                newScaleX = 1.25f - 0.25f * p, newScaleY = 1.25f - 0.25f * p,
-                oldScaleX = 1 - 0.5f * p, oldScaleY = 1 - 0.5f * p, oldAlpha = 1 - p
+            // The old picture slides off while the new one drifts in more slowly beneath it
+            103 -> Look(newDx = -ux * 0.3f * (1 - p), newDy = -uy * 0.3f * (1 - p), oldDx = ux * p, oldDy = uy * p)
+            // The new picture pushes the old one out, both move the whole way
+            104 -> Look(newDx = -ux * (1 - p), newDy = -uy * (1 - p), oldDx = ux * p, oldDy = uy * p)
+            105 -> Look(
+                newDx = -ux * (1 - p), newDy = -uy * (1 - p), oldDx = ux * p, oldDy = uy * p,
+                streak = bump * 0.12f * amt, dirX = if (ux == 0f && uy == 0f) 1f else ux, dirY = uy
             )
-            12, 18 -> Look(
-                oldAlpha = if (p < 0.5f) 1f else 0f,
-                cover = if (p < 0.5f) 2 * p else 2 - 2 * p, coverWhite = kind == 12
-            )
-            13 -> Look(
-                newScaleX = 1 + 0.3f * (1 - p), newScaleY = 1 + 0.3f * (1 - p), newRotation = 20 * (1 - p),
-                oldScaleX = 1 + 0.6f * p, oldScaleY = 1 + 0.6f * p, oldRotation = -30 * p, oldAlpha = 1 - p
-            )
-            14 -> {
-                // The new picture pops in a little too big and settles
-                val pop = (1 + 2.70158f * back * back * back + 1.70158f * back * back).coerceAtLeast(0.02f)
-                Look(newScaleX = pop, newScaleY = pop, oldAlpha = (1 - p * 3f).coerceAtLeast(0f))
+            106 -> {
+                val shake = (1 - p) * (1 - p) * 0.05f * amt
+                val grow = 1 + 0.08f * amt * (1 - p)
+                val sx = kotlin.math.sin(p * 120f) * shake
+                val sy = kotlin.math.cos(p * 97f) * shake
+                Look(
+                    newScaleX = grow, newScaleY = grow, newDx = sx, newDy = sy,
+                    oldScaleX = grow, oldScaleY = grow, oldDx = sx, oldDy = sy, oldAlpha = if (p < 0.25f) 1f else 0f
+                )
             }
-            15 -> if (p < 0.5f) Look(newScaleX = 0.001f, oldScaleX = (1 - 2 * p).coerceAtLeast(0.001f))
-            else Look(newScaleX = (2 * p - 1).coerceAtLeast(0.001f), oldAlpha = 0f)
-            16 -> Look(
-                oldScaleX = (1 - p).coerceAtLeast(0.01f), oldScaleY = (1 - p).coerceAtLeast(0.01f),
-                oldRotation = 270 * p, oldAlpha = if (p >= 0.99f) 0f else 1f
+            107 -> Look(
+                newScaleX = 1 + 0.6f * (1 - p), newScaleY = 1 + 0.6f * (1 - p), newRotation = -120f * (1 - p) * sign * amt / 1.0f,
+                oldScaleX = 1 + 1.4f * amt * p, oldScaleY = 1 + 1.4f * amt * p, oldRotation = 180f * p * sign * amt,
+                oldAlpha = (1 - p).coerceAtLeast(0f), spin = 0.25f * bump
             )
-            17 -> Look(
-                newDx = 0.25f * (1 - p), newDy = 0.25f * (1 - p),
-                oldDx = -p, oldDy = -p, oldAlpha = 1 - 0.4f * p
+            108 -> if (p < 0.55f) {
+                val t = p / 0.55f
+                val s = 1 + 1.2f * amt * t * t * t
+                Look(oldScaleX = s, oldScaleY = s, blur = 0.12f * amt * t * t)
+            } else {
+                val t = (p - 0.55f) / 0.45f
+                val s = 1 + 0.35f * amt * (1 - t) * (1 - t) * (1 - t)
+                Look(newScaleX = s, newScaleY = s, oldAlpha = 0f, blur = 0.08f * amt * (1 - t))
+            }
+            109 -> Look(
+                oldAlpha = if (p < 0.5f) 1f else 0f,
+                cover = (bump * (0.6f + 0.8f * amount)).coerceAtMost(1f), coverWhite = true
             )
-            // Wipe: the new picture comes in from one side and pushes the old one out
-            19 -> Look(newDx = -(1 - p), oldDx = p)
-            20 -> Look(newDx = 1 - p, oldDx = -p)
-            21 -> Look(newDy = 1 - p, oldDy = -p)
-            22 -> Look(newDy = -(1 - p), oldDy = p)
-            // A shaking, zooming picture runs into a white flash, and the new one settles out of the shake
-            23 -> {
-                val flash = (1 - abs(2 * p - 1)).pow(0.7f)
-                val shake = (1 - abs(2 * p - 1)) * 0.035f
+            110 -> Look(
+                oldAlpha = if (p < 0.5f) 1f else 0f, cover = bump * 0.6f, coverWhite = true,
+                rgb = bump * 0.07f * amt, dirX = if (ux == 0f && uy == 0f) 1f else ux, dirY = uy
+            )
+            111 -> {
+                val shake = bump * 0.035f * amt
                 val sx = kotlin.math.sin(p * 95f) * shake
                 val sy = kotlin.math.cos(p * 83f) * shake
-                val grow = 1 + 0.3f * p
-                val settle = 1 + 0.3f * (1 - p)
+                val grow = 1 + 0.3f * amt * p
+                val settle = 1 + 0.3f * amt * (1 - p)
                 Look(
                     newScaleX = settle, newScaleY = settle, newDx = sx, newDy = sy,
                     oldScaleX = grow, oldScaleY = grow, oldDx = sx, oldDy = sy,
-                    oldAlpha = if (p < 0.5f) 1f else 0f, cover = flash, coverWhite = true
+                    oldAlpha = if (p < 0.5f) 1f else 0f, cover = bump.pow(0.7f), coverWhite = true
+                )
+            }
+            112 -> Look(
+                oldAlpha = if (p < 0.55f) 1f else 0f, glitch = (bump * (0.5f + 0.5f * amt)).coerceAtMost(1.5f),
+                seed = (p * 14).toInt().toFloat(), newDx = noise((p * 14).toInt(), 1) * 0.04f * bump
+            )
+            113 -> Look(
+                oldAlpha = 1 - p, rgb = bump * 0.07f * amt, dirX = if (ux == 0f && uy == 0f) 1f else ux, dirY = uy
+            )
+            114 -> Look(
+                oldAlpha = if (p < 0.5f) 1f else 0f, pixel = bump * amt, glitch = 0.3f * bump,
+                seed = (p * 10).toInt().toFloat()
+            )
+            115 -> {
+                val step = (p * 14).toInt()
+                val jx = noise(step, 3) * 0.05f * bump * amt
+                val jy = noise(step, 7) * 0.03f * bump * amt
+                Look(
+                    newScaleX = 1 + 0.4f * (1 - p), newScaleY = 1 + 0.4f * (1 - p), newDx = jx, newDy = jy,
+                    oldScaleX = 1 + 0.5f * p, oldScaleY = 1 + 0.5f * p, oldDx = jx, oldDy = jy,
+                    oldAlpha = if (p < 0.5f) 1f else 0f, glitch = bump, rgb = 0.04f * bump * amt,
+                    blur = 0.1f * bump, seed = step.toFloat()
+                )
+            }
+            116 -> Look(
+                newScaleX = 1 + 0.5f * (1 - p), newScaleY = 1 + 0.5f * (1 - p),
+                oldScaleX = 1 + 0.8f * p, oldScaleY = 1 + 0.8f * p, oldAlpha = 1 - p, blur = bump * 0.35f * amt
+            )
+            117 -> Look(
+                newRotation = -30f * (1 - p) * sign, oldRotation = 30f * p * sign, oldAlpha = 1 - p,
+                spin = bump * 0.5f * amt
+            )
+            118 -> Look(
+                oldAlpha = if (p < 0.5f) 1f else 0f, manga = bump.coerceAtMost(1f),
+                cover = (((bump - 0.7f) / 0.3f).coerceAtLeast(0f) * amt * 0.5f).coerceAtMost(1f), coverWhite = true,
+                newScaleX = 1 + 0.1f * (1 - p), newScaleY = 1 + 0.1f * (1 - p)
+            )
+            119 -> Look(
+                oldAlpha = if (p < 0.5f) 1f else 0f, lines = (bump * (0.6f + 0.4f * amt)).coerceAtMost(1f),
+                newScaleX = 1 + 0.2f * (1 - p), newScaleY = 1 + 0.2f * (1 - p),
+                oldScaleX = 1 + 0.3f * p, oldScaleY = 1 + 0.3f * p, seed = (p * 18).toInt().toFloat()
+            )
+            120 -> {
+                val flash = (1 - abs(p - 0.3f) / 0.3f).coerceAtLeast(0f)
+                val shake = flash * 0.015f * amt
+                Look(
+                    oldAlpha = if (p < 0.35f) 1f else 0f, cover = flash * 0.7f, coverWhite = true,
+                    burst = p, seed = (p * 12).toInt().toFloat(),
+                    newDx = kotlin.math.sin(p * 80f) * shake, newDy = kotlin.math.cos(p * 70f) * shake,
+                    newScaleX = 1 + 0.15f * amt * (1 - p), newScaleY = 1 + 0.15f * amt * (1 - p)
                 )
             }
             else -> Look()
         }
     }
-    /** Movement of the old picture, as fractions of the frame (y grows downwards). */
-    fun direction(kind: Int): Pair<Float, Float> = when (kind) {
-        1 -> 0f to -1f
-        2 -> 0f to 1f
-        3 -> -1f to 0f
-        4 -> 1f to 0f
-        5 -> -1f to 0f
-        else -> 0f to 0f
-    }
+
+    /** Kept for the old drawing code; the new cuts move through [look]. */
+    fun direction(kind: Int): Pair<Float, Float> = 0f to 0f
 
     /** 0..1 while the swipe runs, null otherwise. sinceCut is measured from the start of the new clip. */
     fun progress(clip: Clip, sinceCut: Long): Float? {

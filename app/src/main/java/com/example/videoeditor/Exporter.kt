@@ -154,19 +154,12 @@ class Exporter(private val context: Context, private val project: Project, short
         clip.chroma?.let { effects += ChromaEffect(it, ChromaKey.load(context, it.background, maxOf(width, height))) }
         if (clip.isTransformed) effects += keyframes(clip, width.toFloat() / height)
         if (clip.keyframes.any { it.alpha != 1f } || clip.base.alpha != 1f) effects += FadeEffect(clip)
-        var swipe: BitmapOverlay? = null
-        if (previous != null && clip.transition >= 9) {
+        val swipe: BitmapOverlay? = null
+        if (previous != null && clip.transition != 0) {
             effects += lookIn(clip)
             val old = Transitions.lastFrame(context, previous, width, height, project.fxAt(at - 1).gray, project.fill)
             effects += OverlayEffect(listOf(lookOut(clip, old), lookCover(clip)))
-        } else if (previous != null && clip.transition != 0) {
-            effects += swipeIn(clip)
-            val old = swipeOut(clip, Transitions.lastFrame(context, previous, width, height, project.fxAt(at - 1).gray, project.fill))
-            if (clip.transition in 5..8) {
-                // These cuts lay the old picture over the new one, then a shader treats both together
-                effects += OverlayEffect(listOf(old))
-                effects += TransitionEffect(clip)
-            } else swipe = old
+            if (Transitions.spec(clip.transition)?.shader == true) effects += CutEffect(clip)
         }
         if (project.effects.any { it.atMs < at + clip.lengthMs && it.endMs > at }) {
             effects += FxEffect(project, at)
@@ -226,7 +219,7 @@ class Exporter(private val context: Context, private val project: Project, short
             val p = Transitions.progress(clip, (timeUs - firstUs) / 1000)
             Matrix().apply {
                 if (p != null) {
-                    val look = Transitions.look(clip.transition, p)
+                    val look = Transitions.look(clip, p)
                     postScale(look.newScaleX * aspect, look.newScaleY)
                     postRotate(-look.newRotation)
                     postScale(1f / aspect, 1f)
@@ -247,7 +240,7 @@ class Exporter(private val context: Context, private val project: Project, short
             override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
                 if (firstUs == C.TIME_UNSET) firstUs = presentationTimeUs
                 val p = Transitions.progress(clip, (presentationTimeUs - firstUs) / 1000) ?: return hidden
-                val look = Transitions.look(clip.transition, p)
+                val look = Transitions.look(clip, p)
                 if (look.oldAlpha <= 0.003f) return hidden
                 return StaticOverlaySettings.Builder()
                     .setAlphaScale(look.oldAlpha)
@@ -270,7 +263,7 @@ class Exporter(private val context: Context, private val project: Project, short
             private fun look(timeUs: Long): Transitions.Look? {
                 if (firstUs == C.TIME_UNSET) firstUs = timeUs
                 val p = Transitions.progress(clip, (timeUs - firstUs) / 1000) ?: return null
-                return Transitions.look(clip.transition, p)
+                return Transitions.look(clip, p)
             }
 
             override fun getBitmap(presentationTimeUs: Long): Bitmap =
