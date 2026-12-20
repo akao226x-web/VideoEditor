@@ -268,6 +268,17 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    private val voiceTools by lazy { VoiceTools(this) { uri -> addSound(uri) } }
+    private val micPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) voiceTools.recordDialog() }
+
+    private fun addEmoji(e: String) {
+        if (currentIndex() == null) return
+        val (at, end) = newSpan()
+        val layer = withFollow(TextLayer(e, newId(), at, end, background = 0, y = 0.5f, size = 120f)) as TextLayer
+        change(project.add(layer))
+        select(layer.id)
+    }
     private val musicPicker =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) addSound(uri)
@@ -1563,6 +1574,12 @@ class MainActivity : AppCompatActivity() {
         tool(R.drawable.ic_layers, "لایه") { layerPanel() }
         tool(R.drawable.ic_swap, "انتقال") { moveVideoLane() }
         tool(R.drawable.ic_text, "متن") { if (currentIndex() != null) textDialog(null) }
+        tool(R.drawable.ic_emoji, "شکلک") { if (currentIndex() != null) voiceTools.emojiDialog { addEmoji(it) } }
+        tool(R.drawable.ic_mic, "ضبط") {
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) voiceTools.recordDialog()
+            else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+        }
+        tool(R.drawable.ic_volume, "گوینده") { if (currentIndex() != null) voiceTools.speakDialog() }
         tool(R.drawable.ic_music, "آهنگ") { if (currentIndex() != null) musicPicker.launch(arrayOf("audio/*")) }
         tool(R.drawable.ic_volume, "صدا", true) { volumePanel() }
         tool(R.drawable.ic_speed, "سرعت", true) { speedPanel() }
