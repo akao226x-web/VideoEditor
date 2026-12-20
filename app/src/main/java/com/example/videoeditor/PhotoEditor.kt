@@ -1143,7 +1143,7 @@ class PhotoEditorActivity : AppCompatActivity() {
                     alpha = if (l.hidden) 0.35f else 1f
                 }, LinearLayout.LayoutParams(dp(44), dp(44)))
                 row.addView(TextView(this).apply {
-                    text = when (l.kind) { PLayer.TEXT -> l.text?.text?.take(14) ?: "متن"; PLayer.PHOTO -> "عکس"; else -> "شکل" }
+                    text = when (l.kind) { PLayer.TEXT -> l.text?.content?.take(14) ?: "متن"; PLayer.PHOTO -> "عکس"; else -> "شکل" }
                     textSize = 13f
                     setTextColor(if (l.hidden) 0x88FFFFFF.toInt() else Color.WHITE)
                     setPadding(dp(10), 0, dp(10), 0)
