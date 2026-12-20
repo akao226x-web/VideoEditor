@@ -76,7 +76,48 @@ object Advisor {
 
     private fun findMood(q: String): Mood? = moods.firstOrNull { m -> Lang.has(q, *m.words.toTypedArray()) }
 
+    private val topics: List<Pair<List<String>, List<String>>> = listOf(
+        listOf("ضرب", "بیت", "beat") to listOf("musicsync", "amv", "shake", "anime", "velocity"),
+        listOf("آهنگ", "موزیک", "موسیقی", "صدا") to listOf("musicsync", "amv", "storytelling"),
+        listOf("متن", "تایپ", "فونت", "نوشته") to listOf("typography", "phototext", "poster"),
+        listOf("افکت", "فیلتر") to listOf("glow", "shake", "anime", "cinematic", "photoglow", "photocinema"),
+        listOf("انتقال", "ترنزیشن", "کات") to listOf("transitions", "anime", "amv"),
+        listOf("سرعت", "اسلو", "تند") to listOf("velocity"),
+        listOf("کیفریم", "کی فریم", "حرکت", "محو") to listOf("keyframes", "opacity", "typography"),
+        listOf("رنگ", "نور") to listOf("colorgrade", "cinematic", "photolight", "photocinema"),
+        listOf("زمینه", "بک گراند", "حذف") to listOf("layers", "photocombine", "poster"),
+        listOf("شکل", "سه بعدی") to listOf("poster", "photodepth"),
+        listOf("نقاشی", "قلم") to listOf("photoglow", "poster"),
+        listOf("لایه", "چند عکس", "ترکیب") to listOf("layers", "photocombine")
+    )
+    private val ideaAsks = listOf("چه ادیت", "چه نوع ادیت", "چه ادیتی", "چه کارایی", "چه کاری", "چی بسازم", "چی میشه ساخت", "چه چیزی بسازم", "چه چیزی میشه", "چی میتونم", "چه نوع", "چه جور", "چی کار کنم", "چه کار میشه")
+    private val wantEdit = listOf("میخوام ادیت", "می خوام ادیت", "ادیت بزنم", "ادیت کنم", "ادیت بسازم", "ادیت بکنم", "میخوام یه ادیت", "ایده برای ادیت", "ایده ادیت")
+
+    private fun ideaChips(ids: List<String>, section: String): List<String> {
+        val ls = Coach.lessons.filter { it.id in ids && (section !in listOf("video", "photo") || it.section == section) }
+        return ls.take(4).map { it.triggers.first() }
+    }
+
+    private fun ideas(q: String, section: String): Reply? {
+        val sec = if (section == "photo") "photo" else "video"
+        val topic = topics.firstOrNull { Lang.has(q, *it.first.toTypedArray()) }
+        if (topic != null && Lang.has(q, *ideaAsks.toTypedArray())) {
+            val ls = Coach.lessons.filter { it.id in topic.second && it.section == sec }
+            if (ls.isNotEmpty()) {
+                val list = ls.joinToString("\n") { "• ${it.title}" }
+                return Reply("با همین بخش می‌توانی این ادیت‌ها را بسازی:\n$list\n\nیکی را انتخاب کن تا قدم‌به‌قدم بگویم چطور.", ls.take(4).map { it.triggers.first() }, null)
+            }
+        }
+        if (Lang.has(q, *wantEdit.toTypedArray())) {
+            val ls = Coach.lessons.filter { it.section == sec }
+            val names = ls.take(6).joinToString("، ") { it.title }
+            return Reply("عالیه! چه سبکی می‌خوای؟ این‌ها را می‌توانم قدم‌به‌قدم یادت بدهم: $names.\n\nیکی را بگو، یا حال‌وهوا را بگو (اکشن، احساسی، سینمایی...) تا پیشنهاد بدهم.", ls.take(4).map { it.triggers.first() }, null)
+        }
+        return null
+    }
+
     fun handle(q: String, section: String): Reply? {
+        ideas(q, section)?.let { return it }
         val mood = findMood(q)
         val wants = Lang.has(q, *asks.toTypedArray())
 

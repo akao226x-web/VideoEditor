@@ -66,6 +66,67 @@ class PhotoView(context: Context) : View(context) {
     val crop = RectF(0f, 0f, 1f, 1f)
 
     private val live = ArrayList<PointF>()
+    private var zoom = 1f
+    private var panX = 0f
+    private var panY = 0f
+    private var zooming = false
+    private var zoomDist = 0f
+    private var zoomCx = 0f
+    private var zoomCy = 0f
+    private var downTime = 0L
+    private var downX = 0f
+    private var downY = 0f
+    private var multi = false
+    private var tapCount = 0
+    private var lastTap = 0L
+    private var panning = false
+    private var panLastX = 0f
+    private var panLastY = 0f
+
+    private fun trackTaps(e: MotionEvent) {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { downTime = e.eventTime; downX = e.x; downY = e.y; multi = false }
+            MotionEvent.ACTION_POINTER_DOWN -> multi = true
+            MotionEvent.ACTION_UP -> if (!multi && e.eventTime - downTime < 300 && hypot(e.x - downX, e.y - downY) < 20 * dp) {
+                tapCount = if (e.eventTime - lastTap < 450) tapCount + 1 else 1
+                lastTap = e.eventTime
+                if (tapCount >= 3 && mode != Mode.CROP) {
+                    tapCount = 0
+                    zoom = 1f; panX = 0f; panY = 0f
+                    invalidate()
+                }
+            }
+        }
+    }
+
+    private fun zoomTouch(e: MotionEvent): Boolean {
+        val n = e.pointerCount
+        if (e.actionMasked == MotionEvent.ACTION_POINTER_UP || n < 2) zoomDist = 0f
+        if (n >= 2 && e.actionMasked != MotionEvent.ACTION_POINTER_UP) {
+            val dist = hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1))
+            val cx = (e.getX(0) + e.getX(1)) / 2
+            val cy = (e.getY(0) + e.getY(1)) / 2
+            if (!zooming) {
+                zooming = true
+                live.clear()
+            } else if (zoomDist > 0f) {
+                val l = lay
+                if (l != null) {
+                    val ux = (zoomCx - ox) / k
+                    val uy = (zoomCy - oy) / k
+                    val fit = k / zoom
+                    zoom = (zoom * dist / zoomDist).coerceIn(1f, 6f)
+                    val nk = fit * zoom
+                    panX = cx - ux * nk - (width - l.cw * nk) / 2
+                    panY = cy - uy * nk - (height - l.ch * nk) / 2
+                    invalidate()
+                }
+            }
+            zoomDist = dist; zoomCx = cx; zoomCy = cy
+        }
+        if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) zooming = false
+        return true
+    }
     private var k = 1f
     private var ox = 0f
     private var oy = 0f
@@ -99,9 +160,20 @@ class PhotoView(context: Context) : View(context) {
             PhotoPainter.Lay(w, h, RectF(0f, 0f, w, h), null)
         } else PhotoPainter.layout(st)
         val pad = 10 * dp
-        k = min((width - 2 * pad) / l.cw, (height - 2 * pad) / l.ch)
-        ox = (width - l.cw * k) / 2
-        oy = (height - l.ch * k) / 2
+        val fit = min((width - 2 * pad) / l.cw, (height - 2 * pad) / l.ch)
+        if (mode == Mode.CROP) {
+            k = fit
+            ox = (width - l.cw * k) / 2
+            oy = (height - l.ch * k) / 2
+        } else {
+            k = fit * zoom
+            val mx = l.cw * k / 2
+            val my = l.ch * k / 2
+            panX = panX.coerceIn(-mx, mx)
+            panY = panY.coerceIn(-my, my)
+            ox = (width - l.cw * k) / 2 + panX
+            oy = (height - l.ch * k) / 2 + panY
+        }
         lay = l
         return l
     }
@@ -195,6 +267,17 @@ class PhotoView(context: Context) : View(context) {
     override fun onTouchEvent(e: MotionEvent): Boolean {
         val st = state ?: return false
         geometry(st)
+        trackTaps(e)
+        val canZoom = mode != Mode.CROP && (mode != Mode.LAYERS || selectedId == null)
+        if (canZoom && (zooming || e.pointerCount >= 2)) return zoomTouch(e)
+        if (mode == Mode.NONE && zoom > 1f) {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { panning = true; panLastX = e.x; panLastY = e.y }
+                MotionEvent.ACTION_MOVE -> if (panning) { panX += e.x - panLastX; panY += e.y - panLastY; panLastX = e.x; panLastY = e.y; invalidate() }
+                else -> panning = false
+            }
+            return true
+        }
         return when (mode) {
             Mode.LAYERS -> layerTouch(e, st)
             Mode.DRAW, Mode.RETOUCH -> brushTouch(e)
@@ -208,6 +291,7 @@ class PhotoView(context: Context) : View(context) {
         val cx = (x - ox) / k
         val cy = (y - oy) / k
         for (layer in st.layers.asReversed()) {
+            if (layer.hidden) continue
             val (w, h) = PhotoPainter.layerSize(layer, l)
             val dx = cx - layer.x * l.cw
             val dy = cy - layer.y * l.ch
@@ -411,9 +495,7 @@ class PhotoEditorActivity : AppCompatActivity() {
     private var nextId = 1L
     private var addingPhoto = false
 
-    private val photoPicker = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) addPhotoLayer(uri)
-    }
+    private val photoGallery = GalleryPicker(this)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -583,6 +665,7 @@ class PhotoEditorActivity : AppCompatActivity() {
             setOnClickListener { save() }
         }
         top.addView(saveButton)
+        top.addView(iconButton(R.drawable.ic_layers) { openLayers() }, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginStart = dp(8) })
 
         bottomHost = FrameLayout(this)
         toolbar = buildToolbar(landscape)
@@ -1039,6 +1122,63 @@ class PhotoEditorActivity : AppCompatActivity() {
         })
     }
 
+    private fun openLayers() {
+        if (panelOpen) return
+        lateinit var build: (LinearLayout) -> Unit
+        build = { box ->
+            if (state.layers.isEmpty()) box.addView(label("لایه‌ای وجود ندارد"))
+            state.layers.asReversed().forEach { l ->
+                val on = l.id == view.selectedId
+                val row = LinearLayout(this).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    layoutDirection = View.LAYOUT_DIRECTION_RTL
+                    background = rounded(if (on) 0xFF3A2670.toInt() else SURFACE, 14)
+                    setPadding(dp(8), dp(6), dp(8), dp(6))
+                    setOnClickListener { view.selectedId = l.id; rebuild(build) }
+                }
+                row.addView(ImageView(this).apply {
+                    setImageBitmap(l.bitmap)
+                    scaleType = ImageView.ScaleType.FIT_CENTER
+                    setBackgroundColor(0xFF2A2038.toInt())
+                    alpha = if (l.hidden) 0.35f else 1f
+                }, LinearLayout.LayoutParams(dp(44), dp(44)))
+                row.addView(TextView(this).apply {
+                    text = when (l.kind) { PLayer.TEXT -> l.text?.text?.take(14) ?: "متن"; PLayer.PHOTO -> "عکس"; else -> "شکل" }
+                    textSize = 13f
+                    setTextColor(if (l.hidden) 0x88FFFFFF.toInt() else Color.WHITE)
+                    setPadding(dp(10), 0, dp(10), 0)
+                }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                fun small(t: String, click: () -> Unit) = row.addView(TextView(this).apply {
+                    text = t; textSize = 15f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
+                    background = rounded(0xFF2A2038.toInt(), 12)
+                    setOnClickListener { click() }
+                }, LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginStart = dp(5) })
+                fun move(d: Int) {
+                    val list = state.layers.toMutableList()
+                    val i = list.indexOfFirst { it.id == l.id }
+                    val j = i + d
+                    if (j < 0 || j >= list.size) return
+                    list.removeAt(i); list.add(j, l)
+                    apply(state.copy(layers = list)); rebuild(build)
+                }
+                small("▲") { move(1) }
+                small("▼") { move(-1) }
+                small(if (l.hidden) "◌" else "◉") {
+                    apply(state.copy(layers = state.layers.map { if (it.id == l.id) it.copy(hidden = !it.hidden) else it })); rebuild(build)
+                }
+                small("✕") {
+                    apply(state.copy(layers = state.layers.filter { it.id != l.id }))
+                    if (view.selectedId == l.id) view.selectedId = null
+                    rebuild(build)
+                }
+                box.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(5) })
+            }
+            layerActions(box)
+        }
+        layerPanel = { rebuild(build) }
+        openPanel("لایه‌ها", PhotoView.Mode.LAYERS, build) { layerPanel = null }
+    }
+
     private var lastShape = ShapeSpec()
 
     private fun openShapes() {
@@ -1139,9 +1279,11 @@ class PhotoEditorActivity : AppCompatActivity() {
             .show()
     }
 
+    private val textSamples = HashMap<String, Bitmap>()
+
     private fun openText() {
-        // 0 style, 1 colour, 2 border, 3 shadow, 4 background, 5 font
         var tab = 0
+        var sub = 0
         lateinit var build: (LinearLayout) -> Unit
         fun updateText(change: (TextLayer) -> TextLayer) {
             val sel = selectedLayer()?.takeIf { it.kind == PLayer.TEXT } ?: return
@@ -1168,57 +1310,104 @@ class PhotoEditorActivity : AppCompatActivity() {
             )))
             val text = sel?.text
             if (text != null) {
-                box.addView(strip(listOf("استایل", "رنگ", "خط دور", "سایه", "پس‌زمینه", "فونت").mapIndexed { i, name ->
+                val base = TextLayer("متن", 0, 0, 1000, size = 52f)
+                box.addView(strip(listOf("استایل", "فونت", "تنظیمات").mapIndexed { i, name ->
                     chip(name, tab == i) { tab = i; rebuild(build) }
                 }))
+                fun tile(picture: Bitmap?, caption: String, on: Boolean, locked: Boolean = false, action: () -> Unit): View {
+                    val cell = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
+                    val face: View = if (picture == null) TextView(this).apply {
+                        this.text = "⊘"; textSize = 26f; setTextColor(0xFFC9B8E8.toInt()); gravity = Gravity.CENTER
+                    } else ImageView(this).apply {
+                        setImageBitmap(picture); scaleType = ImageView.ScaleType.FIT_CENTER
+                        setPadding(dp(6), dp(6), dp(6), dp(6))
+                    }
+                    face.background = GradientDrawable().apply {
+                        cornerRadius = dp(10).toFloat(); setColor(0xFF2A2236.toInt())
+                        if (on) setStroke(dp(2), 0xFF3DE0D0.toInt())
+                    }
+                    cell.addView(face, LinearLayout.LayoutParams(MATCH_PARENT, dp(72)))
+                    cell.addView(TextView(this).apply {
+                        this.text = if (locked && !Pro.on) android.text.SpannableString("$caption  pro").apply {
+                            setSpan(android.text.style.ForegroundColorSpan(0xFFFF3B5C.toInt()), caption.length + 2, length, 0)
+                        } else caption
+                        textSize = 10f; maxLines = 1
+                        setTextColor(if (on) Color.WHITE else 0xFFB9AED0.toInt())
+                        gravity = Gravity.CENTER
+                        setPadding(0, dp(2), 0, 0)
+                    })
+                    cell.setOnClickListener { action() }
+                    return cell
+                }
+                fun grid(views: List<View>) {
+                    for (rowViews in views.chunked(3)) {
+                        val row = LinearLayout(this)
+                        rowViews.forEach { row.addView(it, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) }) }
+                        repeat(3 - rowViews.size) { row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)) }
+                        box.addView(row)
+                    }
+                }
                 when (tab) {
-                    0 -> box.addView(strip(listOf(chip("ساده", text.style == 0) {
+                    0 -> grid(listOf(tile(null, "بدون", text.style == 0) {
                         updateText { TextStyles.plain(it) }
                         rebuild(build)
-                    }) + TextStyles.styles.mapIndexed { i, style ->
-                        chip(if (Pro.styleLocked(i) && !Pro.on) "${style.name}  pro" else style.name, text.style == i + 1) {
+                    }) + TextStyles.styles.mapIndexed { i, look ->
+                        tile(textSamples.getOrPut("style$i") { TextRender.bitmap(this, TextStyles.apply(base, i), 360) },
+                            look.name, text.style == i + 1, Pro.styleLocked(i)) {
                             if (!Pro.styleLocked(i) || Pro.gate(this)) {
                                 updateText { TextStyles.apply(it, i) }
                                 rebuild(build)
                             }
                         }
-                    }))
-                    1 -> {
-                        box.addView(swatches(text.color) { c -> plainEdit { it.copy(color = c) }; rebuild(build) })
-                        box.addView(hueRow(text.color) { c -> plainEdit { it.copy(color = c) } })
-                    }
-                    2 -> {
-                        box.addView(strip(listOf(chip("بدون خط", text.stroke == 0 && text.style == 0) { plainEdit { it.copy(stroke = 0) }; rebuild(build) })))
-                        box.addView(swatches(text.stroke) { c -> plainEdit { it.copy(stroke = c) }; rebuild(build) })
-                        box.addView(hueRow(if (text.stroke == 0) Color.BLACK else text.stroke) { c -> plainEdit { it.copy(stroke = c) } })
-                        box.addView(slider("ضخامت خط", (text.strokeWidth * 100).roundToInt(), 2, 40) { v -> plainEdit { it.copy(strokeWidth = v / 100f) } })
-                        box.addView(strip(listOf(chip(if (text.glow) "درخشش روشن ✓" else "درخشش", text.glow) {
-                            plainEdit { it.copy(glow = !it.glow) }
-                            rebuild(build)
-                        })))
-                    }
-                    3 -> {
-                        box.addView(strip(listOf(chip("بدون سایه", text.shadow == 0 && text.style == 0) { plainEdit { it.copy(shadow = 0) }; rebuild(build) })))
-                        box.addView(swatches(text.shadow) { c -> plainEdit { it.copy(shadow = c) }; rebuild(build) })
-                        box.addView(slider("نرمی سایه", (text.shadowBlur * 100).roundToInt()) { v -> plainEdit { it.copy(shadowBlur = v / 100f) } })
-                        box.addView(slider("جابه‌جایی افقی", (text.shadowX * 100).roundToInt(), -30, 30) { v -> plainEdit { it.copy(shadowX = v / 100f) } })
-                        box.addView(slider("جابه‌جایی عمودی", (text.shadowY * 100).roundToInt(), -30, 30) { v -> plainEdit { it.copy(shadowY = v / 100f) } })
-                    }
-                    4 -> {
-                        box.addView(strip(listOf(chip("بدون پس‌زمینه", text.background == 0 && text.style == 0) { plainEdit { it.copy(background = 0) }; rebuild(build) })))
-                        box.addView(swatches(text.background) { c -> plainEdit { it.copy(background = c) }; rebuild(build) })
-                        box.addView(hueRow(if (text.background == 0) Color.BLACK else text.background) { c -> plainEdit { it.copy(background = c) } })
-                        box.addView(slider("فاصله از نوشته", (text.bgPadding * 100).roundToInt(), 5, 100) { v -> plainEdit { it.copy(bgPadding = v / 100f) } })
-                        box.addView(slider("گردی گوشه", (text.bgRadius * 100).roundToInt()) { v -> plainEdit { it.copy(bgRadius = v / 100f) } })
-                    }
-                    else -> box.addView(strip(TextRender.fontNames.mapIndexed { i, name ->
-                        chip(if (Pro.fontLocked(i) && !Pro.on) "$name  pro" else name, text.font == i && text.style == 0) {
+                    })
+                    1 -> grid(TextRender.fontNames.mapIndexed { i, name ->
+                        tile(textSamples.getOrPut("font$i") { TextRender.bitmap(this, base.copy(font = i), 360) },
+                            name, text.font == i, Pro.fontLocked(i)) {
                             if (!Pro.fontLocked(i) || Pro.gate(this)) {
-                                plainEdit { it.copy(font = i) }
+                                updateText { it.copy(font = i) }
                                 rebuild(build)
                             }
                         }
-                    }))
+                    })
+                    else -> {
+                        box.addView(strip(listOf("اندازه", "رنگ", "حاشیه", "بک‌گراند", "سایه").mapIndexed { i, name ->
+                            chip(name, sub == i) { sub = i; rebuild(build) }
+                        }))
+                        if (text.style != 0 && sub in 1..4) {
+                            box.addView(label("این متن یک استایل آماده دارد و رنگ، حاشیه، سایه و پس‌زمینه‌اش از خود استایل می‌آید. برای تنظیم دستی، استایل را بردار."))
+                            box.addView(strip(listOf(chip("برداشتن استایل", true) { updateText { TextStyles.plain(it) }; rebuild(build) })))
+                        } else when (sub) {
+                            0 -> box.addView(slider("اندازه", text.size.roundToInt(), 24, 220) { v -> updateText { it.copy(size = v.toFloat()) } })
+                            1 -> {
+                                box.addView(label("رنگ متن"))
+                                box.addView(swatches(text.color) { c -> updateText { it.copy(color = c) }; rebuild(build) })
+                                box.addView(hueRow(text.color) { c -> updateText { it.copy(color = c) } })
+                            }
+                            2 -> {
+                                box.addView(label("رنگ حاشیه"))
+                                box.addView(strip(listOf(chip("بدون حاشیه", text.stroke == 0) { updateText { it.copy(stroke = 0) }; rebuild(build) })))
+                                box.addView(swatches(text.stroke) { c -> updateText { it.copy(stroke = c) }; rebuild(build) })
+                                box.addView(hueRow(if (text.stroke == 0) Color.BLACK else text.stroke) { c -> updateText { it.copy(stroke = c) } })
+                                box.addView(slider("ضخامت حاشیه", (text.strokeWidth * 100).roundToInt(), 2, 40) { v -> updateText { it.copy(strokeWidth = v / 100f) } })
+                            }
+                            3 -> {
+                                box.addView(label("رنگ پس‌زمینه"))
+                                box.addView(strip(listOf(chip("بدون", text.background == 0) { updateText { it.copy(background = 0) }; rebuild(build) })))
+                                box.addView(swatches(text.background) { c -> updateText { it.copy(background = c) }; rebuild(build) })
+                                box.addView(hueRow(if (text.background == 0) Color.BLACK else text.background) { c -> updateText { it.copy(background = c) } })
+                                box.addView(slider("فاصله از متن", (text.bgPadding * 100).roundToInt(), 5, 80) { v -> updateText { it.copy(bgPadding = v / 100f) } })
+                                box.addView(slider("گردی گوشه‌ها", (text.bgRadius * 100).roundToInt()) { v -> updateText { it.copy(bgRadius = v / 100f) } })
+                            }
+                            else -> {
+                                box.addView(label("رنگ سایه"))
+                                box.addView(strip(listOf(chip("بدون سایه", text.shadow == 0) { updateText { it.copy(shadow = 0) }; rebuild(build) })))
+                                box.addView(swatches(text.shadow) { c -> updateText { it.copy(shadow = c) }; rebuild(build) })
+                                box.addView(slider("نرمی سایه", (text.shadowBlur * 100).roundToInt()) { v -> updateText { it.copy(shadowBlur = v / 100f) } })
+                                box.addView(slider("جابه‌جایی افقی", (text.shadowX * 100).roundToInt(), -30, 30) { v -> updateText { it.copy(shadowX = v / 100f) } })
+                                box.addView(slider("جابه‌جایی عمودی", (text.shadowY * 100).roundToInt(), -30, 30) { v -> updateText { it.copy(shadowY = v / 100f) } })
+                            }
+                        }
+                    }
                 }
             }
             layerActions(box)
@@ -1231,7 +1420,7 @@ class PhotoEditorActivity : AppCompatActivity() {
         lateinit var build: (LinearLayout) -> Unit
         build = { box ->
             box.addView(strip(listOf(chip("انتخاب عکس از گالری", true) {
-                photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                photoGallery.open { addPhotoLayer(it.first()) }
             })))
             layerActions(box)
         }

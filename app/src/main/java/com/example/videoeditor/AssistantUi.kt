@@ -556,6 +556,22 @@ object AssistantOverlay {
             }
         }
 
+        var tipCount = 0
+        val ticker = object : Runnable {
+            override fun run() {
+                runCatching {
+                    val s = section()
+                    val wanted = AssistantPrefs.companion(activity) && s != "home" && s != "chat"
+                    if (wanted && scrim == null && !tip.visible && orb.visibility == View.VISIBLE) tip.show(Assistant.periodicTip(s, tipCount++))
+                }
+                handler.postDelayed(this, 30000)
+            }
+        }
+        handler.postDelayed(ticker, 30000)
+        activity.lifecycle.addObserver(object : androidx.lifecycle.DefaultLifecycleObserver {
+            override fun onDestroy(owner: androidx.lifecycle.LifecycleOwner) { handler.removeCallbacks(ticker) }
+        })
+
         fun open() {
             if (scrim != null) return
             tip.dismissNow()

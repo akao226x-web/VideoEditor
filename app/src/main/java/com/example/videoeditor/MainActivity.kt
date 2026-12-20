@@ -219,9 +219,9 @@ class MainActivity : AppCompatActivity() {
     private var exporter: Exporter? = null
     private val handler = Handler(Looper.getMainLooper())
 
-    private val photoEditPicker =
-        registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-            if (uri == null) return@registerForActivityResult
+    private val photoGallery = GalleryPicker(this)
+    private fun photoEdit(uri: Uri) {
+            run {
             thread {
                 val local = Media.import(this, uri)
                 runOnUiThread {
@@ -229,6 +229,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
     private val mixedPicker =
         registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(30)) { uris ->
             uris.forEach { uri ->
@@ -906,7 +907,7 @@ class MainActivity : AppCompatActivity() {
             row.addView(box, LinearLayout.LayoutParams(0, dp(height), weight).apply { setMargins(dp(3), 0, dp(3), 0) })
             return noteView
         }
-        tile("عکس", R.drawable.ic_layer, 104, 17f, top, 1f, "") { photoEditPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+        tile("عکس", R.drawable.ic_layer, 104, 17f, top, 1f, "") { photoGallery.open { photoEdit(it.first()) } }
         column.addView(top)
         // Under them: four smaller options in a row
         val small = LinearLayout(this)
@@ -943,7 +944,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(12), dp(6), dp(12), dp(6))
             setOnClickListener { Accounts.show(this@MainActivity) { updateProUi() } }
         }
-        home.addView(accountChip, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.LEFT or Gravity.TOP).apply { leftMargin = dp(12); topMargin = dp(54) })
+        home.addView(accountChip, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.LEFT or Gravity.TOP).apply { leftMargin = dp(12); topMargin = dp(30) })
     }
 
     /** Keeps everything that depends on Pro or on the account up to date. */

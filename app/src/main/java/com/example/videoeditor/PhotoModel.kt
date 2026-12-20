@@ -28,7 +28,8 @@ data class PLayer(
     val shape: ShapeSpec? = null,
     /** When above 0 the bitmap is a cropped piece of a square of this many pixels and size counts for the whole square. */
     val ref: Int = 0,
-    val text: TextLayer? = null
+    val text: TextLayer? = null,
+    val hidden: Boolean = false
 ) {
     companion object {
         const val SHAPE = 0
@@ -521,7 +522,7 @@ object PhotoPainter {
             canvas.restoreToCount(saved)
         }
         for (l in st.layers) {
-            if (l.id == hide) continue
+            if (l.id == hide || l.hidden) continue
             val (w, h) = layerSize(l, lay)
             canvas.save()
             canvas.translate(l.x * lay.cw, l.y * lay.ch)
