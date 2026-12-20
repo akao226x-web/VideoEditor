@@ -29,7 +29,8 @@ data class PLayer(
     /** When above 0 the bitmap is a cropped piece of a square of this many pixels and size counts for the whole square. */
     val ref: Int = 0,
     val text: TextLayer? = null,
-    val hidden: Boolean = false
+    val hidden: Boolean = false,
+    val locked: Boolean = false
 ) {
     companion object {
         const val SHAPE = 0

@@ -70,6 +70,7 @@ class PhotoView(context: Context) : View(context) {
     private var panX = 0f
     private var panY = 0f
     private var zooming = false
+    private var forceZoom = false
     private var zoomDist = 0f
     private var zoomCx = 0f
     private var zoomCy = 0f
@@ -268,8 +269,25 @@ class PhotoView(context: Context) : View(context) {
         val st = state ?: return false
         geometry(st)
         trackTaps(e)
-        val canZoom = mode != Mode.CROP && (mode != Mode.LAYERS || selectedId == null)
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) forceZoom = false
+        if (mode == Mode.LAYERS && selectedId != null && e.actionMasked == MotionEvent.ACTION_POINTER_DOWN && e.pointerCount == 2) {
+            val sel = st.layers.find { it.id == selectedId }
+            val mx = (e.getX(0) + e.getX(1)) / 2
+            val my = (e.getY(0) + e.getY(1)) / 2
+            if (sel == null || hit(mx, my, st)?.id != sel.id) forceZoom = true
+        }
+        val canZoom = mode != Mode.CROP && (mode != Mode.LAYERS || selectedId == null || forceZoom)
         if (canZoom && (zooming || e.pointerCount >= 2)) return zoomTouch(e)
+        val emptyDown = mode == Mode.LAYERS && e.actionMasked == MotionEvent.ACTION_DOWN && hit(e.x, e.y, st) == null
+        if (mode == Mode.LAYERS && zoom > 1f && (panning || emptyDown)) {
+            if (emptyDown) { selectedId = null; onSelect?.invoke(null) }
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { panning = true; panLastX = e.x; panLastY = e.y }
+                MotionEvent.ACTION_MOVE -> if (panning) { panX += e.x - panLastX; panY += e.y - panLastY; panLastX = e.x; panLastY = e.y; invalidate() }
+                else -> panning = false
+            }
+            return true
+        }
         if (mode == Mode.NONE && zoom > 1f) {
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> { panning = true; panLastX = e.x; panLastY = e.y }
@@ -291,7 +309,7 @@ class PhotoView(context: Context) : View(context) {
         val cx = (x - ox) / k
         val cy = (y - oy) / k
         for (layer in st.layers.asReversed()) {
-            if (layer.hidden) continue
+            if (layer.hidden || layer.locked) continue
             val (w, h) = PhotoPainter.layerSize(layer, l)
             val dx = cx - layer.x * l.cw
             val dy = cy - layer.y * l.ch
@@ -671,8 +689,10 @@ class PhotoEditorActivity : AppCompatActivity() {
         toolbar = buildToolbar(landscape)
         bottomHost.addView(toolbar)
         (view.parent as? android.view.ViewGroup)?.removeView(view)
+        stage = FrameLayout(this)
+        stage.addView(view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         if (landscape) {
-            root.addView(view, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+            root.addView(stage, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
             val side = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
             side.addView(top)
             side.addView(View(this), LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
@@ -680,7 +700,7 @@ class PhotoEditorActivity : AppCompatActivity() {
             root.addView(side, LinearLayout.LayoutParams(dp(330), MATCH_PARENT))
         } else {
             root.addView(top)
-            root.addView(view, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            root.addView(stage, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             root.addView(bottomHost, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         setContentView(root)
@@ -744,6 +764,7 @@ class PhotoEditorActivity : AppCompatActivity() {
         state = new
         view.state = new
         requestProcess()
+        layersRefresh?.invoke()
     }
 
     private fun commit(old: PState) {
@@ -1087,6 +1108,7 @@ class PhotoEditorActivity : AppCompatActivity() {
 
     private fun selectionChanged(id: Long?) {
         if (panelOpen && layerPanel != null) layerPanel?.invoke()
+        layersRefresh?.invoke()
     }
 
     private var layerPanel: (() -> Unit)? = null
@@ -1101,6 +1123,12 @@ class PhotoEditorActivity : AppCompatActivity() {
                 val copy = sel.copy(id = nextId++, x = (sel.x + 0.05f).coerceAtMost(1f), y = (sel.y + 0.05f).coerceAtMost(1f))
                 apply(state.copy(layers = state.layers + copy))
                 view.selectedId = copy.id
+            },
+            chip("جایگزین", false) {
+                if (sel.kind == PLayer.PHOTO) photoGallery.open { uri ->
+                    val bmp = runCatching { Media.picture(this, uri, 1024) }.getOrNull() ?: return@open
+                    apply(state.copy(layers = state.layers.map { if (it.id == sel.id) it.copy(bitmap = bmp) else it }))
+                }
             },
             chip("قرینه", false) {
                 apply(state.copy(layers = state.layers.map { if (it.id == sel.id) it.copy(flip = !it.flip) else it }))
@@ -1122,61 +1150,75 @@ class PhotoEditorActivity : AppCompatActivity() {
         })
     }
 
+    private lateinit var stage: FrameLayout
+    private var layersRefresh: (() -> Unit)? = null
+    private var layersOverlay: View? = null
+
+    private fun hideLayersOverlay() {
+        layersOverlay?.let { stage.removeView(it) }
+        layersOverlay = null
+        layersRefresh = null
+    }
+
+    /** The layers list floats over the top right of the picture, like in Picsart. */
     private fun openLayers() {
+        if (layersOverlay != null) { if (panelOpen) closePanel(true); hideLayersOverlay(); return }
         if (panelOpen) return
-        lateinit var build: (LinearLayout) -> Unit
-        build = { box ->
-            if (state.layers.isEmpty()) box.addView(label("لایه‌ای وجود ندارد"))
-            state.layers.asReversed().forEach { l ->
-                val on = l.id == view.selectedId
-                val row = LinearLayout(this).apply {
-                    gravity = Gravity.CENTER_VERTICAL
-                    layoutDirection = View.LAYOUT_DIRECTION_RTL
-                    background = rounded(if (on) 0xFF3A2670.toInt() else SURFACE, 14)
-                    setPadding(dp(8), dp(6), dp(8), dp(6))
-                    setOnClickListener { view.selectedId = l.id; rebuild(build) }
-                }
-                row.addView(ImageView(this).apply {
-                    setImageBitmap(l.bitmap)
-                    scaleType = ImageView.ScaleType.FIT_CENTER
-                    setBackgroundColor(0xFF2A2038.toInt())
-                    alpha = if (l.hidden) 0.35f else 1f
-                }, LinearLayout.LayoutParams(dp(44), dp(44)))
-                row.addView(TextView(this).apply {
-                    text = when (l.kind) { PLayer.TEXT -> l.text?.content?.take(14) ?: "متن"; PLayer.PHOTO -> "عکس"; else -> "شکل" }
-                    textSize = 13f
-                    setTextColor(if (l.hidden) 0x88FFFFFF.toInt() else Color.WHITE)
-                    setPadding(dp(10), 0, dp(10), 0)
-                }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-                fun small(t: String, click: () -> Unit) = row.addView(TextView(this).apply {
-                    text = t; textSize = 15f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
-                    background = rounded(0xFF2A2038.toInt(), 12)
-                    setOnClickListener { click() }
-                }, LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginStart = dp(5) })
-                fun move(d: Int) {
-                    val list = state.layers.toMutableList()
-                    val i = list.indexOfFirst { it.id == l.id }
-                    val j = i + d
-                    if (j < 0 || j >= list.size) return
-                    list.removeAt(i); list.add(j, l)
-                    apply(state.copy(layers = list)); rebuild(build)
-                }
-                small("▲") { move(1) }
-                small("▼") { move(-1) }
-                small(if (l.hidden) "◌" else "◉") {
-                    apply(state.copy(layers = state.layers.map { if (it.id == l.id) it.copy(hidden = !it.hidden) else it })); rebuild(build)
-                }
-                small("✕") {
-                    apply(state.copy(layers = state.layers.filter { it.id != l.id }))
-                    if (view.selectedId == l.id) view.selectedId = null
-                    rebuild(build)
-                }
-                box.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(5) })
-            }
-            layerActions(box)
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(6), dp(4), dp(6), dp(6)) }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = rounded(0xEE1C1C1E.toInt(), 16)
+            addView(LinearLayout(this@PhotoEditorActivity).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(8), dp(10), dp(6))
+                addView(ImageView(this@PhotoEditorActivity).apply { setImageResource(R.drawable.ic_layers) }, LinearLayout.LayoutParams(dp(20), dp(20)))
+                addView(TextView(this@PhotoEditorActivity).apply { text = "لایه‌ها"; textSize = 13f; setTextColor(Color.WHITE); setPadding(dp(8), 0, 0, 0) })
+            })
+            addView(ScrollView(this@PhotoEditorActivity).apply { addView(list) }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
+        fun icon(t: String, on: Boolean, click: () -> Unit) = TextView(this).apply {
+            text = t; textSize = 15f; gravity = Gravity.CENTER
+            setTextColor(if (on) Color.WHITE else 0x77FFFFFF)
+            setOnClickListener { click() }
+        }
+        fun refresh() {
+            list.removeAllViews()
+            state.layers.asReversed().forEach { l ->
+                val sel = l.id == view.selectedId
+                val cell = FrameLayout(this).apply {
+                    background = rounded(0xFF2C2C2E.toInt(), 12).apply { if (sel) setStroke(dp(2), 0xFF3DE0D0.toInt()) }
+                    setPadding(dp(3), dp(3), dp(3), dp(3))
+                    setOnClickListener { view.selectedId = l.id; selectionChanged(l.id) }
+                }
+                cell.addView(ImageView(this).apply {
+                    setImageBitmap(l.bitmap); scaleType = ImageView.ScaleType.FIT_CENTER
+                    setBackgroundColor(0xFF3A3A3C.toInt()); alpha = if (l.hidden) 0.35f else 1f
+                }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+                cell.addView(icon(if (l.hidden) "◌" else "◉", true) {
+                    apply(state.copy(layers = state.layers.map { if (it.id == l.id) it.copy(hidden = !it.hidden) else it }))
+                }, FrameLayout.LayoutParams(dp(30), dp(30), Gravity.TOP or Gravity.LEFT))
+                cell.addView(icon(if (l.locked) "🔒" else "🔓", l.locked) {
+                    apply(state.copy(layers = state.layers.map { if (it.id == l.id) it.copy(locked = !it.locked) else it }))
+                    if (view.selectedId == l.id && !l.locked) { view.selectedId = null }
+                }, FrameLayout.LayoutParams(dp(30), dp(30), Gravity.TOP or Gravity.RIGHT))
+                list.addView(cell, LinearLayout.LayoutParams(dp(84), dp(84)).apply { bottomMargin = dp(5) })
+            }
+            val bg = FrameLayout(this).apply { background = rounded(0xFF2C2C2E.toInt(), 12); setPadding(dp(3), dp(3), dp(3), dp(3)) }
+            bg.addView(ImageView(this).apply { setImageBitmap(state.base); scaleType = ImageView.ScaleType.CENTER_CROP }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            bg.addView(TextView(this).apply {
+                text = "پس‌زمینه"; textSize = 10f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+                setBackgroundColor(0x88000000.toInt())
+            }, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+            list.addView(bg, LinearLayout.LayoutParams(dp(84), dp(84)))
+        }
+        refresh()
+        layersRefresh = { refresh() }
+        layersOverlay = card
+        stage.addView(card, FrameLayout.LayoutParams(dp(100), WRAP_CONTENT, Gravity.TOP or Gravity.RIGHT).apply { topMargin = dp(8); rightMargin = dp(6) })
+        lateinit var build: (LinearLayout) -> Unit
+        build = { box -> layerActions(box) }
         layerPanel = { rebuild(build) }
-        openPanel("لایه‌ها", PhotoView.Mode.LAYERS, build) { layerPanel = null }
+        openPanel("لایه", PhotoView.Mode.LAYERS, build) { layerPanel = null; hideLayersOverlay() }
     }
 
     private var lastShape = ShapeSpec()
