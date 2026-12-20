@@ -615,7 +615,7 @@ class PhotoEditorActivity : AppCompatActivity() {
             Tool(R.drawable.ic_crop, "ابزار") { openTools() },
             Tool(R.drawable.ic_effect, "فیلتر و افکت") { openLook() },
             Tool(R.drawable.ic_retouch, "روتوش") { openRetouch() },
-            Tool(R.drawable.ic_cutout, "حذف زمینه") { openRemoveBackground() },
+            Tool(R.drawable.ic_cutout, "حذف زمینه") { if (Pro.gate(this)) openRemoveBackground() },
             Tool(R.drawable.ic_sticker, "شکل‌ها") { openShapes() },
             Tool(R.drawable.ic_text, "متن") { openText() },
             Tool(R.drawable.ic_photo, "افزودن عکس") { openAddPhoto() },
@@ -912,9 +912,11 @@ class PhotoEditorActivity : AppCompatActivity() {
                 })
             } else {
                 box.addView(strip(effectNames.mapIndexed { i, name ->
-                    chip(name, state.effect == i) {
-                        apply(state.copy(effect = i))
-                        rebuild(build)
+                    chip(if (Pro.photoEffectLocked(i) && !Pro.on) "$name  pro" else name, state.effect == i) {
+                        if (!Pro.photoEffectLocked(i) || Pro.gate(this)) {
+                            apply(state.copy(effect = i))
+                            rebuild(build)
+                        }
                     }
                 }))
                 if (state.effect != 0) box.addView(slider("شدت", (state.effectAmount * 100).roundToInt()) { v ->
@@ -1174,9 +1176,11 @@ class PhotoEditorActivity : AppCompatActivity() {
                         updateText { TextStyles.plain(it) }
                         rebuild(build)
                     }) + TextStyles.styles.mapIndexed { i, style ->
-                        chip(style.name, text.style == i + 1) {
-                            updateText { TextStyles.apply(it, i) }
-                            rebuild(build)
+                        chip(if (Pro.styleLocked(i) && !Pro.on) "${style.name}  pro" else style.name, text.style == i + 1) {
+                            if (!Pro.styleLocked(i) || Pro.gate(this)) {
+                                updateText { TextStyles.apply(it, i) }
+                                rebuild(build)
+                            }
                         }
                     }))
                     1 -> {
@@ -1208,9 +1212,11 @@ class PhotoEditorActivity : AppCompatActivity() {
                         box.addView(slider("گردی گوشه", (text.bgRadius * 100).roundToInt()) { v -> plainEdit { it.copy(bgRadius = v / 100f) } })
                     }
                     else -> box.addView(strip(TextRender.fontNames.mapIndexed { i, name ->
-                        chip(name, text.font == i && text.style == 0) {
-                            plainEdit { it.copy(font = i) }
-                            rebuild(build)
+                        chip(if (Pro.fontLocked(i) && !Pro.on) "$name  pro" else name, text.font == i && text.style == 0) {
+                            if (!Pro.fontLocked(i) || Pro.gate(this)) {
+                                plainEdit { it.copy(font = i) }
+                                rebuild(build)
+                            }
                         }
                     }))
                 }

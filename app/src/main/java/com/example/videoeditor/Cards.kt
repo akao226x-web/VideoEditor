@@ -18,6 +18,9 @@ class Card(
     var chosen = false
         set(value) { field = value; invalidate() }
 
+    /** A Pro item: shows a small "pro" badge until Pro is on. */
+    var pro = false
+
     private val dp = resources.displayMetrics.density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
@@ -40,6 +43,18 @@ class Card(
         art(canvas, side, phase, paint)
         canvas.restore()
 
+        if (pro && !Pro.on) {
+            paint.reset()
+            paint.isAntiAlias = true
+            paint.color = Color.rgb(255, 59, 92)
+            val pill = RectF(box.right - 25 * dp, box.top + 3 * dp, box.right - 3 * dp, box.top + 16 * dp)
+            canvas.drawRoundRect(pill, 6 * dp, 6 * dp, paint)
+            paint.color = Color.WHITE
+            paint.textSize = 9 * dp
+            paint.textAlign = Paint.Align.CENTER
+            paint.isFakeBoldText = true
+            canvas.drawText("pro", pill.centerX(), pill.bottom - 3.5f * dp, paint)
+        }
         paint.reset()
         paint.isAntiAlias = true
         if (chosen) {

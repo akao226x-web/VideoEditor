@@ -17,6 +17,8 @@ object UserMemory {
         return cache
     }
 
+    fun remember(n: String) = set(n)
+
     private fun set(n: String?) {
         cache = n
         loaded = true
