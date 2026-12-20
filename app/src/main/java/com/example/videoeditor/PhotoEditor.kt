@@ -1125,7 +1125,7 @@ class PhotoEditorActivity : AppCompatActivity() {
                 view.selectedId = copy.id
             },
             chip("جایگزین", false) {
-                if (sel.kind == PLayer.PHOTO) photoGallery.open { uri ->
+                if (sel.kind == PLayer.PHOTO) photoGallery.open { uris -> val uri = uris.first()
                     val bmp = runCatching { Media.picture(this, uri, 1024) }.getOrNull() ?: return@open
                     apply(state.copy(layers = state.layers.map { if (it.id == sel.id) it.copy(bitmap = bmp) else it }))
                 }
