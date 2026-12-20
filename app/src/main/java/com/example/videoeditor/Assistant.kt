@@ -144,7 +144,7 @@ object Lang {
 }
 
 object Assistant {
-    class Memory(var last: Knowledge? = null)
+    class Memory(var last: Knowledge? = null, var lesson: Lesson? = null, var step: Int = 0)
 
     private class Doc(val e: Knowledge) {
         val title = Lang.tokens(e.title).toSet()
@@ -176,7 +176,7 @@ object Assistant {
         else -> listOf("تو چه کارهایی بلدی؟", "چطور ویدیو را برش بدهم؟", "چطور بک‌گراند عکس را حذف کنم؟")
     }
 
-    private fun search(query: String, section: String): List<Pair<Knowledge, Double>> {
+    fun search(query: String, section: String): List<Pair<Knowledge, Double>> {
         val q = Lang.tokens(query)
         if (q.isEmpty()) return emptyList()
         val n = docs.size.toDouble()
@@ -257,13 +257,16 @@ object Assistant {
             h in 17..20 -> "سلام، عصر بخیر!"
             else -> "سلام، شب بخیر!"
         }
+        val nm = UserMemory.name()
+        val salamN = if (nm != null && salam.endsWith("!")) salam.dropLast(1) + " $nm!" else salam
         val feel = if (asksFeel) pick("من خوبم، ممنون که پرسیدی!", "عالی‌ام، مرسی که پرسیدی!", "خوبم و آماده‌ی کمک!") else ""
-        val text = listOf(salam, feel).filter { it.isNotEmpty() }.joinToString(" ") + "\n" + where(section) + "\n" + pick("چه کمکی از دستم برمی‌آید؟", "دنبال چه کاری می‌گردی؟", "بگو چه کاری می‌خواهی انجام بدهی.")
+        val text = listOf(salamN, feel).filter { it.isNotEmpty() }.joinToString(" ") + "\n" + where(section) + "\n" + pick("چه کمکی از دستم برمی‌آید؟", "دنبال چه کاری می‌گردی؟", "بگو چه کاری می‌خواهی انجام بدهی.")
         return Reply(text.trim(), starters(section), null)
     }
 
     fun reply(question: String, section: String, memory: Memory): Reply {
         val q = question.trim()
+        UserMemory.handle(q)?.let { return it }
         var rest = " " + Lang.normalize(q) + " "
         var hasGreet = false
         var asksFeel = false
@@ -289,6 +292,11 @@ object Assistant {
         val strong = best != null && best.second >= 0.12
         val words = Lang.normalize(q).split(' ').size
         val short = words <= 5
+
+        // Coach, personality and advisor (added on top of the knowledge engine)
+        Coach.handle(q, section, memory)?.let { return it }
+        Persona.handle(q, section, memory, strong)?.let { return it }
+        Advisor.handle(q, section)?.let { return it }
 
         // Small talk (only when the message is not clearly about a tool)
         if (!strong && short) {
