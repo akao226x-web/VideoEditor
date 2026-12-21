@@ -971,9 +971,82 @@ class MainActivity : AppCompatActivity() {
         if (::accountChip.isInitialized) accountChip.text = Accounts.current(this)?.name ?: "ساخت اکانت"
     }
 
+    private val aiHandle: (String) -> String? = { aiRun(it) }
+
     override fun onResume() {
         super.onResume()
         updateProUi()
+        AiBridge.control = aiHandle
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (AiBridge.control === aiHandle) AiBridge.control = null
+    }
+
+    /** What the assistant can do in the video editor. */
+    private fun aiRun(q: String): String? {
+        if (home.visibility == View.VISIBLE) return null
+        val n = Lang.normalize(q)
+        fun needVideo(): String? = if (project.clips.isEmpty()) "اول یک ویدیو اضافه کن، بعد این کار را انجام می‌دهم." else null
+        when {
+            Lang.has(q, "برگرد", "برگردون", "لغو کن", "undo") -> { undo(); return "یک مرحله برگشتم." }
+            Lang.has(q, "خروجی") -> { needVideo()?.let { return it }; export(); return "صفحه‌ی خروجی را باز کردم؛ کیفیت را انتخاب کن." }
+            Lang.has(q, "پخش کن", "پلی کن", "پخش بزن") -> { needVideo()?.let { return it }; togglePlay(); return "پخش را زدم." }
+            Lang.has(q, "برش بزن", "برش بده", "ببرش", "برش کن", "تکه کن") -> { needVideo()?.let { return it }; split(); return "در جای خط سفید برش زدم." }
+            Lang.has(q, "تشخیص ضرب") -> {
+                val sound = (selected?.let { project.find(it) } as? Sound) ?: project.sounds.firstOrNull() ?: return "اول یک آهنگ اضافه کن."
+                detectBeats(sound.id); return "ضرب آهنگ را تحلیل می‌کنم."
+            }
+            Lang.has(q, "ضبط صدا", "ضبط کن", "صدا ضبط") -> {
+                if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) voiceTools.recordDialog()
+                else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+                return "ضبط صدا را باز کردم."
+            }
+            Lang.has(q, "گوینده", "بخون", "صدای هوش") -> { needVideo()?.let { return it }; voiceTools.speakDialog(); return "گوینده را باز کردم؛ متن را بنویس و صدا را انتخاب کن." }
+            Lang.has(q, "شکلک", "ایموجی") -> {
+                needVideo()?.let { return it }
+                val e = AiBridge.emojiFor(q)
+                if (e == null) { voiceTools.emojiDialog { addEmoji(it) }; return "فهرست شکلک‌ها را باز کردم." }
+                addEmoji(e); return "شکلک $e را گذاشتم؛ با ◆ می‌توانی حرکتش بدهی."
+            }
+            Lang.has(q, "سرعت") -> {
+                needVideo()?.let { return it }
+                val v = AiBridge.number(q) ?: when {
+                    Lang.has(q, "سه برابر") -> 300
+                    Lang.has(q, "دو برابر", "تند", "سریع") -> 200
+                    Lang.has(q, "نصف", "آهسته", "کند", "اسلو") -> 50
+                    else -> return "سرعت چند درصد باشد؟ مثلاً بگو «سرعت 150»."
+                }
+                editClip { it.copy(speed = (v / 100f).coerceIn(0.25f, 3f)) }
+                return "سرعت کلیپ را روی ${v.coerceIn(25, 300)} درصد گذاشتم."
+            }
+            Lang.has(q, "تنظیم رنگ") -> { needVideo()?.let { return it }; adjustPanel(); return "تنظیم رنگ را باز کردم." }
+            Lang.has(q, "آهنگ") && Lang.has(q, "اضافه", "بذار", "بزار") -> { needVideo()?.let { return it }; musicPicker.launch(arrayOf("audio/*")); return "فهرست آهنگ‌ها را باز کردم." }
+            Lang.has(q, "لایه") -> { needVideo()?.let { return it }; layerPanel(); return "لایه‌ها را باز کردم." }
+            Lang.has(q, "افکت") || FX_NAMES.indices.any { n.contains(Lang.normalize(FX_NAMES[it])) && Lang.has(q, "بذار", "بزار", "بزن", "اضافه", "اعمال", "بگذار") } -> {
+                needVideo()?.let { return it }
+                val hit = FX_NAMES.indices.filter { n.contains(Lang.normalize(FX_NAMES[it])) || (FX_ALIASES[it]?.split(" ")?.let { a -> a.size > 1 && n.contains(a.joinToString(" ")) } == true) }
+                    .maxByOrNull { FX_NAMES[it].length }
+                    ?: return "کدام افکت؟ مثلاً بگو «افکت درخشش بذار» یا «افکت گلیچ بذار»."
+                if (hit in Pro.lockedFx && !Pro.on) { Pro.gate(this); return "این افکت مخصوص نسخه‌ی pro است." }
+                addFx(hit)
+                return "افکت «${FX_NAMES[hit]}» را روی بخش فعلی گذاشتم؛ شدتش را در پنل تنظیم کن."
+            }
+            Lang.has(q, "متن", "بنویس") -> {
+                needVideo()?.let { return it }
+                val t = AiBridge.textToWrite(q) ?: return "چه متنی بنویسم؟ مثلاً بگو «متن سلام بنویس»."
+                remember()
+                val (at, end) = newSpan()
+                val layer = withFollow(TextLayer(t, newId(), at, end, y = 0.82f - (project.texts.size % 6) * 0.12f)) as TextLayer
+                project = project.add(layer)
+                timeline.project = project
+                Store.save(this, project)
+                select(layer.id)
+                return "متن «$t» را روی ویدیو گذاشتم؛ برای استایل و فونت روی «✎ ویرایش متن» بزن."
+            }
+        }
+        return null
     }
 
     private fun firstFrame(project: Project): Bitmap? {

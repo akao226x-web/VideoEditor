@@ -1458,6 +1458,64 @@ class PhotoEditorActivity : AppCompatActivity() {
         openPanel("متن", PhotoView.Mode.LAYERS, build) { layerPanel = null }
     }
 
+    private val aiHandle: (String) -> String? = { aiRun(it) }
+
+    override fun onResume() {
+        super.onResume()
+        AiBridge.control = aiHandle
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (AiBridge.control === aiHandle) AiBridge.control = null
+    }
+
+    /** What the assistant can do in the photo editor. */
+    private fun aiRun(q: String): String? {
+        val n = Lang.normalize(q)
+        fun direct(change: (PState) -> PState) {
+            if (panelOpen) closePanel(true)
+            val old = state
+            apply(change(old))
+            commit(old)
+        }
+        when {
+            Lang.has(q, "ذخیره") -> { save(); return "عکس را ذخیره می‌کنم." }
+            Lang.has(q, "برگرد", "برگردون", "لغو کن") -> { undo(); return "یک مرحله برگشتم." }
+            Lang.has(q, "فیلتر") && PhotoFilters.specs.any { n.contains(Lang.normalize(it.name)) } -> {
+                val i = PhotoFilters.specs.indices.filter { n.contains(Lang.normalize(PhotoFilters.specs[it].name)) }.maxByOrNull { PhotoFilters.specs[it].name.length }!!
+                direct { it.copy(filter = i + 1) }
+                return "فیلتر «${PhotoFilters.specs[i].name}» را روی عکس گذاشتم."
+            }
+            Lang.has(q, "افکت") && effectNames.drop(1).any { n.contains(Lang.normalize(it)) } -> {
+                val i = effectNames.indices.drop(1).filter { n.contains(Lang.normalize(effectNames[it])) }.maxByOrNull { effectNames[it].length }!!
+                if (Pro.photoEffectLocked(i) && !Pro.on) { Pro.gate(this); return "این افکت مخصوص نسخه‌ی pro است." }
+                direct { it.copy(effect = i) }
+                return "افکت «${effectNames[i]}» را گذاشتم."
+            }
+            Lang.has(q, "متن", "بنویس") && Lang.has(q, "بنویس", "بذار", "بزار", "اضافه", "بگذار") -> {
+                val t = AiBridge.textToWrite(q) ?: return "چه متنی بنویسم؟ مثلاً بگو «متن سلام بنویس»."
+                if (panelOpen) closePanel(true)
+                val old = state
+                val text = TextLayer(t, nextId, 0, 1000, size = 80f, background = 0, color = Color.WHITE)
+                val layer = PLayer(nextId++, PLayer.TEXT, renderText(text), size = 0.6f, text = text)
+                apply(old.copy(layers = old.layers + layer))
+                commit(old)
+                return "متن «$t» را روی عکس گذاشتم؛ با «متن» می‌توانی استایل و فونتش را عوض کنی."
+            }
+            Lang.has(q, "افزودن عکس", "عکس اضافه", "عکس بذار", "عکس بزار") -> { if (!panelOpen) openAddPhoto(); return "گالری را باز کردم." }
+            Lang.has(q, "فیلتر", "افکت") -> { if (!panelOpen) openLook(); return "فیلتر و افکت را باز کردم." }
+            Lang.has(q, "روتوش") -> { if (!panelOpen) openRetouch(); return "روتوش را باز کردم." }
+            Lang.has(q, "حذف زمینه", "حذف بک") -> { if (!panelOpen && Pro.gate(this)) openRemoveBackground(); return "حذف زمینه را باز کردم." }
+            Lang.has(q, "شکل") -> { if (!panelOpen) openShapes(); return "شکل‌ها را باز کردم." }
+            Lang.has(q, "تنظیم") -> { if (!panelOpen) openAdjust(); return "تنظیم را باز کردم." }
+            Lang.has(q, "نقاشی") -> { if (!panelOpen) openDraw(); return "نقاشی را باز کردم." }
+            Lang.has(q, "لایه") -> { if (!panelOpen) openLayers(); return "لایه‌ها را باز کردم." }
+            Lang.has(q, "متن") -> { if (!panelOpen) openText(); return "بخش متن را باز کردم." }
+        }
+        return null
+    }
+
     private fun openAddPhoto() {
         lateinit var build: (LinearLayout) -> Unit
         build = { box ->

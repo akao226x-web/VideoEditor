@@ -299,6 +299,7 @@ object Assistant {
     fun reply(question: String, section: String, memory: Memory): Reply {
         val q = question.trim()
         UserMemory.handle(q)?.let { return it }
+        AiBridge.control?.let { run -> if (AiBridge.isCommand(q)) run(q)?.let { return Reply(it, starters(section), null) } }
         var rest = " " + Lang.normalize(q) + " "
         var hasGreet = false
         var asksFeel = false
