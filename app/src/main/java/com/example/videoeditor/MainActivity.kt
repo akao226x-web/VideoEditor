@@ -353,6 +353,17 @@ class MainActivity : AppCompatActivity() {
     return box
     }
 
+    /** A drawn shape goes on the video like a picture, so it can move, grow and fade with keyframes. */
+    private fun addShape(spec: ShapeSpec) {
+        if (currentIndex() == null) return
+        val bitmap = Shapes.render(spec, Shapes.SIDE)
+        val uri = Media.saveBitmap(this, bitmap) ?: return
+        val (at, end) = newSpan()
+        val overlay = withFollow(Overlay(newId(), uri, false, false, bitmap.width, bitmap.height, Long.MAX_VALUE, at, end, scale = 0.35f)) as Overlay
+        change(project.add(overlay))
+        select(overlay.id)
+    }
+
     private fun addEmoji(e: String) {
         if (currentIndex() == null) return
         val (at, end) = newSpan()
@@ -1728,7 +1739,7 @@ class MainActivity : AppCompatActivity() {
         tool(R.drawable.ic_layers, "لایه") { layerPanel() }
         tool(R.drawable.ic_swap, "انتقال") { moveVideoLane() }
         tool(R.drawable.ic_text, "متن") { if (currentIndex() != null) textDialog(null) }
-        tool(R.drawable.ic_emoji, "شکلک") { if (currentIndex() != null) voiceTools.emojiDialog { addEmoji(it) } }
+        tool(R.drawable.ic_sticker, "شکل") { if (currentIndex() != null) voiceTools.shapeDialog { addShape(it) } }
         tool(R.drawable.ic_mic, "ضبط") {
             if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) voiceTools.recordDialog()
             else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)

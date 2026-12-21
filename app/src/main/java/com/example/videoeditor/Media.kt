@@ -16,6 +16,13 @@ import kotlin.math.abs
 object Media {
     private fun folder(context: Context) = File(context.filesDir, "media").apply { mkdirs() }
 
+    /** Saves a drawn picture (a shape, say) among the project's media. */
+    fun saveBitmap(context: Context, bitmap: android.graphics.Bitmap): Uri? {
+        val file = File(folder(context), "s${System.currentTimeMillis()}.png")
+        val ok = runCatching { file.outputStream().use { bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) } }.isSuccess
+        return if (ok) Uri.fromFile(file) else null
+    }
+
     fun import(context: Context, uri: Uri): Uri? {
         val file = File(folder(context), "m${System.currentTimeMillis()}")
         val copied = runCatching {

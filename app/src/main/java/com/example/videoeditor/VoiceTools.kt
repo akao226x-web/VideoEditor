@@ -178,6 +178,70 @@ class VoiceTools(private val a: AppCompatActivity, private val onFile: (Uri) -> 
         }
     }
 
+    // ---------- shapes ----------
+
+    private val shapeColors = listOf(
+        0xFFFFFFFF, 0xFF111111, 0xFFFF3B5C, 0xFFFF9100, 0xFFFFD600, 0xFF00C853, 0xFF00B8D4, 0xFF2979FF, 0xFF8E5CFF, 0xFFFF4FA8
+    ).map { it.toInt() }
+
+    /** Picks a shape and how it looks, then hands it over as a [ShapeSpec]. */
+    fun shapeDialog(pick: (ShapeSpec) -> Unit) {
+        var color = shapeColors[8]
+        var mode = 0 // 0 filled, 1 outline only, 2 gradient
+        lateinit var dialog: AlertDialog
+        val box = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), dp(8), dp(14), dp(8)); layoutDirection = View.LAYOUT_DIRECTION_LTR }
+        val colorRow = LinearLayout(a)
+        val modeRow = LinearLayout(a)
+        val gridBox = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL }
+        fun spec(kind: Int) = ShapeSpec(
+            kind = kind, color = color, color2 = if (mode == 2) 0xFFFF3B5C.toInt() else color, gradient = mode == 2,
+            fill = mode != 1, outline = if (mode == 1) color else 0, outlineWidth = 0.08f, sides = if (kind == 3) 6 else 5
+        )
+        fun grid() {
+            gridBox.removeAllViews()
+            Shapes.names.indices.chunked(4).forEach { rowKinds ->
+                val row = LinearLayout(a)
+                rowKinds.forEach { k ->
+                    row.addView(android.widget.ImageView(a).apply {
+                        setImageBitmap(Shapes.render(spec(k), 140))
+                        setPadding(dp(8), dp(8), dp(8), dp(8))
+                        background = round(0xFF2A2236.toInt(), 12)
+                        setOnClickListener { dialog.dismiss(); pick(spec(k)) }
+                    }, LinearLayout.LayoutParams(0, dp(70), 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
+                }
+                repeat(4 - rowKinds.size) { row.addView(View(a), LinearLayout.LayoutParams(0, 1, 1f)) }
+                gridBox.addView(row)
+            }
+        }
+        fun colors() {
+            colorRow.removeAllViews()
+            shapeColors.forEach { col ->
+                colorRow.addView(View(a).apply {
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL; setColor(col)
+                        setStroke(dp(if (col == color) 3 else 1), if (col == color) 0xFFC9A6FF.toInt() else 0x55FFFFFF)
+                    }
+                    setOnClickListener { color = col; colors(); grid() }
+                }, LinearLayout.LayoutParams(0, dp(28), 1f).apply { setMargins(dp(3), dp(4), dp(3), dp(4)) })
+            }
+        }
+        fun modes() {
+            modeRow.removeAllViews()
+            listOf("پر", "توخالی", "گرادیان").forEachIndexed { i, name ->
+                modeRow.addView(TextView(a).apply {
+                    text = name; textSize = 13f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
+                    background = round(if (mode == i) 0xFF5B3BA8.toInt() else 0xFF2A2236.toInt(), 16)
+                    setPadding(dp(10), dp(7), dp(10), dp(7))
+                    setOnClickListener { mode = i; modes(); grid() }
+                }, LinearLayout.LayoutParams(0, -2, 1f).apply { setMargins(dp(3), dp(4), dp(3), dp(4)) })
+            }
+        }
+        colors(); modes(); grid()
+        box.addView(colorRow); box.addView(modeRow); box.addView(gridBox)
+        dialog = AlertDialog.Builder(a).setTitle("شکل‌ها").setView(ScrollView(a).apply { addView(box) })
+            .setNegativeButton("بستن", null).show()
+    }
+
     // ---------- emoji ----------
 
     private val emojis = ("😀 😁 😂 🤣 😍 😘 😎 🤩 🥳 😭 😡 🥶 🤯 😱 🤔 🙄 😴 🤗 😈 👻 💀 👽 🤖 🙈 " +
