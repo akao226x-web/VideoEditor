@@ -30,7 +30,12 @@ data class PLayer(
     val ref: Int = 0,
     val text: TextLayer? = null,
     val hidden: Boolean = false,
-    val locked: Boolean = false
+    val locked: Boolean = false,
+    val filter: Int = 0,
+    val filterAmount: Float = 1f,
+    val bright: Float = 0f,
+    val contrast: Float = 0f,
+    val sat: Float = 0f
 ) {
     companion object {
         const val SHAPE = 0
@@ -530,10 +535,22 @@ object PhotoPainter {
             canvas.rotate(l.rotation)
             if (l.flip) canvas.scale(-1f, 1f)
             paint.alpha = (255 * l.alpha).toInt()
+            paint.colorFilter = layerFilter(l)
             canvas.drawBitmap(l.bitmap, null, RectF(-w / 2, -h / 2, w / 2, h / 2), paint)
             paint.alpha = 255
+            paint.colorFilter = null
             canvas.restore()
         }
+    }
+
+    fun layerFilter(l: PLayer): android.graphics.ColorFilter? {
+        if (l.filter == 0 && l.bright == 0f && l.contrast == 0f && l.sat == 0f) return null
+        val m = PhotoFilters.matrix(l.filter, l.filterAmount)
+        m.postConcat(ColorMatrix().apply { setSaturation(1f + l.sat) })
+        val c = 1f + l.contrast
+        val t = 255f * l.bright + 128f * (1f - c)
+        m.postConcat(ColorMatrix(floatArrayOf(c, 0f, 0f, 0f, t, 0f, c, 0f, 0f, t, 0f, 0f, c, 0f, t, 0f, 0f, 0f, 1f, 0f)))
+        return android.graphics.ColorMatrixColorFilter(m)
     }
 
     fun drawStroke(canvas: Canvas, s: Stroke, cw: Float, ch: Float) {

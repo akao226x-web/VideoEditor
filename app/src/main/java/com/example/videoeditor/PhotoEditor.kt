@@ -170,6 +170,7 @@ class PhotoView(context: Context) : View(context) {
             k = fit * zoom
             val mx = l.cw * k / 2
             val my = l.ch * k / 2
+            if (zoom <= 1.001f) { panX = 0f; panY = 0f }
             panX = panX.coerceIn(-mx, mx)
             panY = panY.coerceIn(-my, my)
             ox = (width - l.cw * k) / 2 + panX
@@ -300,7 +301,7 @@ class PhotoView(context: Context) : View(context) {
             Mode.LAYERS -> layerTouch(e, st)
             Mode.DRAW, Mode.RETOUCH -> brushTouch(e)
             Mode.CROP -> cropTouch(e, st)
-            else -> false
+            else -> true
         }
     }
 
@@ -514,6 +515,17 @@ class PhotoEditorActivity : AppCompatActivity() {
     private var addingPhoto = false
 
     private val photoGallery = GalleryPicker(this)
+    private val voiceTools by lazy { VoiceTools(this) { } }
+
+    private fun addEmoji(e: String) {
+        if (panelOpen) closePanel(true)
+        val old = state
+        val text = TextLayer(e, nextId, 0, 1000, size = 160f, background = 0)
+        val layer = PLayer(nextId++, PLayer.TEXT, renderText(text), size = 0.4f, text = text)
+        apply(old.copy(layers = old.layers + layer))
+        commit(old)
+        view.selectedId = layer.id
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -721,6 +733,7 @@ class PhotoEditorActivity : AppCompatActivity() {
             Tool(R.drawable.ic_cutout, "حذف زمینه") { if (Pro.gate(this)) openRemoveBackground() },
             Tool(R.drawable.ic_sticker, "شکل‌ها") { openShapes() },
             Tool(R.drawable.ic_text, "متن") { openText() },
+            Tool(R.drawable.ic_emoji, "شکلک") { voiceTools.emojiDialog { addEmoji(it) } },
             Tool(R.drawable.ic_photo, "افزودن عکس") { openAddPhoto() },
             Tool(R.drawable.ic_adjust, "تنظیم") { openAdjust() },
             Tool(R.drawable.ic_draw, "نقاشی") { openDraw() }
@@ -1115,9 +1128,27 @@ class PhotoEditorActivity : AppCompatActivity() {
 
     private fun selectedLayer() = state.layers.find { it.id == view.selectedId }
 
+    private var layerTab = 0
+
     private fun layerActions(box: LinearLayout) {
         val sel = selectedLayer() ?: return
-        box.addView(label("لایه انتخاب‌شده"))
+        box.addView(strip(listOf("کنترل", "فیلتر", "رنگ").mapIndexed { i, name ->
+            chip(name, layerTab == i) { layerTab = i; layerPanel?.invoke() }
+        }))
+        fun edit(change: (PLayer) -> PLayer) = apply(state.copy(layers = state.layers.map { if (it.id == sel.id) change(it) else it }))
+        if (layerTab == 1) {
+            box.addView(strip((0..PhotoFilters.specs.size).map { i ->
+                chip(if (i == 0) "بدون" else PhotoFilters.specs[i - 1].name, sel.filter == i) { edit { it.copy(filter = i) }; layerPanel?.invoke() }
+            }))
+            if (sel.filter != 0) box.addView(slider("میزان فیلتر", (sel.filterAmount * 100).roundToInt()) { v -> edit { it.copy(filterAmount = v / 100f) } })
+            return
+        }
+        if (layerTab == 2) {
+            box.addView(slider("روشنایی", (sel.bright * 100).roundToInt(), -50, 50) { v -> edit { it.copy(bright = v / 100f) } })
+            box.addView(slider("کنتراست", (sel.contrast * 100).roundToInt(), -50, 100) { v -> edit { it.copy(contrast = v / 100f) } })
+            box.addView(slider("اشباع", (sel.sat * 100).roundToInt(), -100, 100) { v -> edit { it.copy(sat = v / 100f) } })
+            return
+        }
         box.addView(strip(listOf(
             chip("تکثیر", false) {
                 val copy = sel.copy(id = nextId++, x = (sel.x + 0.05f).coerceAtMost(1f), y = (sel.y + 0.05f).coerceAtMost(1f))
@@ -1203,7 +1234,7 @@ class PhotoEditorActivity : AppCompatActivity() {
                 }, FrameLayout.LayoutParams(dp(30), dp(30), Gravity.TOP or Gravity.RIGHT))
                 list.addView(cell, LinearLayout.LayoutParams(dp(84), dp(84)).apply { bottomMargin = dp(5) })
             }
-            val bg = FrameLayout(this).apply { background = rounded(0xFF2C2C2E.toInt(), 12); setPadding(dp(3), dp(3), dp(3), dp(3)) }
+            val bg = FrameLayout(this).apply { background = rounded(0xFF2C2C2E.toInt(), 12); setPadding(dp(3), dp(3), dp(3), dp(3)); setOnClickListener { if (panelOpen) closePanel(true); hideLayersOverlay(); openLook() } }
             bg.addView(ImageView(this).apply { setImageBitmap(state.base); scaleType = ImageView.ScaleType.CENTER_CROP }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             bg.addView(TextView(this).apply {
                 text = "پس‌زمینه"; textSize = 10f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
