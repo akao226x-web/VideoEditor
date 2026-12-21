@@ -27,6 +27,8 @@ object TextStyles {
         val padY: Float,
         /** More room at the sides as a share of the text width, for shapes that grow with the text. */
         val padWidth: Float = 0f,
+        /** A look that moves by itself: it is drawn again for every moment of the video. */
+        val live: Boolean = false,
         val draw: Scene.() -> Unit
     )
 
@@ -58,6 +60,8 @@ object TextStyles {
         val cx: Float get() = b.centerX()
         val cy: Float get() = b.centerY()
         val rnd = java.util.Random(seed)
+        /** Milliseconds since the text appeared; only the moving looks use it. */
+        var t: Long = 0L
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
 
         private fun fresh(): Paint {
@@ -215,7 +219,7 @@ object TextStyles {
         stroke(s * 0.035f, core)
     }
 
-    val styles: List<Style> by lazy { base + MoreStyles.all }
+    val styles: List<Style> by lazy { base + MoreStyles.all + DecorStyles.all + LiveStyles.all }
 
     private val base: List<Style> = listOf(
         // 1
@@ -755,6 +759,8 @@ object TextStyles {
         }
     )
 
+    fun isLive(layer: TextLayer): Boolean = layer.style > 0 && styles[(layer.style - 1).coerceIn(0, styles.size - 1)].live
+
     private fun style(layer: TextLayer): Style = styles[(layer.style - 1).coerceIn(0, styles.size - 1)]
 
     val names: List<String> get() = styles.map { it.name }
@@ -771,7 +777,7 @@ object TextStyles {
     )
 
     /** The text in the look of its style, drawn once for the preview and the exported video. */
-    fun render(context: Context, layer: TextLayer, frameWidth: Int): Bitmap {
+    fun render(context: Context, layer: TextLayer, frameWidth: Int, timeMs: Long = 0L): Bitmap {
         val look = style(layer)
         val size = layer.size
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -806,7 +812,7 @@ object TextStyles {
         val canvas = Canvas(bitmap)
         canvas.translate(padX, padY)
         val whole = RectF(-padX, -padY, bitmap.width - padX, bitmap.height - padY)
-        look.draw(Scene(canvas, path, box, size, whole, layer.content.hashCode().toLong()))
+        look.draw(Scene(canvas, path, box, size, whole, layer.content.hashCode().toLong()).also { it.t = timeMs })
         return bitmap
     }
 }

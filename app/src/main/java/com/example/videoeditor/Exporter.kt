@@ -57,6 +57,7 @@ class Exporter(private val context: Context, private val project: Project, short
     val frameSize: Pair<Int, Int> get() = size
     private val retrievers = HashMap<Long, MediaMetadataRetriever>()
     private val textPictures = HashMap<Pair<Long, String>, Bitmap>()
+    private val livePictures = HashMap<Long, Pair<Long, Bitmap>>()
     private val stillPictures = HashMap<Long, Bitmap>()
     private val empty = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
 
@@ -324,7 +325,16 @@ class Exporter(private val context: Context, private val project: Project, short
         project.texts.filter { inRange(it) }.forEach { text ->
             layers += layer(text, from) { time ->
                 val shown = TextMotion.shown(text, time)
-                textPictures.getOrPut(text.id to shown) {
+                if (TextStyles.isLive(text)) {
+                    val step = time / 80
+                    val last = livePictures[text.id]
+                    if (last != null && last.first == step) last.second else {
+                        val grow = width.toFloat() / project.canvasSize().first
+                        val made = TextRender.bitmap(context, text.copy(content = shown, size = text.size * grow), width, time)
+                        livePictures[text.id] = step to made
+                        made
+                    }
+                } else textPictures.getOrPut(text.id to shown) {
                     val grow = width.toFloat() / project.canvasSize().first
                     TextRender.bitmap(context, text.copy(content = shown, size = text.size * grow), width)
                 }

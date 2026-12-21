@@ -272,6 +272,7 @@ class MainActivity : AppCompatActivity() {
     private val micPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) voiceTools.recordDialog() }
 
+    private val templateExec = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val templateAnimators = ArrayList<android.animation.ValueAnimator>()
     private val templateBase = TextLayer("متن", 0, 0, 1000, size = 52f)
 
@@ -289,68 +290,41 @@ class MainActivity : AppCompatActivity() {
             background = rounded(0xFF1C1428.toInt(), 14)
             setPadding(dp(6), dp(6), dp(6), dp(8))
         }
-        val stage = FrameLayout(this).apply { background = rounded(0xFF0D0916.toInt(), 10); clipChildren = true }
-        val picture = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER; setPadding(dp(8), dp(8), dp(8), dp(8)) }
-        stage.addView(picture, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        box.addView(stage, LinearLayout.LayoutParams(MATCH_PARENT, dp(96)))
+        val picture = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            background = rounded(0xFF0D0916.toInt(), 10)
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+        }
+        box.addView(picture, LinearLayout.LayoutParams(MATCH_PARENT, dp(96)))
         box.addView(TextView(this).apply {
             text = if (locked) android.text.SpannableString("${t.name}  pro").apply {
                 setSpan(android.text.style.ForegroundColorSpan(0xFFFF3B5C.toInt()), t.name.length + 2, length, 0)
             } else t.name
-            setTextColor(Color.WHITE); textSize = 13f; gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0)
+            setTextColor(Color.WHITE); textSize = 12f; gravity = Gravity.CENTER; maxLines = 2; setPadding(0, dp(6), 0, 0)
         })
-        box.addView(TextView(this).apply {
-            text = Templates.describe(t); setTextColor(0xFFB9AED0.toInt()); textSize = 10f; gravity = Gravity.CENTER; maxLines = 1
-        })
-        Thread {
-            val bmp = runCatching { TextRender.bitmap(this, TextStyles.apply(templateBase.copy(content = t.text), t.style), 360) }.getOrNull()
-            runOnUiThread { if (bmp != null) picture.setImageBitmap(bmp) }
-        }.start()
-        val anim = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 2600; repeatCount = android.animation.ValueAnimator.INFINITE
+        // Twelve real frames of the template, drawn once and played in a loop
+        val frames = ArrayList<Bitmap>()
+        templateExec.execute {
+            val look = TextStyles.apply(templateBase.copy(content = t.text), t.style)
+            for (i in 0 until 12) {
+                val frame = runCatching { TextRender.bitmap(this, look, 300, i * 250L) }.getOrNull() ?: break
+                synchronized(frames) { frames.add(frame) }
+                if (i == 0) runOnUiThread { picture.setImageBitmap(frame) }
+            }
+        }
+        templateAnimators.add(android.animation.ValueAnimator.ofInt(0, 11).apply {
+            duration = 3000; repeatCount = android.animation.ValueAnimator.INFINITE; interpolator = android.view.animation.LinearInterpolator()
             addUpdateListener { a ->
-                val p = a.animatedValue as Float
-                val w = stage.width.toFloat().coerceAtLeast(1f)
-                val h = stage.height.toFloat().coerceAtLeast(1f)
-                var tx = 0f; var ty = 0f; var sc = 1f; var rot = 0f; var al = 1f
-                val enter = (p / 0.22f).coerceIn(0f, 1f)
-                val rest = (p - 0.22f).coerceAtLeast(0f) / 0.78f
-                val out = ((p - 0.88f) / 0.12f).coerceIn(0f, 1f)
-                val inv = 1f - enter
-                when (t.animIn) {
-                    1 -> al = enter
-                    2 -> ty = h * inv; 3 -> ty = -h * inv; 4 -> tx = -w * inv; 5 -> tx = w * inv
-                    6, 9 -> { sc = 0.2f + 0.8f * enter; al = enter }
-                    7, 11, 12, 10 -> sc = if (enter < 1f) (enter * 1.25f).coerceAtMost(1.15f) else 1f
-                    8, 15, 14 -> { rot = 360f * inv; al = enter }
-                    13 -> ty = -h * inv * inv
-                    16, 17, 18, 19 -> { al = if (enter < 1f && (p * 40).toInt() % 2 == 0) 0.2f else 1f; tx = if (enter < 1f) (if ((p * 60).toInt() % 2 == 0) -6f else 6f) * dp(1).toFloat() else 0f }
-                }
-                val phase = rest * 2 * Math.PI.toFloat() * 3
-                if (enter >= 1f) when (t.motion) {
-                    2, 10 -> sc *= 1f + 0.12f * (0.5f + 0.5f * kotlin.math.sin(phase))
-                    3 -> ty += kotlin.math.sin(phase) * dp(8)
-                    4, 9, 15 -> tx += kotlin.math.sin(phase * 6) * dp(3)
-                    5, 13 -> al *= if (kotlin.math.sin(phase * 2) > 0f) 1f else 0.25f
-                    6 -> rot += kotlin.math.sin(phase) * 8f
-                    7 -> rot += rest * 360f * 3
-                    8 -> ty -= kotlin.math.abs(kotlin.math.sin(phase)) * dp(12)
-                    11 -> sc *= 1f + 0.18f * kotlin.math.sin(phase * 2) * (1f - rest)
-                    12 -> { tx += kotlin.math.cos(phase) * dp(10); ty += kotlin.math.sin(phase) * dp(8) }
-                    1, 14 -> al *= (0.4f + 0.6f * (rest * 3 % 1f))
-                }
-                if (out > 0f) al *= 1f - out
-                picture.translationX = tx; picture.translationY = ty
-                picture.scaleX = sc; picture.scaleY = sc; picture.rotation = rot; picture.alpha = al.coerceIn(0f, 1f)
+                val shown = synchronized(frames) { frames.getOrNull(a.animatedValue as Int) }
+                if (shown != null) picture.setImageBitmap(shown)
             }
             start()
-        }
-        templateAnimators.add(anim)
+        })
         box.setOnClickListener {
-        if (locked && !Pro.gate(this)) return@setOnClickListener
-        pick()
-    }
-    return box
+            if (locked && !Pro.gate(this)) return@setOnClickListener
+            pick()
+        }
+        return box
     }
 
     /** A drawn shape goes on the video like a picture, so it can move, grow and fade with keyframes. */
@@ -3355,7 +3329,7 @@ class MainActivity : AppCompatActivity() {
         when (textTab) {
             0 -> grid(
                 listOf(textTile(null, "بدون", layer.style == 0, none = true, height = 72) { editText { TextStyles.plain(it) }; textTabs(id) }) +
-                    TextStyles.styles.mapIndexed { i, look ->
+                    TextStyles.styles.withIndex().filter { !it.value.live }.map { (i, look) ->
                         textTile(sample("style$i", TextStyles.apply(base, i)), look.name, layer.style == i + 1, height = 72, locked = Pro.styleLocked(i)) {
                             if (Pro.styleLocked(i) && !Pro.gate(this)) return@textTile
                             editText { TextStyles.apply(it, i) }
@@ -3377,7 +3351,7 @@ class MainActivity : AppCompatActivity() {
                 val row = LinearLayout(this)
                 pair.forEach { t ->
                     row.addView(templateTile(t) {
-                        editText { TextStyles.apply(it, t.style).copy(animIn = t.animIn, animOut = t.animOut, motion = t.motion) }
+                        editText { TextStyles.apply(it, t.style) }
                         textTabs(id)
                     }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
                 }
@@ -4819,10 +4793,10 @@ class MainActivity : AppCompatActivity() {
                     keys = emptyList(), motion = 0, motionPower = 0f, motionSpeed = 0f,
                     follow = emptyList(), followDx = 0f, followDy = 0f,
                     inMs = 0, inPower = 0f, outMs = 0, outPower = 0f
-                ) to outWidth
+                ).let { if (TextStyles.isLive(item)) it.copy(atMs = (positionMs - item.atMs) / 80) else it } to outWidth
                 if (drawn != holder.drawn) {
                     holder.drawn = drawn
-                    view.setImageBitmap(TextRender.bitmap(this, item.copy(content = shown), outWidth))
+                    view.setImageBitmap(TextRender.bitmap(this, item.copy(content = shown), outWidth, (positionMs - item.atMs).coerceAtLeast(0)))
                 }
                 val bitmap: Bitmap = (view.drawable as BitmapDrawable).bitmap
                 w = (bitmap.width * scale).toInt()

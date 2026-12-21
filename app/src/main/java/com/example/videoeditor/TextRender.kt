@@ -24,8 +24,8 @@ object TextRender {
         Typeface.createFromAsset(context.assets, "fonts/${fonts[font].first}.ttf")
     }
 
-    fun bitmap(context: Context, layer: TextLayer, frameWidth: Int): Bitmap {
-        if (layer.style > 0) return TextStyles.render(context, layer, frameWidth)
+    fun bitmap(context: Context, layer: TextLayer, frameWidth: Int, timeMs: Long = 0L): Bitmap {
+        if (layer.style > 0) return TextStyles.render(context, layer, frameWidth, timeMs)
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = typeface(context, layer.font)
             textSize = layer.size

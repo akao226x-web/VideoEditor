@@ -1473,7 +1473,7 @@ class PhotoEditorActivity : AppCompatActivity() {
                     0 -> grid(listOf(tile(null, "بدون", text.style == 0) {
                         updateText { TextStyles.plain(it) }
                         rebuild(build)
-                    }) + TextStyles.styles.mapIndexed { i, look ->
+                    }) + TextStyles.styles.withIndex().filter { !it.value.live }.map { (i, look) ->
                         tile(textSamples.getOrPut("style$i") { TextRender.bitmap(this, TextStyles.apply(base, i), 360) },
                             look.name, text.style == i + 1, Pro.styleLocked(i)) {
                             if (!Pro.styleLocked(i) || Pro.gate(this)) {
