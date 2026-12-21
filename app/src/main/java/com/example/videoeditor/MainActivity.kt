@@ -272,110 +272,85 @@ class MainActivity : AppCompatActivity() {
     private val micPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) voiceTools.recordDialog() }
 
-    /** Moving text looks; each tile plays a small preview of how the text comes in and moves. */
-    private fun templateDialog() {
-        val dialog = Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar)
-        val page = LinearLayout(this).apply {
+    private val templateAnimators = ArrayList<android.animation.ValueAnimator>()
+    private val templateBase = TextLayer("متن", 0, 0, 1000, size = 52f)
+
+    private fun stopTemplates() {
+        templateAnimators.forEach { it.cancel() }
+        templateAnimators.clear()
+    }
+
+    /** One moving text look; its tile plays a small preview of how the text comes in and moves. */
+    private fun templateTile(t: Templates.T, pick: () -> Unit): View {
+        val locked = Pro.styleLocked(t.style) && !Pro.on
+        val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            layoutDirection = View.LAYOUT_DIRECTION_RTL
-            setBackgroundColor(INK)
-            setPadding(dp(12), dp(10), dp(12), dp(10))
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = rounded(0xFF1C1428.toInt(), 14)
+            setPadding(dp(6), dp(6), dp(6), dp(8))
         }
-        val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        head.addView(TextView(this).apply { text = "تمپلیت"; setTextColor(Color.WHITE); textSize = 20f },
-            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        head.addView(button("بستن") { dialog.dismiss() })
-        page.addView(head)
-        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val animators = ArrayList<android.animation.ValueAnimator>()
-        val base = TextLayer("متن", 0, 0, 1000, size = 52f)
-        fun tile(t: Templates.T): View {
-            val locked = Pro.styleLocked(t.style) && !Pro.on
-            val box = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_HORIZONTAL
-                background = rounded(0xFF1C1428.toInt(), 14)
-                setPadding(dp(6), dp(6), dp(6), dp(8))
-            }
-            val stage = FrameLayout(this).apply { background = rounded(0xFF0D0916.toInt(), 10); clipChildren = true }
-            val picture = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER; setPadding(dp(8), dp(8), dp(8), dp(8)) }
-            stage.addView(picture, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-            box.addView(stage, LinearLayout.LayoutParams(MATCH_PARENT, dp(96)))
-            box.addView(TextView(this).apply {
-                text = if (locked) android.text.SpannableString("${t.name}  pro").apply {
-                    setSpan(android.text.style.ForegroundColorSpan(0xFFFF3B5C.toInt()), t.name.length + 2, length, 0)
-                } else t.name
-                setTextColor(Color.WHITE); textSize = 13f; gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0)
-            })
-            box.addView(TextView(this).apply {
-                text = Templates.describe(t); setTextColor(0xFFB9AED0.toInt()); textSize = 10f; gravity = Gravity.CENTER; maxLines = 1
-            })
-            Thread {
-                val bmp = runCatching { TextRender.bitmap(this, TextStyles.apply(base.copy(content = t.text), t.style), 360) }.getOrNull()
-                runOnUiThread { if (bmp != null) picture.setImageBitmap(bmp) }
-            }.start()
-            val anim = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
-                duration = 2600; repeatCount = android.animation.ValueAnimator.INFINITE
-                addUpdateListener { a ->
-                    val p = a.animatedValue as Float
-                    val w = stage.width.toFloat().coerceAtLeast(1f)
-                    val h = stage.height.toFloat().coerceAtLeast(1f)
-                    var tx = 0f; var ty = 0f; var sc = 1f; var rot = 0f; var al = 1f
-                    val enter = (p / 0.22f).coerceIn(0f, 1f)
-                    val rest = (p - 0.22f).coerceAtLeast(0f) / 0.78f
-                    val out = ((p - 0.88f) / 0.12f).coerceIn(0f, 1f)
-                    val inv = 1f - enter
-                    when (t.animIn) {
-                        1 -> al = enter
-                        2 -> ty = h * inv; 3 -> ty = -h * inv; 4 -> tx = -w * inv; 5 -> tx = w * inv
-                        6, 9 -> { sc = 0.2f + 0.8f * enter; al = enter }
-                        7, 11, 12, 10 -> sc = if (enter < 1f) (enter * 1.25f).coerceAtMost(1.15f) else 1f
-                        8, 15, 14 -> { rot = 360f * inv; al = enter }
-                        13 -> ty = -h * inv * inv
-                        16, 17, 18, 19 -> { al = if (enter < 1f && (p * 40).toInt() % 2 == 0) 0.2f else 1f; tx = if (enter < 1f) (if ((p * 60).toInt() % 2 == 0) -6f else 6f) * dp(1).toFloat() else 0f }
-                    }
-                    val phase = rest * 2 * Math.PI.toFloat() * 3
-                    if (enter >= 1f) when (t.motion) {
-                        2, 10 -> sc *= 1f + 0.12f * (0.5f + 0.5f * kotlin.math.sin(phase))
-                        3 -> ty += kotlin.math.sin(phase) * dp(8)
-                        4, 9, 15 -> tx += kotlin.math.sin(phase * 6) * dp(3)
-                        5, 13 -> al *= if (kotlin.math.sin(phase * 2) > 0f) 1f else 0.25f
-                        6 -> rot += kotlin.math.sin(phase) * 8f
-                        7 -> rot += rest * 360f * 3
-                        8 -> ty -= kotlin.math.abs(kotlin.math.sin(phase)) * dp(12)
-                        11 -> sc *= 1f + 0.18f * kotlin.math.sin(phase * 2) * (1f - rest)
-                        12 -> { tx += kotlin.math.cos(phase) * dp(10); ty += kotlin.math.sin(phase) * dp(8) }
-                        1, 14 -> al *= (0.4f + 0.6f * (rest * 3 % 1f))
-                    }
-                    if (out > 0f) al *= 1f - out
-                    picture.translationX = tx; picture.translationY = ty
-                    picture.scaleX = sc; picture.scaleY = sc; picture.rotation = rot; picture.alpha = al.coerceIn(0f, 1f)
+        val stage = FrameLayout(this).apply { background = rounded(0xFF0D0916.toInt(), 10); clipChildren = true }
+        val picture = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER; setPadding(dp(8), dp(8), dp(8), dp(8)) }
+        stage.addView(picture, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        box.addView(stage, LinearLayout.LayoutParams(MATCH_PARENT, dp(96)))
+        box.addView(TextView(this).apply {
+            text = if (locked) android.text.SpannableString("${t.name}  pro").apply {
+                setSpan(android.text.style.ForegroundColorSpan(0xFFFF3B5C.toInt()), t.name.length + 2, length, 0)
+            } else t.name
+            setTextColor(Color.WHITE); textSize = 13f; gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0)
+        })
+        box.addView(TextView(this).apply {
+            text = Templates.describe(t); setTextColor(0xFFB9AED0.toInt()); textSize = 10f; gravity = Gravity.CENTER; maxLines = 1
+        })
+        Thread {
+            val bmp = runCatching { TextRender.bitmap(this, TextStyles.apply(templateBase.copy(content = t.text), t.style), 360) }.getOrNull()
+            runOnUiThread { if (bmp != null) picture.setImageBitmap(bmp) }
+        }.start()
+        val anim = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 2600; repeatCount = android.animation.ValueAnimator.INFINITE
+            addUpdateListener { a ->
+                val p = a.animatedValue as Float
+                val w = stage.width.toFloat().coerceAtLeast(1f)
+                val h = stage.height.toFloat().coerceAtLeast(1f)
+                var tx = 0f; var ty = 0f; var sc = 1f; var rot = 0f; var al = 1f
+                val enter = (p / 0.22f).coerceIn(0f, 1f)
+                val rest = (p - 0.22f).coerceAtLeast(0f) / 0.78f
+                val out = ((p - 0.88f) / 0.12f).coerceIn(0f, 1f)
+                val inv = 1f - enter
+                when (t.animIn) {
+                    1 -> al = enter
+                    2 -> ty = h * inv; 3 -> ty = -h * inv; 4 -> tx = -w * inv; 5 -> tx = w * inv
+                    6, 9 -> { sc = 0.2f + 0.8f * enter; al = enter }
+                    7, 11, 12, 10 -> sc = if (enter < 1f) (enter * 1.25f).coerceAtMost(1.15f) else 1f
+                    8, 15, 14 -> { rot = 360f * inv; al = enter }
+                    13 -> ty = -h * inv * inv
+                    16, 17, 18, 19 -> { al = if (enter < 1f && (p * 40).toInt() % 2 == 0) 0.2f else 1f; tx = if (enter < 1f) (if ((p * 60).toInt() % 2 == 0) -6f else 6f) * dp(1).toFloat() else 0f }
                 }
-                start()
+                val phase = rest * 2 * Math.PI.toFloat() * 3
+                if (enter >= 1f) when (t.motion) {
+                    2, 10 -> sc *= 1f + 0.12f * (0.5f + 0.5f * kotlin.math.sin(phase))
+                    3 -> ty += kotlin.math.sin(phase) * dp(8)
+                    4, 9, 15 -> tx += kotlin.math.sin(phase * 6) * dp(3)
+                    5, 13 -> al *= if (kotlin.math.sin(phase * 2) > 0f) 1f else 0.25f
+                    6 -> rot += kotlin.math.sin(phase) * 8f
+                    7 -> rot += rest * 360f * 3
+                    8 -> ty -= kotlin.math.abs(kotlin.math.sin(phase)) * dp(12)
+                    11 -> sc *= 1f + 0.18f * kotlin.math.sin(phase * 2) * (1f - rest)
+                    12 -> { tx += kotlin.math.cos(phase) * dp(10); ty += kotlin.math.sin(phase) * dp(8) }
+                    1, 14 -> al *= (0.4f + 0.6f * (rest * 3 % 1f))
+                }
+                if (out > 0f) al *= 1f - out
+                picture.translationX = tx; picture.translationY = ty
+                picture.scaleX = sc; picture.scaleY = sc; picture.rotation = rot; picture.alpha = al.coerceIn(0f, 1f)
             }
-            animators.add(anim)
-            box.setOnClickListener {
-                if (locked && !Pro.gate(this)) return@setOnClickListener
-                dialog.dismiss()
-                val (at, end) = newSpan()
-                val made = TextStyles.apply(
-                    TextLayer(t.text, newId(), at, end, y = 0.5f, size = 56f, animIn = t.animIn, animOut = t.animOut, motion = t.motion), t.style
-                )
-                change(project.add(withFollow(made) as TextLayer))
-                textPanel(made.id)
-            }
-            return box
+            start()
         }
-        Templates.all.chunked(2).forEach { pair ->
-            val row = LinearLayout(this)
-            pair.forEach { row.addView(tile(it), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) }) }
-            if (pair.size == 1) row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-            list.addView(row)
-        }
-        page.addView(android.widget.ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-        dialog.setContentView(page)
-        dialog.setOnDismissListener { animators.forEach { it.cancel() } }
-        dialog.show()
+        templateAnimators.add(anim)
+        box.setOnClickListener {
+        if (locked && !Pro.gate(this)) return@setOnClickListener
+        pick()
+    }
+    return box
     }
 
     private fun addEmoji(e: String) {
@@ -1753,7 +1728,6 @@ class MainActivity : AppCompatActivity() {
         tool(R.drawable.ic_layers, "لایه") { layerPanel() }
         tool(R.drawable.ic_swap, "انتقال") { moveVideoLane() }
         tool(R.drawable.ic_text, "متن") { if (currentIndex() != null) textDialog(null) }
-        tool(R.drawable.ic_template, "تمپلیت") { if (currentIndex() != null) templateDialog() }
         tool(R.drawable.ic_emoji, "شکلک") { if (currentIndex() != null) voiceTools.emojiDialog { addEmoji(it) } }
         tool(R.drawable.ic_mic, "ضبط") {
             if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) voiceTools.recordDialog()
@@ -2110,6 +2084,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun closePanel() {
+        stopTemplates()
         timeline.visibility = View.VISIBLE
         layerPanelOpen = false
         if (multiMode) {
@@ -3319,6 +3294,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun textTabs(id: Long) {
+        stopTemplates()
         val layer = project.texts.find { it.id == id } ?: return
         openPanel(dp(400), 0.5f)
         // The timeline is not needed while the look is set, so the picture gets the room
@@ -3386,6 +3362,17 @@ class MainActivity : AppCompatActivity() {
                 },
                 3
             )
+            4 -> Templates.all.chunked(2).forEach { pair ->
+                val row = LinearLayout(this)
+                pair.forEach { t ->
+                    row.addView(templateTile(t) {
+                        editText { TextStyles.apply(it, t.style).copy(animIn = t.animIn, animOut = t.animOut, motion = t.motion) }
+                        textTabs(id)
+                    }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { setMargins(dp(4), dp(4), dp(4), dp(4)) })
+                }
+                if (pair.size == 1) row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+                panel.addView(row)
+            }
             else -> {
                 val subs = if (textTab == 2) listOf("ورود", "خروج", "حرکت") else listOf("اندازه", "رنگ", "حاشیه", "بک‌گراند", "سایه")
                 strip(subs.mapIndexed { i, name -> tabChip(name, i == textSub) { textSub = i; textTabs(id) } })
@@ -5106,7 +5093,7 @@ class MainActivity : AppCompatActivity() {
     private companion object {
         val VIOLET = 0xFF8E5CFF.toInt()
         val RED = 0xFFFF3B5C.toInt()
-        val TEXT_MAIN = listOf("استایل", "فونت", "انیمیشن", "تنظیمات")
+        val TEXT_MAIN = listOf("استایل", "فونت", "انیمیشن", "تنظیمات", "تمپلیت")
         val ACCENT = 0xFFC9A6FF.toInt()
         val INK = 0xFF07050B.toInt()
         val SURFACE = 0xFF1C1428.toInt()
