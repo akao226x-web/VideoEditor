@@ -215,7 +215,9 @@ object TextStyles {
         stroke(s * 0.035f, core)
     }
 
-    val styles: List<Style> = listOf(
+    val styles: List<Style> by lazy { base + MoreStyles.all }
+
+    private val base: List<Style> = listOf(
         // 1
         Style("طلای مذاب", 1, 0.5f, 0.6f) {
             stroke(s * 0.2f, c(0x66000000), dy = s * 0.07f, blur = s * 0.08f)
