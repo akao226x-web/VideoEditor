@@ -1127,7 +1127,7 @@ class PhotoEditorActivity : AppCompatActivity() {
             box.addView(label("آدم یا سوژه روشن و واضح را نگه می‌دارد و پس‌زمینه را شفاف می‌کند. رنگ پشت آن را از بخش «فیت» می‌توانی عوض کنی."))
             box.addView(strip(listOf(
                 tile(R.drawable.ic_cutout, if (running) "در حال انجام…" else "حذف خودکار", true) {
-                    if (running) return@chip
+                    if (running) return@tile
                     running = true
                     rebuild(build)
                     val source = state.base
