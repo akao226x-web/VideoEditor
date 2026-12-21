@@ -576,6 +576,40 @@ class PhotoEditorActivity : AppCompatActivity() {
         setOnClickListener { click() }
     }
 
+    /** A button with a picture above its name: an icon from the resources or a small drawn bitmap. */
+    private fun tile(icon: Any, text: String, on: Boolean, click: () -> Unit): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_HORIZONTAL
+        setOnClickListener { click() }
+        val face = ImageView(this@PhotoEditorActivity).apply {
+            if (icon is Int) { setImageResource(icon); setPadding(dp(11), dp(11), dp(11), dp(11)) }
+            else { setImageBitmap(icon as Bitmap); setPadding(dp(4), dp(4), dp(4), dp(4)) }
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            background = rounded(if (on) 0xFF5B3BA8.toInt() else SURFACE, 14).apply { if (on) setStroke(dp(2), 0xFFC9A6FF.toInt()) }
+        }
+        addView(face, LinearLayout.LayoutParams(dp(if (icon is Int) 48 else 64), dp(48)))
+        addView(TextView(this@PhotoEditorActivity).apply {
+            this.text = text; textSize = 10f; maxLines = 1; gravity = Gravity.CENTER
+            setTextColor(if (on) Color.WHITE else 0xFFC9B8E8.toInt())
+            setPadding(0, dp(3), 0, 0)
+        })
+    }
+
+    /** A little drawing of a brush or shape, so the choices can be told apart by sight. */
+    private fun strokeIcon(brush: Int, shape: Int): Bitmap {
+        val w = 160
+        val h = 96
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        canvas.drawColor(0xFF2A2038.toInt())
+        val points = if (shape != 0) listOf(PointF(0.18f, 0.25f), PointF(0.82f, 0.75f))
+        else (0..16).map { PointF(0.12f + 0.76f * it / 16f, 0.5f + 0.25f * Math.sin(it / 16.0 * Math.PI * 2).toFloat()) }
+        PhotoPainter.drawStroke(canvas, Stroke(points, 0xFFE9DDFF.toInt(), if (brush == 4) 0.09f else 0.06f, 1f, false, brush, shape, false), w.toFloat(), h.toFloat())
+        return bmp
+    }
+
+    private val effectPreviews = HashMap<Int, Bitmap>()
+
     private fun strip(views: List<View>): View = HorizontalScrollView(this).apply {
         isHorizontalScrollBarEnabled = false
         addView(LinearLayout(context).apply {
@@ -953,17 +987,17 @@ class PhotoEditorActivity : AppCompatActivity() {
         build = { box ->
             when (section) {
                 0 -> box.addView(strip(listOf(
-                    chip("برش", false) {
+                    tile(R.drawable.ic_crop, "برش", false) {
                         section = 1
                         view.mode = PhotoView.Mode.CROP
                         view.resetCrop(0f)
                         rebuild(build)
                     },
-                    chip("قاب", false) { section = 2; rebuild(build) },
-                    chip("فیت", false) { section = 3; rebuild(build) },
-                    chip("چرخش ۹۰°", false) { transformBase { Matrix().apply { postRotate(90f) } } },
-                    chip("قرینه افقی", false) { transformBase { Matrix().apply { postScale(-1f, 1f) } } },
-                    chip("قرینه عمودی", false) { transformBase { Matrix().apply { postScale(1f, -1f) } } }
+                    tile(R.drawable.ic_border, "قاب", false) { section = 2; rebuild(build) },
+                    tile(R.drawable.ic_fit, "فیت", false) { section = 3; rebuild(build) },
+                    tile(R.drawable.ic_rotate, "چرخش", false) { transformBase { Matrix().apply { postRotate(90f) } } },
+                    tile(R.drawable.ic_flip_h, "قرینه افقی", false) { transformBase { Matrix().apply { postScale(-1f, 1f) } } },
+                    tile(R.drawable.ic_flip_v, "قرینه عمودی", false) { transformBase { Matrix().apply { postScale(1f, -1f) } } }
                 )))
                 1 -> {
                     back(box)
@@ -1008,8 +1042,8 @@ class PhotoEditorActivity : AppCompatActivity() {
         lateinit var build: (LinearLayout) -> Unit
         build = { box ->
             box.addView(strip(listOf(
-                chip("فیلتر", tab == 0) { tab = 0; rebuild(build) },
-                chip("افکت", tab == 1) { tab = 1; rebuild(build) }
+                tile(R.drawable.ic_filter, "فیلتر", tab == 0) { tab = 0; rebuild(build) },
+                tile(R.drawable.ic_effect, "افکت", tab == 1) { tab = 1; rebuild(build) }
             )))
             if (tab == 0) {
                 val tiles = (0..PhotoFilters.specs.size).map { i ->
@@ -1028,14 +1062,29 @@ class PhotoEditorActivity : AppCompatActivity() {
                     apply(state.copy(filterAmount = v / 100f))
                 })
             } else {
-                box.addView(strip(effectNames.mapIndexed { i, name ->
-                    chip(if (Pro.photoEffectLocked(i) && !Pro.on) "$name  pro" else name, state.effect == i) {
-                        if (!Pro.photoEffectLocked(i) || Pro.gate(this)) {
-                            apply(state.copy(effect = i))
-                            rebuild(build)
+                box.addView(HorizontalScrollView(this).apply {
+                    isHorizontalScrollBarEnabled = false
+                    addView(LinearLayout(context).apply {
+                        effectNames.forEachIndexed { i, name ->
+                            addView(LookTile(this@PhotoEditorActivity, if (Pro.photoEffectLocked(i) && !Pro.on) "$name  pro" else name,
+                                effectPreviews[i] ?: thumb, ColorMatrix(), state.effect == i).apply {
+                                setOnClickListener {
+                                    if (!Pro.photoEffectLocked(i) || Pro.gate(this@PhotoEditorActivity)) {
+                                        apply(state.copy(effect = i))
+                                        rebuild(build)
+                                    }
+                                }
+                            })
                         }
+                    })
+                })
+                if (effectPreviews.isEmpty()) worker.execute {
+                    effectNames.indices.forEach { i ->
+                        val shown = runCatching { PhotoProcessor.process(PState(thumb).copy(effect = i, effectAmount = 0.6f)).image }.getOrNull()
+                        if (shown != null) effectPreviews[i] = shown
                     }
-                }))
+                    runOnUiThread { if (panelOpen) rebuild(build) }
+                }
                 if (state.effect != 0) box.addView(slider("شدت", (state.effectAmount * 100).roundToInt()) { v ->
                     apply(state.copy(effectAmount = v / 100f))
                 })
@@ -1053,13 +1102,13 @@ class PhotoEditorActivity : AppCompatActivity() {
             box.addView(slider("وضوح", (state.sharpen * 100).roundToInt()) { v -> apply(state.copy(sharpen = v / 100f)) })
             box.addView(label("قلم نرم‌کننده؛ روی جاهایی که می‌خواهی نرم شود بکش"))
             box.addView(strip(listOf(
-                chip(if (brush) "قلم روشن ✓" else "قلم خاموش", brush) {
+                tile(R.drawable.ic_retouch, if (brush) "قلم روشن" else "قلم", brush) {
                     brush = !brush
                     view.mode = if (brush) PhotoView.Mode.RETOUCH else PhotoView.Mode.NONE
                     view.brushSize = size / 100f
                     rebuild(build)
                 },
-                chip("پاک کردن خط‌ها", false) {
+                tile(R.drawable.ic_delete, "پاک کردن خط‌ها", false) {
                     apply(state.copy(retouch = emptyList()))
                 }
             )))
@@ -1077,7 +1126,7 @@ class PhotoEditorActivity : AppCompatActivity() {
         build = { box ->
             box.addView(label("آدم یا سوژه روشن و واضح را نگه می‌دارد و پس‌زمینه را شفاف می‌کند. رنگ پشت آن را از بخش «فیت» می‌توانی عوض کنی."))
             box.addView(strip(listOf(
-                chip(if (running) "در حال انجام…" else "حذف خودکار زمینه", true) {
+                tile(R.drawable.ic_cutout, if (running) "در حال انجام…" else "حذف خودکار", true) {
                     if (running) return@chip
                     running = true
                     rebuild(build)
@@ -1091,7 +1140,7 @@ class PhotoEditorActivity : AppCompatActivity() {
                         }
                     }
                 },
-                chip("برگرداندن عکس اصلی", false) { apply(state.copy(base = original, retouch = emptyList())) }
+                tile(R.drawable.ic_reset, "عکس اصلی", false) { apply(state.copy(base = original, retouch = emptyList())) }
             )))
         }
         openPanel("حذف زمینه", PhotoView.Mode.NONE, build)
@@ -1132,8 +1181,8 @@ class PhotoEditorActivity : AppCompatActivity() {
 
     private fun layerActions(box: LinearLayout) {
         val sel = selectedLayer() ?: return
-        box.addView(strip(listOf("کنترل", "فیلتر", "رنگ").mapIndexed { i, name ->
-            chip(name, layerTab == i) { layerTab = i; layerPanel?.invoke() }
+        box.addView(strip(listOf(R.drawable.ic_layer to "کنترل", R.drawable.ic_filter to "فیلتر", R.drawable.ic_adjust to "رنگ").mapIndexed { i, (icon, name) ->
+            tile(icon, name, layerTab == i) { layerTab = i; layerPanel?.invoke() }
         }))
         fun edit(change: (PLayer) -> PLayer) = apply(state.copy(layers = state.layers.map { if (it.id == sel.id) change(it) else it }))
         if (layerTab == 1) {
@@ -1150,27 +1199,27 @@ class PhotoEditorActivity : AppCompatActivity() {
             return
         }
         box.addView(strip(listOf(
-            chip("تکثیر", false) {
+            tile(R.drawable.ic_copy, "تکثیر", false) {
                 val copy = sel.copy(id = nextId++, x = (sel.x + 0.05f).coerceAtMost(1f), y = (sel.y + 0.05f).coerceAtMost(1f))
                 apply(state.copy(layers = state.layers + copy))
                 view.selectedId = copy.id
             },
-            chip("جایگزین", false) {
+            tile(R.drawable.ic_swap, "جایگزین", false) {
                 if (sel.kind == PLayer.PHOTO) photoGallery.open { uris -> val uri = uris.first()
                     val bmp = runCatching { Media.picture(this, uri, 1024) }.getOrNull() ?: return@open
                     apply(state.copy(layers = state.layers.map { if (it.id == sel.id) it.copy(bitmap = bmp) else it }))
                 }
             },
-            chip("قرینه", false) {
+            tile(R.drawable.ic_flip_h, "قرینه", false) {
                 apply(state.copy(layers = state.layers.map { if (it.id == sel.id) it.copy(flip = !it.flip) else it }))
             },
-            chip("بالاتر", false) {
+            tile(R.drawable.ic_up, "بالاتر", false) {
                 val list = state.layers.toMutableList()
                 list.remove(sel)
                 list.add(sel)
                 apply(state.copy(layers = list))
             },
-            chip("حذف", false) {
+            tile(R.drawable.ic_delete, "حذف", false) {
                 apply(state.copy(layers = state.layers.filter { it.id != sel.id }))
                 view.selectedId = null
                 layerPanel?.invoke()
@@ -1285,8 +1334,8 @@ class PhotoEditorActivity : AppCompatActivity() {
                 }
             }))
             if (spec != null) {
-                box.addView(strip(listOf("رنگ", "خط دور", "حالت", "سه‌بعدی").mapIndexed { i, name ->
-                    chip(name, tab == i) { tab = i; rebuild(build) }
+                box.addView(strip(listOf(R.drawable.ic_adjust to "رنگ", R.drawable.ic_border to "خط دور", R.drawable.ic_resize to "حالت", R.drawable.ic_layers to "سه‌بعدی").mapIndexed { i, (icon, name) ->
+                    tile(icon, name, tab == i) { tab = i; rebuild(build) }
                 }))
                 when (tab) {
                     0 -> {
@@ -1384,8 +1433,8 @@ class PhotoEditorActivity : AppCompatActivity() {
             val text = sel?.text
             if (text != null) {
                 val base = TextLayer("متن", 0, 0, 1000, size = 52f)
-                box.addView(strip(listOf("استایل", "فونت", "تنظیمات").mapIndexed { i, name ->
-                    chip(name, tab == i) { tab = i; rebuild(build) }
+                box.addView(strip(listOf(R.drawable.ic_sticker to "استایل", R.drawable.ic_text to "فونت", R.drawable.ic_adjust to "تنظیمات").mapIndexed { i, (icon, name) ->
+                    tile(icon, name, tab == i) { tab = i; rebuild(build) }
                 }))
                 fun tile(picture: Bitmap?, caption: String, on: Boolean, locked: Boolean = false, action: () -> Unit): View {
                     val cell = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
@@ -1607,21 +1656,21 @@ class PhotoEditorActivity : AppCompatActivity() {
         build = { box ->
             box.addView(label("قلم"))
             box.addView(strip(listOf("قلم", "ماژیک", "نئون", "خط‌چین", "اسپری").mapIndexed { i, name ->
-                chip(name, !view.eraser && view.brush == i && view.shape == 0) {
+                tile(strokeIcon(i, 0), name, !view.eraser && view.brush == i && view.shape == 0) {
                     view.brush = i
                     view.shape = 0
                     view.eraser = false
                     rebuild(build)
                 }
-            } + chip("پاک‌کن", view.eraser) { view.eraser = true; view.shape = 0; rebuild(build) }))
+            } + tile(R.drawable.ic_eraser, "پاک‌کن", view.eraser) { view.eraser = true; view.shape = 0; rebuild(build) }))
             box.addView(label("شکل با کشیدن"))
             box.addView(strip(listOf("آزاد", "خط", "مستطیل", "دایره", "فلش").mapIndexed { i, name ->
-                chip(name, view.shape == i && !view.eraser) {
+                tile(strokeIcon(view.brush, i), name, view.shape == i && !view.eraser) {
                     view.shape = i
                     view.eraser = false
                     rebuild(build)
                 }
-            } + chip(if (view.fill) "پر ✓" else "توخالی", view.fill) { view.fill = !view.fill; rebuild(build) }))
+            } + tile(R.drawable.ic_sticker, if (view.fill) "پر" else "توخالی", view.fill) { view.fill = !view.fill; rebuild(build) }))
             box.addView(swatches(view.brushColor) { c ->
                 view.brushColor = c
                 view.eraser = false
@@ -1631,10 +1680,10 @@ class PhotoEditorActivity : AppCompatActivity() {
             box.addView(slider("اندازه", (view.brushSize * 1000).roundToInt().coerceIn(2, 100), 2, 100) { v -> view.brushSize = v / 1000f })
             box.addView(slider("شفافیت", (view.brushAlpha * 100).roundToInt(), 10, 100) { v -> view.brushAlpha = v / 100f })
             box.addView(strip(listOf(
-                chip("برگرداندن آخرین خط", false) {
+                tile(R.drawable.ic_undo, "آخرین خط", false) {
                     if (state.strokes.isNotEmpty()) apply(state.copy(strokes = state.strokes.dropLast(1)))
                 },
-                chip("پاک کردن همه", false) { apply(state.copy(strokes = emptyList())) }
+                tile(R.drawable.ic_delete, "پاک کردن همه", false) { apply(state.copy(strokes = emptyList())) }
             )))
         }
         view.brushSize = 0.012f
