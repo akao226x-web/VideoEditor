@@ -45,8 +45,13 @@ data class PLayer(
 }
 
 /** Everything the person has done to the picture. Cheap to copy: the pictures inside are shared. */
+/** A small piece of picture that replaces part of the base, such as the place where a text was taken away. */
+class Patch(val left: Int, val top: Int, val bitmap: Bitmap)
+
 data class PState(
     val base: Bitmap,
+    /** Pieces laid over the base before any look is applied. They are small, so every step of history can keep them. */
+    val patches: List<Patch> = emptyList(),
     val adjust: Adjust = Adjust(),
     val filter: Int = 0,
     val filterAmount: Float = 1f,
@@ -67,7 +72,16 @@ data class PState(
     val fitPad: Float = 0f
 ) {
     /** The part of the state that changes the picture itself and takes time to compute. */
-    fun lookKey(): List<Any> = listOf(base, adjust, filter, filterAmount, effect, effectAmount, smooth, sharpen, retouch)
+    fun lookKey(): List<Any> = listOf(base, patches, adjust, filter, filterAmount, effect, effectAmount, smooth, sharpen, retouch)
+
+    /** The base with its patches laid on, for tools that change the base itself (crop, turn, background). */
+    fun bakedBase(): Bitmap {
+        if (patches.isEmpty()) return base
+        val out = base.copy(Bitmap.Config.ARGB_8888, true)
+        val canvas = Canvas(out)
+        for (p in patches) canvas.drawBitmap(p.bitmap, p.left.toFloat(), p.top.toFloat(), null)
+        return out
+    }
 }
 
 class Processed(val image: Bitmap, val blur: Bitmap)
@@ -406,6 +420,10 @@ object PhotoProcessor {
 
     fun process(state: PState, retouchBase: Bitmap = state.base): Processed {
         var bmp = state.base.copy(Bitmap.Config.ARGB_8888, true)
+        if (state.patches.isNotEmpty()) {
+            val c = Canvas(bmp)
+            for (p in state.patches) c.drawBitmap(p.bitmap, p.left.toFloat(), p.top.toFloat(), null)
+        }
         if (state.smooth > 0f) {
             val soft = blur(bmp, 0.12f + state.smooth * 0.18f)
             Canvas(bmp).drawBitmap(soft, 0f, 0f, Paint().apply { alpha = (255 * state.smooth).toInt() })

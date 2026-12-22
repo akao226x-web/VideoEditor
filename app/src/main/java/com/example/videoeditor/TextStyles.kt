@@ -790,7 +790,8 @@ object TextStyles {
         val wanted = ceil(Layout.getDesiredWidth(layer.content, paint)).toInt()
         val width = wanted.coerceIn(1, limit)
         val layout = StaticLayout.Builder.obtain(layer.content, 0, layer.content.length, paint, width)
-            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setAlignment(TextRender.alignment(layer))
+            .setLineSpacing(0f, layer.lineGap)
             .build()
         val path = Path()
         for (i in 0 until layout.lineCount) {

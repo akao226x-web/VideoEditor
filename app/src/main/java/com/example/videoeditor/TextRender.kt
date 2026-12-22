@@ -24,13 +24,20 @@ object TextRender {
         Typeface.createFromAsset(context.assets, "fonts/${fonts[font].first}.ttf")
     }
 
+    /** Left, centre or right whatever the direction of the writing (Persian runs from the right). */
+    fun alignment(layer: TextLayer): Layout.Alignment {
+        if (layer.align == 1) return Layout.Alignment.ALIGN_CENTER
+        val rtl = android.text.TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(layer.content, 0, layer.content.length)
+        return if ((layer.align == 0) != rtl) Layout.Alignment.ALIGN_NORMAL else Layout.Alignment.ALIGN_OPPOSITE
+    }
+
     fun bitmap(context: Context, layer: TextLayer, frameWidth: Int, timeMs: Long = 0L): Bitmap {
         if (layer.style > 0) return TextStyles.render(context, layer, frameWidth, timeMs)
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             typeface = typeface(context, layer.font)
             textSize = layer.size
             color = layer.color
-            fontVariationSettings = "'wght' 600"
+            fontVariationSettings = "'wght' ${if (layer.weight > 0) layer.weight else 600}"
         }
         val size = layer.size
         val hasShadow = layer.shadow != 0
@@ -46,7 +53,8 @@ object TextRender {
         val wanted = ceil(Layout.getDesiredWidth(layer.content, paint)).toInt()
         val width = wanted.coerceIn(1, limit)
         val layout = StaticLayout.Builder.obtain(layer.content, 0, layer.content.length, paint, width)
-            .setAlignment(Layout.Alignment.ALIGN_CENTER)
+            .setAlignment(alignment(layer))
+            .setLineSpacing(0f, layer.lineGap)
             .build()
         val bitmap = Bitmap.createBitmap(
             (width + 2 * padding).toInt().coerceAtLeast(1),

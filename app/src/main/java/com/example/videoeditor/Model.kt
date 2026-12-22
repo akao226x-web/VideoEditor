@@ -333,7 +333,13 @@ data class TextLayer(
     override val followDy: Float = 0f,
     override val meta: Meta = Meta(),
     /** One of the looks drawn by TextStyles (1 and up); 0 uses the colour, border, shadow and background settings. */
-    val style: Int = 0
+    val style: Int = 0,
+    /** Thickness of the letters from 100 to 900 for fonts that can change it; 0 keeps the usual one. */
+    val weight: Int = 0,
+    /** Distance between lines as a multiple of the usual one. */
+    val lineGap: Float = 1f,
+    /** 0 left, 1 centre, 2 right. */
+    val align: Int = 1
 ) : Timed {
     override fun withKeys(keys: List<Keyframe>) = copy(keys = keys)
     override fun withMeta(meta: Meta) = copy(meta = meta)

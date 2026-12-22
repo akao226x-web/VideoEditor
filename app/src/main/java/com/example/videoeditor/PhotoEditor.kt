@@ -40,7 +40,7 @@ private const val RED = 0xFFFF3B5C.toInt()
 
 /** The picture with everything laid on it; touches move layers, draw lines, retouch and crop. */
 class PhotoView(context: Context) : View(context) {
-    enum class Mode { NONE, LAYERS, DRAW, RETOUCH, CROP }
+    enum class Mode { NONE, LAYERS, DRAW, RETOUCH, CROP, TEXTPICK }
 
     private val dp = resources.displayMetrics.density
     var state: PState? = null
@@ -222,6 +222,7 @@ class PhotoView(context: Context) : View(context) {
             }
         }
         canvas.restore()
+        if (mode == Mode.TEXTPICK) drawPick(canvas, st)
         if (mode == Mode.CROP) {
             val r = cropOnScreen(st)
             paint.style = Paint.Style.FILL
@@ -266,6 +267,198 @@ class PhotoView(context: Context) : View(context) {
     private var startRot = 0f
     private var grab = 0
 
+
+    // ----- the smart text tool: the words found in the picture, drawn on it and picked by touch -----
+
+    var ocr: OcrResult? = null
+        set(value) { field = value; invalidate() }
+    var picked: List<Int> = emptyList()
+        set(value) { field = value; invalidate() }
+    /** 0 a word, 1 a line, 2 a paragraph. */
+    var pickUnit = 0
+    var manualMode = false
+        set(value) { field = value; manualFrom = null; manualTo = null; invalidate() }
+    var onPick: (List<Int>) -> Unit = {}
+    var onManual: (Box) -> Unit = {}
+    /** 0 nothing, 1 the start handle, 2 the end handle, 3 a drag that began on a word, 4 a marked region, 5 an empty touch. */
+    private var grab = 0
+    private var pickAnchor = -1
+    private var manualFrom: PointF? = null
+    private var manualTo: PointF? = null
+
+    private fun toImage(x: Float, y: Float, st: PState): PointF? {
+        val l = lay ?: return null
+        val cx = (x - ox) / k
+        val cy = (y - oy) / k
+        return PointF((cx - l.img.left) / l.img.width() * st.base.width, (cy - l.img.top) / l.img.height() * st.base.height)
+    }
+
+    private fun toScreen(b: Box, st: PState): RectF? {
+        val l = lay ?: return null
+        val sx = l.img.width() / st.base.width
+        val sy = l.img.height() / st.base.height
+        return RectF(
+            ox + (l.img.left + b.l * sx) * k, oy + (l.img.top + b.t * sy) * k,
+            ox + (l.img.left + b.r * sx) * k, oy + (l.img.top + b.b * sy) * k
+        )
+    }
+
+    /** Where the two handles at the ends of the picked words are on the screen. */
+    private fun handles(st: PState): Pair<PointF, PointF>? {
+        val r = ocr ?: return null
+        if (picked.isEmpty()) return null
+        val first = r.words[picked.first()]
+        val last = r.words[picked.last()]
+        val a = toScreen(first.box, st) ?: return null
+        val b = toScreen(last.box, st) ?: return null
+        val startRight = OcrResult.script(first.text) == 1
+        val endLeft = OcrResult.script(last.text) == 1
+        return PointF(if (startRight) a.right else a.left, a.bottom) to PointF(if (endLeft) b.left else b.right, b.bottom)
+    }
+
+    /** The picked words grown to whole lines or paragraphs when that is the unit. */
+    private fun expand(ids: List<Int>): List<Int> {
+        val r = ocr ?: return ids
+        return when (pickUnit) {
+            1 -> ids.flatMap { r.lineOf(it) }.distinct().sorted()
+            2 -> ids.flatMap { r.paragraphOf(it) }.distinct().sorted()
+            else -> ids.sorted()
+        }
+    }
+
+    private fun drawPick(canvas: Canvas, st: PState) {
+        val result = ocr ?: return
+        paint.pathEffect = null
+        for ((i, word) in result.words.withIndex()) {
+            val r = toScreen(word.box, st) ?: continue
+            val on = i in picked
+            paint.style = Paint.Style.FILL
+            paint.color = if (on) 0x668E5CFF else if (word.manual) 0x33FFB300 else 0x1AFFFFFF
+            canvas.drawRoundRect(r, 4 * dp, 4 * dp, paint)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = if (on) 2 * dp else 1 * dp
+            paint.color = if (on) Color.WHITE else if (word.manual) 0xCCFFB300.toInt() else 0x99FFFFFF.toInt()
+            canvas.drawRoundRect(r, 4 * dp, 4 * dp, paint)
+        }
+        handles(st)?.let { (a, b) ->
+            for (p in listOf(a, b)) {
+                paint.style = Paint.Style.FILL
+                paint.color = VIOLET
+                canvas.drawCircle(p.x, p.y + 6 * dp, 8 * dp, paint)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 2 * dp
+                paint.color = Color.WHITE
+                canvas.drawCircle(p.x, p.y + 6 * dp, 8 * dp, paint)
+            }
+        }
+        val from = manualFrom
+        val to = manualTo
+        if (from != null && to != null) {
+            val a = toScreen(Box(from.x.toInt(), from.y.toInt(), from.x.toInt() + 1, from.y.toInt() + 1), st)
+            val b = toScreen(Box(to.x.toInt(), to.y.toInt(), to.x.toInt() + 1, to.y.toInt() + 1), st)
+            if (a != null && b != null) {
+                val rect = RectF(min(a.left, b.left), min(a.top, b.top), max(a.left, b.left), max(a.top, b.top))
+                paint.style = Paint.Style.FILL
+                paint.color = 0x33FFB300
+                canvas.drawRect(rect, paint)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = 2 * dp
+                paint.color = 0xFFFFB300.toInt()
+                canvas.drawRect(rect, paint)
+            }
+        }
+        paint.style = Paint.Style.FILL
+    }
+
+    private fun pickTouch(e: MotionEvent, st: PState): Boolean {
+        val result = ocr ?: return false
+        val p = toImage(e.x, e.y, st) ?: return false
+        val l = lay ?: return false
+        val slop = 14 * dp / k * st.base.width / l.img.width()
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                grab = 0
+                if (manualMode) {
+                    manualFrom = p
+                    manualTo = p
+                    grab = 4
+                    invalidate()
+                    return true
+                }
+                val h = handles(st)
+                if (h != null) {
+                    val reach = 26 * dp
+                    if (Math.hypot((e.x - h.first.x).toDouble(), (e.y - h.first.y).toDouble()) < reach) grab = 1
+                    else if (Math.hypot((e.x - h.second.x).toDouble(), (e.y - h.second.y).toDouble()) < reach) grab = 2
+                    if (grab != 0) return true
+                }
+                val w = result.wordAt(p.x, p.y, slop)
+                if (w >= 0) {
+                    pickAnchor = w
+                    grab = 3
+                    picked = expand(listOf(w))
+                    onPick(picked)
+                } else grab = 5
+                return true
+            }
+            MotionEvent.ACTION_MOVE -> {
+                when (grab) {
+                    4 -> {
+                        manualTo = p
+                        invalidate()
+                    }
+                    3 -> {
+                        val w = result.wordAt(p.x, p.y, slop * 2)
+                        if (w >= 0) {
+                            picked = expand(result.range(pickAnchor, w))
+                            onPick(picked)
+                        }
+                    }
+                    1, 2 -> {
+                        val w = result.wordAt(p.x, p.y, slop * 2)
+                        if (w >= 0 && picked.isNotEmpty()) {
+                            val other = if (grab == 1) picked.last() else picked.first()
+                            picked = expand(result.range(other, w))
+                            onPick(picked)
+                        }
+                    }
+                }
+                return true
+            }
+            MotionEvent.ACTION_UP -> {
+                when (grab) {
+                    4 -> {
+                        val a = manualFrom
+                        val b = manualTo
+                        manualFrom = null
+                        manualTo = null
+                        if (a != null && b != null && abs(a.x - b.x) > 6 && abs(a.y - b.y) > 6) {
+                            onManual(
+                                Box(min(a.x, b.x).toInt(), min(a.y, b.y).toInt(), max(a.x, b.x).toInt(), max(a.y, b.y).toInt())
+                                    .clip(st.base.width, st.base.height)
+                            )
+                        }
+                        invalidate()
+                    }
+                    5 -> {
+                        picked = emptyList()
+                        onPick(picked)
+                    }
+                }
+                grab = 0
+                return true
+            }
+            MotionEvent.ACTION_CANCEL -> {
+                grab = 0
+                manualFrom = null
+                manualTo = null
+                invalidate()
+                return true
+            }
+        }
+        return true
+    }
+
     override fun onTouchEvent(e: MotionEvent): Boolean {
         val st = state ?: return false
         geometry(st)
@@ -301,6 +494,7 @@ class PhotoView(context: Context) : View(context) {
             Mode.LAYERS -> layerTouch(e, st)
             Mode.DRAW, Mode.RETOUCH -> brushTouch(e)
             Mode.CROP -> cropTouch(e, st)
+            Mode.TEXTPICK -> pickTouch(e, st)
             else -> true
         }
     }
@@ -557,6 +751,7 @@ class PhotoEditorActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         worker.shutdownNow()
+        OcrEngine.release()
         super.onDestroy()
     }
 
@@ -768,6 +963,7 @@ class PhotoEditorActivity : AppCompatActivity() {
             Tool(R.drawable.ic_sticker, "شکل‌ها") { openShapes() },
             Tool(R.drawable.ic_text, "متن") { openText() },
             Tool(R.drawable.ic_emoji, "شکلک") { voiceTools.emojiDialog { addEmoji(it) } },
+            Tool(R.drawable.ic_smarttext, "متن هوشمند") { openSmartText() },
             Tool(R.drawable.ic_photo, "افزودن عکس") { openAddPhoto() },
             Tool(R.drawable.ic_adjust, "تنظیم") { openAdjust() },
             Tool(R.drawable.ic_draw, "نقاشی") { openDraw() }
@@ -1011,12 +1207,12 @@ class PhotoEditorActivity : AppCompatActivity() {
                     }))
                     box.addView(chip("اعمال برش", true) {
                         val c = view.crop
-                        val b = state.base
+                        val b = state.bakedBase()
                         val x = (c.left * b.width).roundToInt().coerceIn(0, b.width - 2)
                         val y = (c.top * b.height).roundToInt().coerceIn(0, b.height - 2)
                         val w = (c.width() * b.width).roundToInt().coerceIn(2, b.width - x)
                         val h = (c.height() * b.height).roundToInt().coerceIn(2, b.height - y)
-                        apply(state.copy(base = Bitmap.createBitmap(b, x, y, w, h), retouch = emptyList()))
+                        apply(state.copy(base = Bitmap.createBitmap(b, x, y, w, h), patches = emptyList(), retouch = emptyList()))
                         section = 0
                         view.mode = PhotoView.Mode.NONE
                         rebuild(build)
@@ -1030,9 +1226,9 @@ class PhotoEditorActivity : AppCompatActivity() {
     }
 
     private fun transformBase(matrix: () -> Matrix) {
-        val b = state.base
+        val b = state.bakedBase()
         val out = Bitmap.createBitmap(b, 0, 0, b.width, b.height, matrix(), true)
-        apply(state.copy(base = out, retouch = emptyList()))
+        apply(state.copy(base = out, patches = emptyList(), retouch = emptyList()))
     }
 
     private val effectNames = listOf("بدون", "وینیت", "دانه", "بلور", "پیکسل", "جدایی RGB", "درخشش", "گلیچ")
@@ -1130,17 +1326,17 @@ class PhotoEditorActivity : AppCompatActivity() {
                     if (running) return@tile
                     running = true
                     rebuild(build)
-                    val source = state.base
+                    val source = state.bakedBase()
                     worker.execute {
                         val result = runCatching { removeBackground(source) }.getOrNull()
                         runOnUiThread {
                             running = false
-                            if (result != null && panelOpen) apply(state.copy(base = result, retouch = emptyList()))
+                            if (result != null && panelOpen) apply(state.copy(base = result, patches = emptyList(), retouch = emptyList()))
                             if (panelOpen) rebuild(build)
                         }
                     }
                 },
-                tile(R.drawable.ic_reset, "عکس اصلی", false) { apply(state.copy(base = original, retouch = emptyList())) }
+                tile(R.drawable.ic_reset, "عکس اصلی", false) { apply(state.copy(base = original, patches = emptyList(), retouch = emptyList())) }
             )))
         }
         openPanel("حذف زمینه", PhotoView.Mode.NONE, build)
@@ -1380,6 +1576,366 @@ class PhotoEditorActivity : AppCompatActivity() {
 
     private fun renderText(layer: TextLayer) = TextRender.bitmap(this, layer, 1080)
 
+    // ---------- smart text: find, pick, rewrite and take away the writing in the picture ----------
+
+    private var ocrResult: OcrResult? = null
+    private var ocrFor: Any? = null
+    private var modelCode = ""
+    private var modelDone: (() -> Unit)? = null
+    private val modelPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && modelCode.isNotEmpty()) {
+            val ok = OcrLanguages.importFile(this, modelCode, uri)
+            Toast.makeText(this, if (ok) "زبان نصب شد" else "فایل زبان درست نبود", Toast.LENGTH_SHORT).show()
+            modelDone?.invoke()
+        }
+    }
+
+    /** What the recognised words belong to: the base and the patches on it. */
+    private fun sourceKey(): Any = state.base to state.patches
+
+    /** One box for every line of the picked words, in reading order. */
+    private fun lineBoxes(result: OcrResult, ids: List<Int>): List<Box> =
+        ids.sorted().groupBy { result.words[it].para to result.words[it].line }.values.map { group ->
+            group.map { result.words[it].box }.reduce { a, b -> a.union(b) }
+        }
+
+    private fun openSmartText() {
+        var scanning = false
+        var working = false
+        var percent = 0
+        var message = ""
+        var picked: List<Int> = emptyList()
+        lateinit var build: (LinearLayout) -> Unit
+
+        view.pickUnit = 0
+        view.manualMode = false
+        view.picked = emptyList()
+        val cached = ocrResult?.takeIf { ocrFor == sourceKey() }
+        view.ocr = cached
+
+        fun scan() {
+            if (scanning || working) return
+            val key = sourceKey()
+            val keep = state.base
+            val source = state.bakedBase()
+            scanning = true
+            percent = 0
+            message = ""
+            rebuild(build)
+            worker.execute {
+                var found: OcrResult? = null
+                var failure = ""
+                try {
+                    found = OcrEngine.recognize(this, source) { p ->
+                        if (p / 10 != percent / 10) runOnUiThread {
+                            percent = p
+                            if (panelOpen && scanning) rebuild(build)
+                        }
+                    }
+                    if (found == null) failure = "هیچ زبانی نصب نیست. از «زبان‌ها» یکی نصب کن."
+                } catch (e: OutOfMemoryError) {
+                    failure = "حافظه‌ی گوشی برای خواندن این عکس کافی نیست."
+                } catch (e: Exception) {
+                    failure = "خواندن نوشته‌ها انجام نشد."
+                }
+                if (source !== keep) source.recycle()
+                val finished = found
+                runOnUiThread {
+                    scanning = false
+                    if (!panelOpen) return@runOnUiThread
+                    ocrResult = finished
+                    ocrFor = key
+                    message = failure
+                    view.ocr = finished
+                    view.picked = emptyList()
+                    picked = emptyList()
+                    if (finished != null && finished.words.isEmpty()) message = "نوشته‌ای پیدا نشد. با «انتخاب دستی» ناحیه رو مشخص کن."
+                    rebuild(build)
+                }
+            }
+        }
+
+        /** Rewrites the picked words as newText (empty takes them away); add keeps them and only adds a text. */
+        fun applyEdit(ids: List<Int>, newText: String, script: Int, add: Boolean) {
+            val result = ocrResult ?: return
+            if (ids.isEmpty() || scanning || working) return
+            val lines = lineBoxes(result, ids)
+            val key = sourceKey()
+            val keep = state.base
+            val source = state.bakedBase()
+            working = true
+            rebuild(build)
+            worker.execute {
+                var outcome: SmartEdit.Removal? = null
+                var failure = ""
+                try {
+                    outcome = SmartEdit.removeText(source, lines, !add)
+                } catch (e: OutOfMemoryError) {
+                    failure = "حافظه‌ی گوشی کافی نیست."
+                } catch (e: Exception) {
+                    failure = "کار انجام نشد."
+                }
+                if (source !== keep) source.recycle()
+                val done = outcome
+                runOnUiThread {
+                    working = false
+                    if (!panelOpen) return@runOnUiThread
+                    if (done == null || sourceKey() != key) {
+                        message = failure.ifEmpty { "عکس عوض شد؛ دوباره انتخاب کن." }
+                        rebuild(build)
+                        return@runOnUiThread
+                    }
+                    val lay = PhotoPainter.layout(state)
+                    val layer = SmartEdit.textLayer(this, nextId, done.look, newText, script, lay, state.base.width)
+                    var next = state.copy(patches = state.patches + done.patches)
+                    if (layer != null) {
+                        nextId++
+                        next = next.copy(layers = next.layers + layer)
+                    }
+                    apply(next)
+                    // The words that were rewritten are gone from the picture, so they leave the list
+                    if (!add) {
+                        val remaining = result.words.filterIndexed { i, _ -> i !in ids }
+                        ocrResult = OcrResult(result.width, result.height, remaining)
+                    }
+                    ocrFor = sourceKey()
+                    view.ocr = ocrResult
+                    view.picked = emptyList()
+                    picked = emptyList()
+                    if (layer != null) {
+                        closePanel(true)
+                        view.selectedId = layer.id
+                        openText()
+                    } else {
+                        message = "نوشته برداشته شد."
+                        rebuild(build)
+                    }
+                }
+            }
+        }
+
+        fun editDialog(initial: String, add: Boolean) {
+            val result = ocrResult ?: return
+            val ids = picked
+            val input = EditText(this).apply {
+                setText(initial)
+                setTextColor(Color.WHITE)
+                setHintTextColor(0xFF9D93B5.toInt())
+                hint = if (add) "متن تازه" else "متن جایگزین"
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                setPadding(dp(16), dp(12), dp(16), dp(12))
+                background = rounded(SURFACE, 14)
+            }
+            var script = -1
+            val names = listOf("خودکار" to -1, "فارسی و عربی" to 1, "English" to 0, "日本語" to 2)
+            val row = LinearLayout(this)
+            val chips = ArrayList<TextView>()
+            fun paintChips() = chips.forEachIndexed { i, c ->
+                val on = names[i].second == script
+                c.setTextColor(if (on) Color.WHITE else 0xFFC9B8E8.toInt())
+                c.background = rounded(if (on) VIOLET else SURFACE, 16)
+            }
+            names.forEachIndexed { i, (name, value) ->
+                val c = TextView(this).apply {
+                    text = name
+                    textSize = 12f
+                    gravity = Gravity.CENTER
+                    setPadding(dp(10), dp(6), dp(10), dp(6))
+                    setOnClickListener {
+                        script = value
+                        paintChips()
+                    }
+                }
+                chips.add(c)
+                row.addView(c, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginEnd = dp(6) })
+            }
+            paintChips()
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(20), dp(10), dp(20), 0)
+                addView(input)
+                addView(TextView(context).apply {
+                    text = "زبان نوشته (برای انتخاب فونت)"
+                    textSize = 12f
+                    setTextColor(0xFFC9B8E8.toInt())
+                    setPadding(0, dp(10), 0, dp(4))
+                })
+                addView(HorizontalScrollView(context).apply { addView(row) })
+            }
+            androidx.appcompat.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle(if (add) "افزودن متن" else "ویرایش متن")
+                .setView(box)
+                .setPositiveButton("اعمال") { _, _ ->
+                    val text = input.text.toString().trim()
+                    if (text.isNotEmpty()) applyEdit(ids, text, if (script >= 0) script else OcrResult.script(text), add)
+                }
+                .setNegativeButton("لغو", null)
+                .show()
+            input.setSelection(input.text.length)
+            if (result.words.isEmpty()) return
+        }
+
+        view.onPick = { ids ->
+            picked = ids
+            if (panelOpen) rebuild(build)
+        }
+        view.onManual = { box ->
+            val result = ocrResult
+            val source = state.bakedBase()
+            val keep = state.base
+            val key = sourceKey()
+            worker.execute {
+                val text = try {
+                    OcrEngine.recognizeRegion(this, source, box)
+                } catch (e: Exception) {
+                    ""
+                }
+                if (source !== keep) source.recycle()
+                runOnUiThread {
+                    val current = ocrResult ?: result
+                    if (!panelOpen || current == null || sourceKey() != key) return@runOnUiThread
+                    val line = (current.words.maxOfOrNull { it.line } ?: -1) + 1
+                    val paragraph = (current.words.maxOfOrNull { it.para } ?: -1) + 1
+                    val words = current.words + OcrWord(text.replace('\n', ' '), box, 100f, line, paragraph, true)
+                    ocrResult = OcrResult(current.width, current.height, words)
+                    ocrFor = key
+                    view.ocr = ocrResult
+                    view.manualMode = false
+                    picked = listOf(words.size - 1)
+                    view.picked = picked
+                    rebuild(build)
+                }
+            }
+        }
+
+        build = { box ->
+            val result = ocrResult?.takeIf { ocrFor == sourceKey() }
+            when {
+                scanning -> {
+                    box.addView(label("در حال خواندن نوشته‌ها… $percent٪"))
+                    box.addView(strip(listOf(chip("لغو", false) { OcrEngine.cancel() })))
+                }
+                working -> box.addView(label("در حال برداشتن نوشته و ساختن متن تازه…"))
+                result == null -> {
+                    box.addView(label(message.ifEmpty { "نوشته‌های داخل عکس پیدا می‌شن و می‌تونی بخونی، عوض کنی یا برداری. همه‌ی کار روی خود گوشی انجام می‌شه." }))
+                    box.addView(strip(listOf(
+                        chip("تشخیص نوشته‌ها", true) { scan() },
+                        chip("زبان‌ها", false) { languageDialog { rebuild(build) } }
+                    )))
+                }
+                else -> {
+                    box.addView(label(if (message.isNotEmpty()) message else "${result.words.size} کلمه پیدا شد؛ روی کلمه بزن یا انگشتت رو روی چند کلمه بکش."))
+                    box.addView(strip(listOf(
+                        chip("کلمه", view.pickUnit == 0 && !view.manualMode) { view.pickUnit = 0; view.manualMode = false; rebuild(build) },
+                        chip("خط", view.pickUnit == 1 && !view.manualMode) { view.pickUnit = 1; view.manualMode = false; rebuild(build) },
+                        chip("پاراگراف", view.pickUnit == 2 && !view.manualMode) { view.pickUnit = 2; view.manualMode = false; rebuild(build) },
+                        chip(if (view.manualMode) "انتخاب دستی ✓" else "انتخاب دستی", view.manualMode) { view.manualMode = !view.manualMode; rebuild(build) },
+                        chip("همه", false) {
+                            picked = result.words.indices.toList()
+                            view.picked = picked
+                            rebuild(build)
+                        }
+                    )))
+                    if (view.manualMode) box.addView(label("روی عکس یه کادر دور نوشته بکش."))
+                    if (picked.isNotEmpty() && picked.all { it < result.words.size }) {
+                        val text = result.textOf(picked)
+                        box.addView(label(if (text.length > 140) text.take(140) + "…" else text.ifEmpty { "(ناحیه‌ی دستی بدون متن)" }))
+                        box.addView(strip(listOf(
+                            chip("ویرایش متن", true) { editDialog(text, false) },
+                            chip("برداشتن نوشته", false) { applyEdit(picked, "", 0, false) },
+                            chip("افزودن متن", false) { editDialog("", true) }
+                        )))
+                    }
+                    box.addView(strip(listOf(
+                        chip("زبان‌ها", false) { languageDialog { rebuild(build) } },
+                        chip("خواندن دوباره", false) { ocrResult = null; scan() }
+                    )))
+                }
+            }
+        }
+        openPanel("متن هوشمند", PhotoView.Mode.TEXTPICK, build)
+        if (cached == null) scan()
+    }
+
+    /** The languages the recogniser can read: installed ones work at once, the others are optional. */
+    private fun languageDialog(changed: () -> Unit) {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(10), dp(20), dp(4))
+        }
+        lateinit var dialog: androidx.appcompat.app.AlertDialog
+        lateinit var fill: () -> Unit
+        var downloading = ""
+        var percent = 0
+        var cancelled = false
+        fill = {
+            box.removeAllViews()
+            for (lang in OcrLanguages.all) {
+                val installed = OcrLanguages.isInstalled(this, lang.code)
+                val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+                row.addView(TextView(this).apply {
+                    text = lang.name + "\n" + when {
+                        downloading == lang.code -> "در حال دانلود… $percent٪"
+                        installed -> "نصب شده"
+                        else -> "نصب نشده · حدود ${lang.megabytes} مگابایت"
+                    }
+                    textSize = 13f
+                    setTextColor(Color.WHITE)
+                }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                if (!installed && downloading.isEmpty()) {
+                    row.addView(chip("دانلود", true) {
+                        downloading = lang.code
+                        percent = 0
+                        cancelled = false
+                        fill()
+                        worker.execute {
+                            val ok = OcrLanguages.download(this, lang.code, { p ->
+                                if (p / 5 != percent / 5) runOnUiThread { percent = p; if (dialog.isShowing) fill() }
+                            }, { cancelled || !dialog.isShowing })
+                            runOnUiThread {
+                                downloading = ""
+                                if (!ok && !cancelled) Toast.makeText(this, "دانلود انجام نشد؛ اینترنت رو بررسی کن یا فایل رو وارد کن.", Toast.LENGTH_LONG).show()
+                                OcrEngine.release()
+                                if (dialog.isShowing) fill()
+                                changed()
+                            }
+                        }
+                    })
+                    row.addView(chip("وارد کردن فایل", false) {
+                        modelCode = lang.code
+                        modelDone = {
+                            OcrEngine.release()
+                            if (dialog.isShowing) fill()
+                            changed()
+                        }
+                        modelPicker.launch(arrayOf("*/*"))
+                    })
+                } else if (installed && !lang.bundled) {
+                    row.addView(chip("حذف", false) {
+                        OcrLanguages.remove(this, lang.code)
+                        OcrEngine.release()
+                        fill()
+                        changed()
+                    })
+                }
+                box.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
+            }
+            box.addView(TextView(this).apply {
+                text = "انگلیسی و فارسی همراه برنامه‌ان و بدون اینترنت کار می‌کنن. فقط دانلود زبان‌های دیگه اینترنت می‌خواد."
+                textSize = 11f
+                setTextColor(0xFFC9B8E8.toInt())
+            })
+        }
+        fill()
+        OcrLanguages.prepare(this)
+        dialog = androidx.appcompat.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("زبان‌های تشخیص نوشته")
+            .setView(ScrollView(this).apply { addView(box) })
+            .setPositiveButton("بستن") { _, _ -> cancelled = true }
+            .show()
+    }
+
+
     private fun askText(initial: String, done: (String) -> Unit) {
         val input = EditText(this).apply {
             setText(initial)
@@ -1492,7 +2048,7 @@ class PhotoEditorActivity : AppCompatActivity() {
                         }
                     })
                     else -> {
-                        box.addView(strip(listOf("اندازه", "رنگ", "حاشیه", "بک‌گراند", "سایه").mapIndexed { i, name ->
+                        box.addView(strip(listOf("اندازه", "رنگ", "حاشیه", "بک‌گراند", "سایه", "ظاهر").mapIndexed { i, name ->
                             chip(name, sub == i) { sub = i; rebuild(build) }
                         }))
                         if (text.style != 0 && sub in 1..4) {
@@ -1519,6 +2075,19 @@ class PhotoEditorActivity : AppCompatActivity() {
                                 box.addView(hueRow(if (text.background == 0) Color.BLACK else text.background) { c -> updateText { it.copy(background = c) } })
                                 box.addView(slider("فاصله از متن", (text.bgPadding * 100).roundToInt(), 5, 80) { v -> updateText { it.copy(bgPadding = v / 100f) } })
                                 box.addView(slider("گردی گوشه‌ها", (text.bgRadius * 100).roundToInt()) { v -> updateText { it.copy(bgRadius = v / 100f) } })
+                            }
+                            5 -> {
+                                box.addView(slider("ضخامت حروف", if (text.weight > 0) text.weight / 10 else 60, 10, 90) { v -> updateText { it.copy(weight = v * 10) } })
+                                box.addView(slider("فاصله‌ی خطوط", (text.lineGap * 100).roundToInt(), 50, 250) { v -> updateText { it.copy(lineGap = v / 100f) } })
+                                box.addView(slider("زاویه", sel.rotation.roundToInt(), -90, 90) { v ->
+                                    apply(state.copy(layers = state.layers.map { if (it.id == sel.id) it.copy(rotation = v.toFloat()) else it }))
+                                })
+                                box.addView(strip(listOf("چپ" to 0, "وسط" to 1, "راست" to 2).map { (name, value) ->
+                                    chip(name, text.align == value) {
+                                        updateText { it.copy(align = value) }
+                                        rebuild(build)
+                                    }
+                                }))
                             }
                             else -> {
                                 box.addView(label("رنگ سایه"))
