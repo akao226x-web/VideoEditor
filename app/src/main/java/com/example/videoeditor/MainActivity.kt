@@ -64,6 +64,7 @@ import kotlin.concurrent.thread
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -1396,6 +1397,10 @@ class MainActivity : AppCompatActivity() {
         mover.addView(photoView, FrameLayout.LayoutParams(0, 0, Gravity.CENTER))
         fxLayer = FxLayer(this)
         mover.addView(fxLayer, FrameLayout.LayoutParams(0, 0, Gravity.CENTER))
+        maskFxView = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY; visibility = View.GONE }
+        mover.addView(maskFxView, FrameLayout.LayoutParams(0, 0, Gravity.CENTER))
+        maskEdit = MaskEditView(this).apply { visibility = View.GONE; onMove = ::maskMoved; onScale = ::maskScaled }
+        mover.addView(maskEdit, FrameLayout.LayoutParams(0, 0, Gravity.CENTER))
         // The video and the old picture of a cut move together inside this group
         videoGroup = FrameLayout(this)
         videoGroup.addView(mover, MATCH_PARENT, MATCH_PARENT)
@@ -1732,6 +1737,7 @@ class MainActivity : AppCompatActivity() {
             Triple(R.drawable.ic_cutout, "حذف بک‌گراند") { if (Pro.gate(this)) cutoutTool() }
         ))
         tool(R.drawable.ic_adjust, "تنظیم رنگ", true) { adjustPanel() }
+        tool(R.drawable.ic_target, "افکت ردیابی", true) { if (Pro.gate(this)) maskPanel() }
         menuTool(R.drawable.ic_expand, "بیشتر", true, listOf(
             Triple(R.drawable.ic_freeze, "فریز") { freezeFrame() },
             Triple(R.drawable.ic_rotate, "چرخش") { editClip { it.copy(rotation = (it.rotation + 90) % 360) } },
@@ -2070,6 +2076,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun closePanel() {
         stopTemplates()
+        if (maskEditing) {
+            maskEditing = false
+            maskEdit.visibility = View.GONE
+        }
         timeline.visibility = View.VISIBLE
         layerPanelOpen = false
         if (multiMode) {
@@ -4105,6 +4115,277 @@ class MainActivity : AppCompatActivity() {
         return ChromaKey.apply(picture, chroma, back ?: Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLACK) })
     }
 
+
+    // ---------- Tracked effects (masks) ----------
+    private var maskSel: Long? = null
+    private var maskTab = 0
+    private lateinit var maskFxView: ImageView
+    private lateinit var maskEdit: MaskEditView
+    private var maskEditing = false
+    private var maskEditAt = 0L
+    private var maskPic: Bitmap? = null
+    private var maskOut: Bitmap? = null
+    private var maskKey = ""
+    private var maskLast = 0L
+
+    private fun maskList(): List<TrackedMask> = project.masks
+
+    /** Edits made in quick succession count as one step of undo. */
+    private fun setMasks(list: List<TrackedMask>) {
+        val now = System.currentTimeMillis()
+        if (now - maskEditAt > 1500) remember()
+        maskEditAt = now
+        project = project.copy(masks = list)
+        saveSoon()
+    }
+
+    private fun editMask(id: Long, edit: (TrackedMask) -> TrackedMask) {
+        setMasks(maskList().map { if (it.id == id) edit(it) else it })
+        updatePreview()
+    }
+
+    private fun maskSource(): Long? = currentIndex()?.let { sourceTime(it) }
+
+    private fun addMask(kind: Int, cx: Float = 0.5f, cy: Float = 0.5f, rw: Float = 0.25f, rh: Float = 0.25f, pts: List<Float> = emptyList()) {
+        val index = currentIndex() ?: return
+        val clip = project.clips[index]
+        if (clip.photo) return
+        val n = maskList().size + 1
+        val m = TrackedMask(
+            System.nanoTime(), "ماسک $n", clip.uri.toString(), kind, cx, cy, rw, rh, points = pts,
+            fx = MaskFx(tintAmount = 0.6f, glowAmount = 0.5f), fromMs = clip.startMs, toMs = clip.endMs
+        )
+        maskSel = m.id
+        setMasks(maskList() + m)
+        updatePreview()
+        maskPanel()
+    }
+
+    private fun maskPanel() {
+        if (currentIndex() == null) return
+        val uri = project.clips[currentIndex()!!].uri.toString()
+        val list = maskList().filter { it.uri == uri }
+        val sel = list.firstOrNull { it.id == maskSel } ?: list.firstOrNull()
+        maskSel = sel?.id
+        openPanel(dp(420), 0.6f)
+        maskEditing = true
+        strip(listOf(
+            button("بیضی") { addMask(0) },
+            button("مستطیل") { addMask(1) },
+            button("قلم آزاد") { MaskUi.draw(this, false) { cx, cy, w, h, p -> addMask(2, cx, cy, w, h, p) } },
+            button("قلم نقطه‌ای") { MaskUi.draw(this, true) { cx, cy, w, h, p -> addMask(2, cx, cy, w, h, p) } }
+        ))
+        if (list.isNotEmpty()) strip(list.map { m ->
+            button((if (m.hidden) "◌ " else "● ") + m.name, m.id == sel?.id) { maskSel = m.id; maskPanel() }
+        })
+        if (sel == null) return
+        strip(listOf(
+            button(if (sel.hidden) "نمایش" else "پنهان") { editMask(sel.id) { it.copy(hidden = !it.hidden) }; maskPanel() },
+            button(if (sel.locked) "باز کردن قفل" else "قفل") { editMask(sel.id) { it.copy(locked = !it.locked) }; maskPanel() },
+            button("نام") { renameMask(sel) },
+            button("حذف") { setMasks(maskList().filter { it.id != sel.id }); maskSel = null; updatePreview(); maskPanel() }
+        ))
+        if (sel.locked) return
+        strip(listOf("شکل", "افکت", "ردیابی").mapIndexed { i, t -> mainTab(t, i == maskTab) { maskTab = i; maskPanel() } })
+        val fx = sel.fx
+        fun fxEdit(f: (MaskFx) -> MaskFx) = editMask(sel.id) { it.copy(fx = f(it.fx)) }
+        fun pct(v: Float) = (v * 100).toInt()
+        when (maskTab) {
+            0 -> {
+                slider("عرض", 3, 100, pct(sel.rw)) { v -> editMask(sel.id) { it.copy(rw = v / 100f) } }
+                slider("ارتفاع", 3, 100, pct(sel.rh)) { v -> editMask(sel.id) { it.copy(rh = v / 100f) } }
+                slider("چرخش", -180, 180, sel.angle.toInt()) { v -> editMask(sel.id) { it.copy(angle = v.toFloat()) } }
+                slider("نرمی لبه", 0, 100, pct(sel.feather)) { v -> editMask(sel.id) { it.copy(feather = v / 100f) } }
+                slider("گسترش", -50, 100, pct(sel.expand)) { v -> editMask(sel.id) { it.copy(expand = v / 100f) } }
+                strip(listOf(button(if (sel.invert) "معکوس: روشن" else "معکوس: خاموش", sel.invert) {
+                    editMask(sel.id) { it.copy(invert = !it.invert) }; maskPanel()
+                }))
+                slider("جای افقی", 0, 100, pct(sel.cx)) { v -> editMask(sel.id) { it.copy(cx = v / 100f) } }
+                slider("جای عمودی", 0, 100, pct(sel.cy)) { v -> editMask(sel.id) { it.copy(cy = v / 100f) } }
+            }
+            1 -> {
+                slider("شدت", 0, 100, pct(between(sel.keys, maskSource() ?: 0)?.alpha ?: 1f)) { v ->
+                    val t = maskSource() ?: 0
+                    editMask(sel.id) { m ->
+                        val k = between(m.keys, t) ?: Keyframe(t)
+                        m.copy(keys = (m.keys.filter { it.timeMs != t } + k.copy(timeMs = t, alpha = v / 100f)).sortedBy { it.timeMs })
+                    }
+                }
+                slider("رنگ‌ طیف", -100, 100, pct(fx.hue)) { v -> fxEdit { it.copy(hue = v / 100f) } }
+                slider("اشباع", -100, 100, pct(fx.saturation)) { v -> fxEdit { it.copy(saturation = v / 100f) } }
+                slider("روشنایی", -100, 100, pct(fx.brightness)) { v -> fxEdit { it.copy(brightness = v / 100f) } }
+                slider("کنتراست", -100, 100, pct(fx.contrast)) { v -> fxEdit { it.copy(contrast = v / 100f) } }
+                panel.addView(label("رنگ"))
+                strip(listOf(0xFFFF1744, 0xFFFF9100, 0xFFFFEA00, 0xFF00E676, 0xFF00B0FF, 0xFF8E5CFF, 0xFFFF4DD2, 0xFFFFFFFF).map { c ->
+                    swatch(c.toInt()) { fxEdit { it.copy(tint = c.toInt(), glow = c.toInt()) } }
+                })
+                slider("مقدار رنگ", 0, 100, pct(fx.tintAmount)) { v -> fxEdit { it.copy(tintAmount = v / 100f) } }
+                slider("درخشش", 0, 100, pct(fx.glowAmount)) { v -> fxEdit { it.copy(glowAmount = v / 100f) } }
+                slider("اندازه درخشش", 0, 100, pct(fx.glowSize)) { v -> fxEdit { it.copy(glowSize = v / 100f) } }
+                slider("بلور", 0, 100, pct(fx.blur)) { v -> fxEdit { it.copy(blur = v / 100f) } }
+                slider("جدا شدن RGB", 0, 100, pct(fx.rgbSplit)) { v -> fxEdit { it.copy(rgbSplit = v / 100f) } }
+                slider("گلیچ", 0, 100, pct(fx.glitch)) { v -> fxEdit { it.copy(glitch = v / 100f) } }
+                strip(listOf(button(if (fx.energy) "انرژی: روشن" else "انرژی: خاموش", fx.energy) {
+                    fxEdit { it.copy(energy = !it.energy) }; maskPanel()
+                }))
+            }
+            else -> {
+                panel.addView(label("${sel.keys.size} نقطه کلیدی"))
+                panel.addView(label("کیفیت ردیابی"))
+                strip(listOf("سریع", "معمولی", "دقیق").mapIndexed { i, t ->
+                    button(t, sel.quality == i) { editMask(sel.id) { it.copy(quality = i) }; maskPanel() }
+                })
+                val again = if (sel.keys.isEmpty()) "" else "محاسبه مجدد "
+                strip(listOf(
+                    button(again + "ردیابی به جلو") { trackMask(sel, 1) },
+                    button(again + "به عقب") { trackMask(sel, -1) },
+                    button(again + "هر دو") { trackMask(sel, 0) }
+                ))
+                strip(listOf(
+                    button("◆ ثبت جا و اندازه") {
+                        val t = maskSource() ?: return@button
+                        editMask(sel.id) { m ->
+                            val k = between(m.keys, t) ?: Keyframe(t)
+                            m.copy(keys = (m.keys.filter { it.timeMs != t } + k.copy(timeMs = t)).sortedBy { it.timeMs })
+                        }
+                        maskPanel()
+                    },
+                    button("حذف کلید اینجا") {
+                        val t = maskSource() ?: return@button
+                        editMask(sel.id) { m -> m.copy(keys = m.keys.filter { Math.abs(it.timeMs - t) > 60 }) }
+                        maskPanel()
+                    },
+                    button("پاک کردن ردیابی") { editMask(sel.id) { it.copy(keys = emptyList()) }; maskPanel() }
+                ))
+                slider("اندازه در این لحظه", 20, 300, pct(between(sel.keys, maskSource() ?: 0)?.zoom ?: 1f)) { v ->
+                    val t = maskSource() ?: 0
+                    editMask(sel.id) { m ->
+                        val k = between(m.keys, t) ?: Keyframe(t)
+                        m.copy(keys = (m.keys.filter { it.timeMs != t } + k.copy(timeMs = t, zoom = v / 100f)).sortedBy { it.timeMs })
+                    }
+                }
+                slider("چرخش در این لحظه", -180, 180, (between(sel.keys, maskSource() ?: 0)?.angle ?: 0f).toInt()) { v ->
+                    val t = maskSource() ?: 0
+                    editMask(sel.id) { m ->
+                        val k = between(m.keys, t) ?: Keyframe(t)
+                        m.copy(keys = (m.keys.filter { it.timeMs != t } + k.copy(timeMs = t, angle = v.toFloat())).sortedBy { it.timeMs })
+                    }
+                }
+            }
+        }
+        panel.addView(button("تأیید ✓", primary = true) { closePanel(); updatePreview() })
+    }
+
+    private fun renameMask(m: TrackedMask) {
+        val input = EditText(this).apply { setText(m.name); setTextColor(Color.WHITE) }
+        AlertDialog.Builder(this)
+            .setView(input)
+            .setPositiveButton("تأیید") { _, _ ->
+                editMask(m.id) { it.copy(name = input.text.toString().ifBlank { it.name }) }
+                maskPanel()
+            }
+            .setNegativeButton("انصراف", null)
+            .show()
+    }
+
+    /** direction 1 forward, -1 back, 0 both. The mask centre as it is at this moment is followed. */
+    private fun trackMask(m: TrackedMask, direction: Int) {
+        val index = currentIndex() ?: return
+        val clip = project.clips[index]
+        val src = sourceTime(index)
+        val p = MaskMath.pose(m, src)
+        val radius = (max(m.rw, m.rh) / 2f).coerceIn(0.03f, 0.3f)
+        val u0 = p.cx
+        val v0 = p.cy
+        trackAsync(clip, src, u0, v0, radius, direction == 0, m.quality) { points ->
+            val keep = points.filter { pt ->
+                when (direction) { 1 -> pt.timeMs >= src; -1 -> pt.timeMs <= src; else -> true }
+            }
+            if (keep.size < 2) return@trackAsync
+            val lo = keep.minOf { it.timeMs }
+            val hi = keep.maxOf { it.timeMs }
+            editMask(m.id) { mk ->
+                val made = keep.map { pt ->
+                    val old = between(mk.keys, pt.timeMs)
+                    Keyframe(pt.timeMs, old?.zoom ?: 1f, pt.u - mk.cx, pt.v - mk.cy, old?.angle ?: 0f, Ease.LINEAR, old?.alpha ?: 1f)
+                }
+                mk.copy(keys = (mk.keys.filter { it.timeMs < lo || it.timeMs > hi } + made).sortedBy { it.timeMs })
+            }
+            // the user sees where the following ended, instead of the app going on silently
+            AlertDialog.Builder(this)
+                .setMessage("ردیابی تا ${(hi - clip.startMs) / 1000.0} ثانیه ادامه پیدا کرد. اگر از آنجا درست نبود، با «◆ ثبت جا و اندازه» اصلاحش کن.")
+                .setPositiveButton("باشه", null)
+                .show()
+            maskPanel()
+        }
+    }
+
+    private fun maskPreview(clip: Clip) {
+        val size = texture.layoutParams
+        resize(maskFxView, size.width, size.height)
+        maskFxView.rotation = texture.rotation
+        resize(maskEdit, size.width, size.height)
+        maskEdit.rotation = texture.rotation
+        val idx = project.indexAt(positionMs)
+        val id = clip.uri.toString()
+        val src = sourceTime(idx)
+        val sel = project.masks.firstOrNull { it.id == maskSel && it.uri == id }
+        if (maskEditing && sel != null && !clip.photo) {
+            maskEdit.show(sel.kind, MaskMath.pose(sel, src))
+            maskEdit.visibility = View.VISIBLE
+        } else maskEdit.visibility = View.GONE
+        // Only a few masks are drawn in the preview, so that weak phones stay usable; the export has all of them
+        val active = if (clip.photo) emptyList() else project.masks.filter { MaskMath.active(it, id, src) }.take(3)
+        if (active.isEmpty() || !texture.isAvailable || size.width < 8) {
+            maskFxView.visibility = View.GONE
+            maskKey = ""
+            return
+        }
+        val key = "$positionMs|${active.hashCode()}|${size.width}x${size.height}"
+        if (key == maskKey && maskFxView.visibility == View.VISIBLE) return
+        val now = System.currentTimeMillis()
+        if (player.isPlaying && now - maskLast < 110 && maskFxView.visibility == View.VISIBLE) return
+        val pw = 176
+        val ph = (pw * size.height / size.width.toFloat()).toInt().coerceAtLeast(16)
+        if (maskPic?.let { it.width != pw || it.height != ph } != false) {
+            maskPic = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
+            maskOut = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
+        }
+        val pic = texture.getBitmap(maskPic!!) ?: return
+        MaskCpu.render(pic, active, src, positionMs - project.startOf(idx), maskOut!!)
+        maskFxView.setImageBitmap(maskOut)
+        maskFxView.invalidate()
+        maskFxView.visibility = View.VISIBLE
+        maskKey = key
+        maskLast = now
+    }
+
+    private fun maskMoved(dx: Float, dy: Float) {
+        val sel = maskList().firstOrNull { it.id == maskSel } ?: return
+        if (sel.locked) return
+        val t = maskSource() ?: return
+        editMask(sel.id) { m ->
+            if (m.keys.isEmpty()) m.copy(cx = (m.cx + dx).coerceIn(0f, 1f), cy = (m.cy + dy).coerceIn(0f, 1f))
+            else {
+                val k = between(m.keys, t) ?: Keyframe(t)
+                m.copy(keys = (m.keys.filter { it.timeMs != t } + k.copy(timeMs = t, x = k.x + dx, y = k.y + dy)).sortedBy { it.timeMs })
+            }
+        }
+    }
+
+    private fun maskScaled(f: Float) {
+        val sel = maskList().firstOrNull { it.id == maskSel } ?: return
+        if (sel.locked) return
+        val t = maskSource() ?: return
+        editMask(sel.id) { m ->
+            if (m.keys.isEmpty()) m.copy(rw = (m.rw * f).coerceIn(0.02f, 1f), rh = (m.rh * f).coerceIn(0.02f, 1f))
+            else {
+                val k = between(m.keys, t) ?: Keyframe(t)
+                m.copy(keys = (m.keys.filter { it.timeMs != t } + k.copy(timeMs = t, zoom = (k.zoom * f).coerceIn(0.1f, 5f))).sortedBy { it.timeMs })
+            }
+        }
+    }
+
     private fun cutoutTool() {
         val index = currentIndex() ?: return
         if (project.clips[index].cutout == null) return enterPick(2)
@@ -4252,7 +4533,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Follows the spot through the video in the background and reports how far it got. */
     private fun trackAsync(
-        clip: Clip, src: Long, u: Float, v: Float, radius: Float, both: Boolean, done: (List<TrackPoint>) -> Unit
+        clip: Clip, src: Long, u: Float, v: Float, radius: Float, both: Boolean, quality: Int = 1, done: (List<TrackPoint>) -> Unit
     ) {
         val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
         val box = FrameLayout(this).apply { setPadding(dp(24), dp(16), dp(24), dp(8)) }
@@ -4269,11 +4550,11 @@ class MainActivity : AppCompatActivity() {
                 val scale = if (both) 50 else 100
                 val ahead = Tracker.track(
                     this, clip, src, minOf(clip.endMs, src + 15000), u, v, radius,
-                    { p -> runOnUiThread { bar.progress = (p * scale).toInt() } }, { cancelled }
+                    { p -> runOnUiThread { bar.progress = (p * scale).toInt() } }, { cancelled }, quality
                 )
                 val behind = if (both && !cancelled) Tracker.track(
                     this, clip, src, maxOf(clip.startMs, src - 15000), u, v, radius,
-                    { p -> runOnUiThread { bar.progress = 50 + (p * 50).toInt() } }, { cancelled }
+                    { p -> runOnUiThread { bar.progress = 50 + (p * 50).toInt() } }, { cancelled }, quality
                 ) else emptyList()
                 (behind + ahead).distinctBy { it.timeMs }.sortedBy { it.timeMs }
             }.getOrDefault(emptyList())
@@ -4682,6 +4963,7 @@ class MainActivity : AppCompatActivity() {
             if (chroma != null && picture != null) picture = keyedPreview(picture, chroma)
         }
         fxLayer.show(picture, state, positionMs, grayFilter, chroma != null)
+        maskPreview(clip)
     }
 
     /** The look of the cut that is running now, if it is one of the newer kinds. */

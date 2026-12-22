@@ -8,7 +8,9 @@ object AssistantKnowledge {
         related: List<String> = emptyList(), action: String = ""
     ) = Knowledge(id, section, title, keys, answer, steps, where, tip, related, action)
 
-    val all: List<Knowledge> = listOf(
+    val all: List<Knowledge> by lazy { base + KnowledgeA.list + KnowledgeB1.list + KnowledgeB2.list + KnowledgeB3.list }
+
+    private val base: List<Knowledge> = listOf(
         // ---------- General / home ----------
         e("about", "all", "Creative", "کریتیو برنامه معرفی ویرایشگر",
             "Creative یک ویرایشگر ویدیو و عکس است که روی گوشی و بدون اینترنت کار می‌کند. ویرایش ویدیو با تایم‌لاین، افکت، متن، آهنگ و کیف‌فریم دارد و ویرایش عکس با فیلتر، روتوش، شکل‌ها، متن و نقاشی."),
