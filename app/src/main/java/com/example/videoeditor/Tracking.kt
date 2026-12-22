@@ -55,9 +55,6 @@ data class TrackPoint(val timeMs: Long, val u: Float, val v: Float)
 
 /** Follows a small patch of picture from frame to frame by comparing brightness. */
 object Tracker {
-    private const val WIDTH = 160
-    private const val STEP_MS = 100L
-    private const val SEARCH = 14
 
     private class Gray(val w: Int, val h: Int, val v: IntArray)
 
@@ -81,8 +78,11 @@ object Tracker {
      */
     fun track(
         context: Context, clip: Clip, fromMs: Long, toMs: Long, u0: Float, v0: Float, radius: Float,
-        progress: (Float) -> Unit, cancelled: () -> Boolean
+        progress: (Float) -> Unit, cancelled: () -> Boolean, quality: Int = 1
     ): List<TrackPoint> {
+        val WIDTH = when (quality) { 0 -> 112; 2 -> 224; else -> 160 }
+        val STEP_MS = when (quality) { 0 -> 200L; 2 -> 66L; else -> 100L }
+        val SEARCH = when (quality) { 0 -> 10; 2 -> 18; else -> 14 }
         val retriever = MediaMetadataRetriever()
         try {
             retriever.setDataSource(context, clip.uri)

@@ -1399,6 +1399,8 @@ class MainActivity : AppCompatActivity() {
         mover.addView(fxLayer, FrameLayout.LayoutParams(0, 0, Gravity.CENTER))
         maskFxView = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY; visibility = View.GONE }
         mover.addView(maskFxView, FrameLayout.LayoutParams(0, 0, Gravity.CENTER))
+        maskEdit = MaskEditView(this).apply { visibility = View.GONE; onMove = ::maskMoved; onScale = ::maskScaled }
+        mover.addView(maskEdit, FrameLayout.LayoutParams(0, 0, Gravity.CENTER))
         // The video and the old picture of a cut move together inside this group
         videoGroup = FrameLayout(this)
         videoGroup.addView(mover, MATCH_PARENT, MATCH_PARENT)
@@ -2074,6 +2076,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun closePanel() {
         stopTemplates()
+        if (maskEditing) {
+            maskEditing = false
+            maskEdit.visibility = View.GONE
+        }
         timeline.visibility = View.VISIBLE
         layerPanelOpen = false
         if (multiMode) {
@@ -4111,24 +4117,26 @@ class MainActivity : AppCompatActivity() {
 
 
     // ---------- Tracked effects (masks) ----------
-    private var masks: List<TrackedMask> = emptyList()
-    private var masksFor: String? = null
     private var maskSel: Long? = null
     private var maskTab = 0
     private lateinit var maskFxView: ImageView
+    private lateinit var maskEdit: MaskEditView
+    private var maskEditing = false
+    private var maskEditAt = 0L
+    private var maskPic: Bitmap? = null
+    private var maskOut: Bitmap? = null
+    private var maskKey = ""
+    private var maskLast = 0L
 
-    private fun maskList(): List<TrackedMask> {
-        val id = Store.currentId(this)
-        if (masksFor != id) {
-            masksFor = id
-            masks = MaskStore.load(this)
-        }
-        return masks
-    }
+    private fun maskList(): List<TrackedMask> = project.masks
 
+    /** Edits made in quick succession count as one step of undo. */
     private fun setMasks(list: List<TrackedMask>) {
-        masks = list
-        MaskStore.save(this, list)
+        val now = System.currentTimeMillis()
+        if (now - maskEditAt > 1500) remember()
+        maskEditAt = now
+        project = project.copy(masks = list)
+        saveSoon()
     }
 
     private fun editMask(id: Long, edit: (TrackedMask) -> TrackedMask) {
@@ -4160,6 +4168,7 @@ class MainActivity : AppCompatActivity() {
         val sel = list.firstOrNull { it.id == maskSel } ?: list.firstOrNull()
         maskSel = sel?.id
         openPanel(dp(420), 0.6f)
+        maskEditing = true
         strip(listOf(
             button("بیضی") { addMask(0) },
             button("مستطیل") { addMask(1) },
@@ -4222,10 +4231,15 @@ class MainActivity : AppCompatActivity() {
             }
             else -> {
                 panel.addView(label("${sel.keys.size} نقطه کلیدی"))
+                panel.addView(label("کیفیت ردیابی"))
+                strip(listOf("سریع", "معمولی", "دقیق").mapIndexed { i, t ->
+                    button(t, sel.quality == i) { editMask(sel.id) { it.copy(quality = i) }; maskPanel() }
+                })
+                val again = if (sel.keys.isEmpty()) "" else "محاسبه مجدد "
                 strip(listOf(
-                    button("ردیابی به جلو") { trackMask(sel, 1) },
-                    button("ردیابی به عقب") { trackMask(sel, -1) },
-                    button("هر دو") { trackMask(sel, 0) }
+                    button(again + "ردیابی به جلو") { trackMask(sel, 1) },
+                    button(again + "به عقب") { trackMask(sel, -1) },
+                    button(again + "هر دو") { trackMask(sel, 0) }
                 ))
                 strip(listOf(
                     button("◆ ثبت جا و اندازه") {
@@ -4283,7 +4297,7 @@ class MainActivity : AppCompatActivity() {
         val radius = (max(m.rw, m.rh) / 2f).coerceIn(0.03f, 0.3f)
         val u0 = p.cx
         val v0 = p.cy
-        trackAsync(clip, src, u0, v0, radius, direction == 0) { points ->
+        trackAsync(clip, src, u0, v0, radius, direction == 0, m.quality) { points ->
             val keep = points.filter { pt ->
                 when (direction) { 1 -> pt.timeMs >= src; -1 -> pt.timeMs <= src; else -> true }
             }
@@ -4306,24 +4320,70 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun maskPreview(clip: Clip, picture: Bitmap?) {
+    private fun maskPreview(clip: Clip) {
         val size = texture.layoutParams
         resize(maskFxView, size.width, size.height)
         maskFxView.rotation = texture.rotation
+        resize(maskEdit, size.width, size.height)
+        maskEdit.rotation = texture.rotation
         val idx = project.indexAt(positionMs)
-        if (clip.photo || picture == null || idx >= project.clips.size) {
-            maskFxView.visibility = View.GONE
-            return
-        }
-        val src = sourceTime(idx)
         val id = clip.uri.toString()
-        val active = maskList().filter { MaskMath.active(it, id, src) }
-        if (active.isEmpty()) {
+        val src = sourceTime(idx)
+        val sel = project.masks.firstOrNull { it.id == maskSel && it.uri == id }
+        if (maskEditing && sel != null && !clip.photo) {
+            maskEdit.show(sel.kind, MaskMath.pose(sel, src))
+            maskEdit.visibility = View.VISIBLE
+        } else maskEdit.visibility = View.GONE
+        // Only a few masks are drawn in the preview, so that weak phones stay usable; the export has all of them
+        val active = if (clip.photo) emptyList() else project.masks.filter { MaskMath.active(it, id, src) }.take(3)
+        if (active.isEmpty() || !texture.isAvailable || size.width < 8) {
             maskFxView.visibility = View.GONE
+            maskKey = ""
             return
         }
-        maskFxView.setImageBitmap(MaskPreview.render(picture, active, src, positionMs))
+        val key = "$positionMs|${active.hashCode()}|${size.width}x${size.height}"
+        if (key == maskKey && maskFxView.visibility == View.VISIBLE) return
+        val now = System.currentTimeMillis()
+        if (player.isPlaying && now - maskLast < 110 && maskFxView.visibility == View.VISIBLE) return
+        val pw = 176
+        val ph = (pw * size.height / size.width.toFloat()).toInt().coerceAtLeast(16)
+        if (maskPic?.let { it.width != pw || it.height != ph } != false) {
+            maskPic = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
+            maskOut = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
+        }
+        val pic = texture.getBitmap(maskPic!!) ?: return
+        MaskCpu.render(pic, active, src, positionMs - project.startOf(idx), maskOut!!)
+        maskFxView.setImageBitmap(maskOut)
+        maskFxView.invalidate()
         maskFxView.visibility = View.VISIBLE
+        maskKey = key
+        maskLast = now
+    }
+
+    private fun maskMoved(dx: Float, dy: Float) {
+        val sel = maskList().firstOrNull { it.id == maskSel } ?: return
+        if (sel.locked) return
+        val t = maskSource() ?: return
+        editMask(sel.id) { m ->
+            if (m.keys.isEmpty()) m.copy(cx = (m.cx + dx).coerceIn(0f, 1f), cy = (m.cy + dy).coerceIn(0f, 1f))
+            else {
+                val k = between(m.keys, t) ?: Keyframe(t)
+                m.copy(keys = (m.keys.filter { it.timeMs != t } + k.copy(timeMs = t, x = k.x + dx, y = k.y + dy)).sortedBy { it.timeMs })
+            }
+        }
+    }
+
+    private fun maskScaled(f: Float) {
+        val sel = maskList().firstOrNull { it.id == maskSel } ?: return
+        if (sel.locked) return
+        val t = maskSource() ?: return
+        editMask(sel.id) { m ->
+            if (m.keys.isEmpty()) m.copy(rw = (m.rw * f).coerceIn(0.02f, 1f), rh = (m.rh * f).coerceIn(0.02f, 1f))
+            else {
+                val k = between(m.keys, t) ?: Keyframe(t)
+                m.copy(keys = (m.keys.filter { it.timeMs != t } + k.copy(timeMs = t, zoom = (k.zoom * f).coerceIn(0.1f, 5f))).sortedBy { it.timeMs })
+            }
+        }
     }
 
     private fun cutoutTool() {
@@ -4473,7 +4533,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Follows the spot through the video in the background and reports how far it got. */
     private fun trackAsync(
-        clip: Clip, src: Long, u: Float, v: Float, radius: Float, both: Boolean, done: (List<TrackPoint>) -> Unit
+        clip: Clip, src: Long, u: Float, v: Float, radius: Float, both: Boolean, quality: Int = 1, done: (List<TrackPoint>) -> Unit
     ) {
         val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply { max = 100 }
         val box = FrameLayout(this).apply { setPadding(dp(24), dp(16), dp(24), dp(8)) }
@@ -4490,11 +4550,11 @@ class MainActivity : AppCompatActivity() {
                 val scale = if (both) 50 else 100
                 val ahead = Tracker.track(
                     this, clip, src, minOf(clip.endMs, src + 15000), u, v, radius,
-                    { p -> runOnUiThread { bar.progress = (p * scale).toInt() } }, { cancelled }
+                    { p -> runOnUiThread { bar.progress = (p * scale).toInt() } }, { cancelled }, quality
                 )
                 val behind = if (both && !cancelled) Tracker.track(
                     this, clip, src, maxOf(clip.startMs, src - 15000), u, v, radius,
-                    { p -> runOnUiThread { bar.progress = 50 + (p * 50).toInt() } }, { cancelled }
+                    { p -> runOnUiThread { bar.progress = 50 + (p * 50).toInt() } }, { cancelled }, quality
                 ) else emptyList()
                 (behind + ahead).distinctBy { it.timeMs }.sortedBy { it.timeMs }
             }.getOrDefault(emptyList())
@@ -4894,8 +4954,7 @@ class MainActivity : AppCompatActivity() {
         } else if (photoView.visibility != View.GONE) photoView.visibility = View.GONE
         var picture: Bitmap? = null
         val chroma = clip.chroma.takeIf { !clip.photo }
-        val maskOn = !clip.photo && maskList().any { it.uri == clip.uri.toString() && !it.hidden }
-        if ((state.needsPicture || chroma != null || maskOn) && texture.isAvailable && size.width > 8) {
+        if ((state.needsPicture || chroma != null) && texture.isAvailable && size.width > 8) {
             val w = maxOf(2, size.width / 2)
             val h = maxOf(2, size.height / 2)
             val reuse = fxPicture?.takeIf { it.width == w && it.height == h }
@@ -4904,7 +4963,7 @@ class MainActivity : AppCompatActivity() {
             if (chroma != null && picture != null) picture = keyedPreview(picture, chroma)
         }
         fxLayer.show(picture, state, positionMs, grayFilter, chroma != null)
-        maskPreview(clip, if (maskOn) picture else null)
+        maskPreview(clip)
     }
 
     /** The look of the cut that is running now, if it is one of the newer kinds. */

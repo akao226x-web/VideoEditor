@@ -76,3 +76,57 @@ object MaskUi {
             .show()
     }
 }
+
+/** Shows the outline of the chosen mask on the picture: one finger moves it, two fingers resize it. */
+class MaskEditView(context: Context) : View(context) {
+    var onMove: (Float, Float) -> Unit = { _, _ -> }
+    var onScale: (Float) -> Unit = {}
+    private var pose: MaskMath.Pose? = null
+    private var kind = 0
+    private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xFFFFFFFF.toInt(); style = Paint.Style.STROKE; strokeWidth = 3f
+        pathEffect = android.graphics.DashPathEffect(floatArrayOf(14f, 10f), 0f)
+    }
+    private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFF3B5C.toInt() }
+    private var lastX = 0f
+    private var lastY = 0f
+    private var lastDist = 0f
+
+    fun show(kind: Int, pose: MaskMath.Pose) {
+        this.kind = kind
+        this.pose = pose
+        invalidate()
+    }
+
+    override fun onDraw(c: Canvas) {
+        val p = pose ?: return
+        c.save()
+        c.translate(p.cx * width, p.cy * height)
+        c.rotate(p.angle)
+        val r = android.graphics.RectF(-p.hx * width, -p.hy * height, p.hx * width, p.hy * height)
+        if (kind == 0) c.drawOval(r, line) else c.drawRect(r, line)
+        c.restore()
+        c.drawCircle(p.cx * width, p.cy * height, 8f, dot)
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (width == 0 || height == 0) return false
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { lastX = e.x; lastY = e.y; lastDist = 0f }
+            MotionEvent.ACTION_POINTER_DOWN -> lastDist = dist(e)
+            MotionEvent.ACTION_MOVE -> if (e.pointerCount >= 2) {
+                val d = dist(e)
+                if (lastDist > 0f && d > 0f) onScale(d / lastDist)
+                lastDist = d
+                lastX = e.x; lastY = e.y
+            } else {
+                onMove((e.x - lastX) / width, (e.y - lastY) / height)
+                lastX = e.x; lastY = e.y
+            }
+            MotionEvent.ACTION_POINTER_UP -> { lastDist = 0f; lastX = e.getX(0); lastY = e.getY(0) }
+        }
+        return true
+    }
+
+    private fun dist(e: MotionEvent) = Math.hypot((e.getX(0) - e.getX(1)).toDouble(), (e.getY(0) - e.getY(1)).toDouble()).toFloat()
+}

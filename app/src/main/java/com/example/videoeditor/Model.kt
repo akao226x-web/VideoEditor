@@ -427,7 +427,9 @@ data class Project(
     /** 0 keeps the size of the first video; otherwise an entry of ASPECTS. */
     val aspect: Int = 0,
     /** True: the video fills the frame (the edges are cut); false: all of it is shown, with black bars. */
-    val fill: Boolean = true
+    val fill: Boolean = true,
+    /** Areas with effects that follow the picture; saved with the project. */
+    val masks: List<TrackedMask> = emptyList()
 ) {
     val videoMs: Long get() = clips.sumOf { it.lengthMs }
 

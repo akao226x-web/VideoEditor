@@ -76,7 +76,9 @@ data class TrackedMask(
     val fx: MaskFx = MaskFx(),
     val keys: List<Keyframe> = emptyList(),
     val fromMs: Long = 0,
-    val toMs: Long = Long.MAX_VALUE
+    val toMs: Long = Long.MAX_VALUE,
+    /** Tracking quality: 0 fast, 1 normal, 2 fine. */
+    val quality: Int = 1
 )
 
 object MaskMath {
@@ -154,29 +156,20 @@ object MaskMath {
     }
 }
 
-/** Saves the masks of a project apart from the project itself. */
+/** Turns the masks of a project into text and back; the project saves them. */
 object MaskStore {
-    private fun prefs(context: Context) = context.getSharedPreferences("creative_masks", Context.MODE_PRIVATE)
+    fun toJson(masks: List<TrackedMask>): JSONArray = JSONArray().also { arr -> masks.forEach { arr.put(write(it)) } }
 
-    private fun key(context: Context) = "m_" + (Store.currentId(context) ?: "none")
-
-    fun load(context: Context): List<TrackedMask> = runCatching {
-        val arr = JSONArray(prefs(context).getString(key(context), "[]"))
-        (0 until arr.length()).map { read(arr.getJSONObject(it)) }
+    fun fromJson(arr: JSONArray?): List<TrackedMask> = runCatching {
+        if (arr == null) emptyList() else (0 until arr.length()).map { read(arr.getJSONObject(it)) }
     }.getOrDefault(emptyList())
-
-    fun save(context: Context, masks: List<TrackedMask>) {
-        val arr = JSONArray()
-        masks.forEach { arr.put(write(it)) }
-        prefs(context).edit().putString(key(context), arr.toString()).apply()
-    }
 
     private fun write(m: TrackedMask) = JSONObject()
         .put("id", m.id).put("name", m.name).put("uri", m.uri).put("kind", m.kind)
         .put("cx", m.cx.toDouble()).put("cy", m.cy.toDouble()).put("rw", m.rw.toDouble()).put("rh", m.rh.toDouble())
         .put("angle", m.angle.toDouble()).put("points", JSONArray(m.points.map { it.toDouble() }))
         .put("feather", m.feather.toDouble()).put("expand", m.expand.toDouble()).put("invert", m.invert)
-        .put("hidden", m.hidden).put("locked", m.locked).put("from", m.fromMs).put("to", m.toMs)
+        .put("hidden", m.hidden).put("locked", m.locked).put("from", m.fromMs).put("to", m.toMs).put("quality", m.quality)
         .put("keys", JSONArray().apply {
             m.keys.forEach {
                 put(JSONObject().put("t", it.timeMs).put("x", it.x.toDouble()).put("y", it.y.toDouble())
@@ -208,89 +201,8 @@ object MaskStore {
                 val k = ks.getJSONObject(it)
                 Keyframe(k.getLong("t"), k.fl("z", 1.0), k.fl("x"), k.fl("y"), k.fl("a"), Ease.LINEAR, k.fl("o", 1.0))
             },
-            o.optLong("from"), o.optLong("to", Long.MAX_VALUE)
+            o.optLong("from"), o.optLong("to", Long.MAX_VALUE), o.optInt("quality", 1)
         )
-    }
-}
-
-/** Draws the effects of masks over a picture for the preview. Only the masked areas are returned, the rest is transparent. */
-object MaskPreview {
-    private val channel = listOf(0, 1, 2).map { ch ->
-        Paint(Paint.FILTER_BITMAP_FLAG).apply {
-            val keep = ColorMatrix(FloatArray(20))
-            keep.array[ch * 6] = 1f
-            keep.array[18] = 1f
-            colorFilter = ColorMatrixColorFilter(keep)
-            xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD)
-        }
-    }
-
-    private fun soft(src: Bitmap, factor: Float): Bitmap {
-        val w = src.width
-        val h = src.height
-        val small = Bitmap.createScaledBitmap(src, (w / factor).toInt().coerceAtLeast(2), (h / factor).toInt().coerceAtLeast(2), true)
-        return Bitmap.createScaledBitmap(small, w, h, true)
-    }
-
-    fun render(picture: Bitmap, masks: List<TrackedMask>, sourceMs: Long, timeMs: Long): Bitmap {
-        val w = picture.width
-        val h = picture.height
-        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(out)
-        for (m in masks) {
-            val p = MaskMath.pose(m, sourceMs)
-            if (p.intensity <= 0f) continue
-            val fx = m.fx
-            // The mask in picture size
-            val shape = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            Canvas(shape).drawBitmap(MaskMath.bake(m), MaskMath.matrix(p, w, h), Paint(Paint.FILTER_BITMAP_FLAG))
-            val coverage = if (m.invert) {
-                val inv = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                val c = Canvas(inv)
-                c.drawColor(Color.WHITE)
-                c.drawBitmap(shape, 0f, 0f, Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT) })
-                inv
-            } else shape
-            // Glow around the shape, under the changed picture
-            if (fx.glowAmount > 0f && !m.invert) {
-                val halo = soft(shape, 2f + fx.glowSize * 14f)
-                val pulse = if (fx.energy) 0.6f + 0.4f * ((timeMs / 50) % 5) / 4f else 1f
-                canvas.drawBitmap(halo, 0f, 0f, Paint(Paint.FILTER_BITMAP_FLAG).apply {
-                    colorFilter = PorterDuffColorFilter(fx.glow, PorterDuff.Mode.SRC_IN)
-                    alpha = (255 * (fx.glowAmount * pulse * p.intensity).coerceIn(0f, 1f)).toInt()
-                })
-            }
-            // The changed picture
-            var src = if (fx.blur > 0f) soft(picture, 1f + fx.blur * 10f) else picture
-            if (fx.glitch > 0f) {
-                src = src.copy(Bitmap.Config.ARGB_8888, true)
-                val c = Canvas(src)
-                val rnd = java.util.Random(timeMs / 90)
-                repeat(6) {
-                    val y = rnd.nextInt(h - 2)
-                    val bandH = 2 + rnd.nextInt((h / 12).coerceAtLeast(3))
-                    val shift = ((rnd.nextFloat() - 0.5f) * w * 0.12f * fx.glitch)
-                    val band = Bitmap.createBitmap(picture, 0, y, w, minOf(bandH, h - y))
-                    c.drawBitmap(band, shift, y.toFloat(), null)
-                }
-            }
-            val changed = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            val cc = Canvas(changed)
-            val colorPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply { colorFilter = ColorMatrixColorFilter(MaskMath.colorMatrix(fx)) }
-            if (fx.rgbSplit > 0f) {
-                val off = fx.rgbSplit * 0.02f * w
-                cc.drawBitmap(src, -off, 0f, channel[0])
-                cc.drawBitmap(src, 0f, 0f, channel[1])
-                cc.drawBitmap(src, off, 0f, channel[2])
-                val tmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                Canvas(tmp).drawBitmap(changed, 0f, 0f, colorPaint)
-                cc.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-                cc.drawBitmap(tmp, 0f, 0f, null)
-            } else cc.drawBitmap(src, 0f, 0f, colorPaint)
-            cc.drawBitmap(coverage, 0f, 0f, Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) })
-            canvas.drawBitmap(changed, 0f, 0f, Paint().apply { alpha = (255 * p.intensity).toInt() })
-        }
-        return out
     }
 }
 
