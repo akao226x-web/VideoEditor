@@ -142,6 +142,10 @@ class Exporter(private val context: Context, private val project: Project, short
 
     private fun clipItem(clip: Clip, at: Long, previous: Clip?): EditedMediaItem {
         val effects = mutableListOf<Effect>()
+        if (!clip.photo) {
+            val id = clip.uri.toString()
+            MaskStore.load(context).filter { !it.hidden && it.uri == id }.forEach { effects += MaskEffect(it, clip) }
+        }
         if (clip.rotation != 0) {
             // Media3 rotates counter-clockwise
             effects += ScaleAndRotateTransformation.Builder()
