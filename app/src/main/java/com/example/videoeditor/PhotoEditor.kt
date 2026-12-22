@@ -281,7 +281,7 @@ class PhotoView(context: Context) : View(context) {
     var onPick: (List<Int>) -> Unit = {}
     var onManual: (Box) -> Unit = {}
     /** 0 nothing, 1 the start handle, 2 the end handle, 3 a drag that began on a word, 4 a marked region, 5 an empty touch. */
-    private var grab = 0
+    private var pickGrab = 0
     private var pickAnchor = -1
     private var manualFrom: PointF? = null
     private var manualTo: PointF? = null
@@ -377,32 +377,32 @@ class PhotoView(context: Context) : View(context) {
         val slop = 14 * dp / k * st.base.width / l.img.width()
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                grab = 0
+                pickGrab = 0
                 if (manualMode) {
                     manualFrom = p
                     manualTo = p
-                    grab = 4
+                    pickGrab = 4
                     invalidate()
                     return true
                 }
                 val h = handles(st)
                 if (h != null) {
                     val reach = 26 * dp
-                    if (Math.hypot((e.x - h.first.x).toDouble(), (e.y - h.first.y).toDouble()) < reach) grab = 1
-                    else if (Math.hypot((e.x - h.second.x).toDouble(), (e.y - h.second.y).toDouble()) < reach) grab = 2
-                    if (grab != 0) return true
+                    if (Math.hypot((e.x - h.first.x).toDouble(), (e.y - h.first.y).toDouble()) < reach) pickGrab = 1
+                    else if (Math.hypot((e.x - h.second.x).toDouble(), (e.y - h.second.y).toDouble()) < reach) pickGrab = 2
+                    if (pickGrab != 0) return true
                 }
                 val w = result.wordAt(p.x, p.y, slop)
                 if (w >= 0) {
                     pickAnchor = w
-                    grab = 3
+                    pickGrab = 3
                     picked = expand(listOf(w))
                     onPick(picked)
-                } else grab = 5
+                } else pickGrab = 5
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                when (grab) {
+                when (pickGrab) {
                     4 -> {
                         manualTo = p
                         invalidate()
@@ -417,7 +417,7 @@ class PhotoView(context: Context) : View(context) {
                     1, 2 -> {
                         val w = result.wordAt(p.x, p.y, slop * 2)
                         if (w >= 0 && picked.isNotEmpty()) {
-                            val other = if (grab == 1) picked.last() else picked.first()
+                            val other = if (pickGrab == 1) picked.last() else picked.first()
                             picked = expand(result.range(other, w))
                             onPick(picked)
                         }
@@ -426,7 +426,7 @@ class PhotoView(context: Context) : View(context) {
                 return true
             }
             MotionEvent.ACTION_UP -> {
-                when (grab) {
+                when (pickGrab) {
                     4 -> {
                         val a = manualFrom
                         val b = manualTo
@@ -445,11 +445,11 @@ class PhotoView(context: Context) : View(context) {
                         onPick(picked)
                     }
                 }
-                grab = 0
+                pickGrab = 0
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
-                grab = 0
+                pickGrab = 0
                 manualFrom = null
                 manualTo = null
                 invalidate()
