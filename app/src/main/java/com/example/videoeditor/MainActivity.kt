@@ -105,6 +105,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var swipeView: ImageView
     private lateinit var cover: View
     private lateinit var videoGroup: FrameLayout
+    private lateinit var scene: FrameLayout
     private lateinit var fxLayer: FxLayer
     private lateinit var vignette: VignetteView
     /** Small copy of the video picture, used to preview glow and glitch. */
@@ -353,7 +354,7 @@ class MainActivity : AppCompatActivity() {
         Store.close(this)
         project = Project()
         positionMs = 0
-        Media.cleanUp(this, Store.loadAll(this))
+        val keepProjects = Store.loadAll(this); thread { runCatching { Media.cleanUp(this, keepProjects) } }
         buildUi()
         AssistantOverlay.attach(this) { if (home.visibility == View.VISIBLE) "home" else "video" }
         player.setVideoTextureView(texture)
@@ -1257,7 +1258,7 @@ class MainActivity : AppCompatActivity() {
             .setTitle("«${info.name}» حذف شود؟")
             .setPositiveButton("حذف") { _, _ ->
                 Store.delete(this, info.id)
-                Media.cleanUp(this, Store.loadAll(this))
+                val keepProjects = Store.loadAll(this); thread { runCatching { Media.cleanUp(this, keepProjects) } }
                 refreshHome()
             }
             .setNegativeButton("انصراف", null)
@@ -1347,16 +1348,19 @@ class MainActivity : AppCompatActivity() {
         videoGroup.addView(cover, MATCH_PARENT, MATCH_PARENT)
         maskFrame = MaskFrame(this)
         maskFrame.addView(videoGroup, MATCH_PARENT, MATCH_PARENT)
-        screen.addView(maskFrame, MATCH_PARENT, MATCH_PARENT)
+        // Everything the viewer sees lives in the scene; the virtual camera moves the scene
+        scene = FrameLayout(this)
+        screen.addView(scene, MATCH_PARENT, MATCH_PARENT)
+        scene.addView(maskFrame, MATCH_PARENT, MATCH_PARENT)
         maskImage = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_XY
             visibility = View.GONE
         }
-        screen.addView(maskImage, MATCH_PARENT, MATCH_PARENT)
+        scene.addView(maskImage, MATCH_PARENT, MATCH_PARENT)
         vignette = VignetteView(this)
-        screen.addView(vignette, MATCH_PARENT, MATCH_PARENT)
+        scene.addView(vignette, MATCH_PARENT, MATCH_PARENT)
         layers = FrameLayout(this)
-        screen.addView(layers, MATCH_PARENT, MATCH_PARENT)
+        scene.addView(layers, MATCH_PARENT, MATCH_PARENT)
         stage.addView(screen, FrameLayout.LayoutParams(0, 0, Gravity.CENTER))
 
         editChip = button("", primary = true) {
@@ -1663,6 +1667,7 @@ class MainActivity : AppCompatActivity() {
         ))
         tool(R.drawable.ic_adjust, "تنظیم رنگ", true) { adjustPanel() }
         tool(R.drawable.ic_target, "افکت ردیابی", true) { maskPanel() }
+        tool(R.drawable.ic_camera, "دوربین", true) { cameraPanel() }
         menuTool(R.drawable.ic_expand, "بیشتر", true, listOf(
             Triple(R.drawable.ic_freeze, "فریز") { freezeFrame() },
             Triple(R.drawable.ic_rotate, "چرخش") { editClip { it.copy(rotation = (it.rotation + 90) % 360) } },
@@ -2004,6 +2009,7 @@ class MainActivity : AppCompatActivity() {
             maskEditing = false
             maskEdit.visibility = View.GONE
         }
+        cameraEditing = false
         timeline.visibility = View.VISIBLE
         layerPanelOpen = false
         if (multiMode) {
@@ -4302,6 +4308,94 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+
+    // ---------- Virtual camera ----------
+    private var cameraEditing = false
+    private var cameraEditAt = 0L
+
+    /** Moves the whole scene the way the camera keys say; while a layer is picked the picture stays still so that dragging stays exact. */
+    private fun applyCamera() {
+        val k = if (project.camera.isEmpty() || (selected != null && !cameraEditing)) null else between(project.camera, positionMs)
+        scene.scaleX = k?.zoom ?: 1f
+        scene.scaleY = k?.zoom ?: 1f
+        scene.rotation = -(k?.angle ?: 0f)
+        scene.translationX = -(k?.x ?: 0f) * (k?.zoom ?: 1f) * screen.width
+        scene.translationY = -(k?.y ?: 0f) * (k?.zoom ?: 1f) * screen.height
+    }
+
+    private fun setCamera(list: List<Keyframe>) {
+        val now = System.currentTimeMillis()
+        if (now - cameraEditAt > 1500) remember()
+        cameraEditAt = now
+        project = project.copy(camera = list.sortedBy { it.timeMs })
+        saveSoon()
+        updatePreview()
+    }
+
+    /** Changes the camera key at the moment of the white line; a key is made there if none exists. */
+    private fun cameraKey(edit: (Keyframe) -> Keyframe) {
+        val t = positionMs
+        val now = (between(project.camera, t) ?: Keyframe(t)).copy(timeMs = t, alpha = 1f)
+        val old = project.camera.firstOrNull { abs(it.timeMs - t) <= 40 }
+        setCamera(project.camera.filter { abs(it.timeMs - t) > 40 } + edit(now).copy(timeMs = t, ease = old?.ease ?: now.ease))
+    }
+
+    /** Ready-made camera moves over the next seconds. */
+    private fun cameraMove(name: String) {
+        val t0 = positionMs
+        val t1 = (t0 + 3000).coerceAtMost(maxOf(project.lengthMs, t0 + 600))
+        val soft = Ease.PRESETS.first { it.first == "نرم" }.second
+        fun k(t: Long, zoom: Float = 1f, x: Float = 0f, y: Float = 0f, angle: Float = 0f, ease: Ease = soft) =
+            Keyframe(t, zoom, x, y, angle, ease)
+        val mid = (t0 + t1) / 2
+        val keys: List<Keyframe> = when (name) {
+            "زوم به داخل" -> listOf(k(t0), k(t1, 1.35f))
+            "زوم به بیرون" -> listOf(k(t0, 1.35f), k(t1))
+            "پن به راست" -> listOf(k(t0, 1.25f, -0.1f), k(t1, 1.25f, 0.1f))
+            "پن به چپ" -> listOf(k(t0, 1.25f, 0.1f), k(t1, 1.25f, -0.1f))
+            "پن به پایین" -> listOf(k(t0, 1.25f, 0f, -0.1f), k(t1, 1.25f, 0f, 0.1f))
+            "چرخش آرام" -> listOf(k(t0, 1.15f), k(t1, 1.15f, 0f, 0f, 8f))
+            "نبض" -> listOf(k(t0), k(t0 + (t1 - t0) / 4, 1.12f), k(mid), k(t0 + (t1 - t0) * 3 / 4, 1.12f), k(t1))
+            "ضربه" -> listOf(k(t0, ease = Ease.PRESETS.last().second), k(t0 + 120, 1.18f), k(t0 + 600))
+            else -> { // handheld
+                val rnd = java.util.Random(7)
+                (0..((t1 - t0) / 250).toInt()).map { i ->
+                    k(t0 + i * 250L, 1.06f, (rnd.nextFloat() - 0.5f) * 0.02f, (rnd.nextFloat() - 0.5f) * 0.02f, (rnd.nextFloat() - 0.5f) * 1.2f)
+                }
+            }
+        }
+        val from = keys.first().timeMs
+        val to = keys.last().timeMs
+        setCamera(project.camera.filter { it.timeMs < from || it.timeMs > to } + keys)
+        cameraPanel()
+    }
+
+    private fun cameraPanel() {
+        if (project.clips.isEmpty()) return
+        openPanel(dp(440), 0.62f)
+        cameraEditing = true
+        val t = positionMs
+        val now = between(project.camera, t) ?: Keyframe(t)
+        panel.addView(label("حرکت آماده از همین لحظه"))
+        strip(listOf("زوم به داخل", "زوم به بیرون", "پن به راست", "پن به چپ", "پن به پایین", "چرخش آرام", "نبض", "ضربه", "دوربین دستی").map { n ->
+            button(n) { cameraMove(n) }
+        })
+        panel.addView(label("حالت دوربین در این لحظه"))
+        slider("زوم", 30, 400, (now.zoom * 100).roundToInt(), { "$it%" }) { v -> cameraKey { it.copy(zoom = v / 100f) } }
+        slider("جابه‌جایی افقی", -100, 100, (now.x * 100).roundToInt(), { "$it%" }) { v -> cameraKey { it.copy(x = v / 100f) } }
+        slider("جابه‌جایی عمودی", -100, 100, (now.y * 100).roundToInt(), { "$it%" }) { v -> cameraKey { it.copy(y = v / 100f) } }
+        slider("چرخش", -45, 45, now.angle.roundToInt(), { "$it°" }) { v -> cameraKey { it.copy(angle = v.toFloat()) } }
+        panel.addView(label("سرعت حرکت تا کلید بعدی"))
+        strip(Ease.PRESETS.map { (name, ease) -> button(name) { cameraKey { it.copy(ease = ease) } } })
+        panel.addView(label("${project.camera.size} کلید دوربین"))
+        strip(listOf(
+            button("◆ ثبت کلید اینجا") { cameraKey { it }; cameraPanel() },
+            button("حذف کلید اینجا") { setCamera(project.camera.filter { abs(it.timeMs - positionMs) > 60 }); cameraPanel() },
+            button("پاک کردن دوربین") { setCamera(emptyList()); cameraPanel() }
+        ))
+        panel.addView(button("تأیید ✓", primary = true) { closePanel(); updatePreview() })
+    }
+
     private fun cutoutTool() {
         val index = currentIndex() ?: return
         if (project.clips[index].cutout == null) return enterPick(2)
@@ -4880,6 +4974,7 @@ class MainActivity : AppCompatActivity() {
         }
         fxLayer.show(picture, state, positionMs, grayFilter, chroma != null)
         maskPreview(clip)
+        applyCamera()
     }
 
     /** The look of the cut that is running now, if it is one of the newer kinds. */

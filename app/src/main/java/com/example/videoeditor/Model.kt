@@ -435,7 +435,9 @@ data class Project(
     /** True: the video fills the frame (the edges are cut); false: all of it is shown, with black bars. */
     val fill: Boolean = true,
     /** Areas with effects that follow the picture; saved with the project. */
-    val masks: List<TrackedMask> = emptyList()
+    val masks: List<TrackedMask> = emptyList(),
+    /** The virtual camera over the whole picture: zoom, where it looks (x, y) and its roll; key times are project times. */
+    val camera: List<Keyframe> = emptyList()
 ) {
     val videoMs: Long get() = clips.sumOf { it.lengthMs }
 

@@ -314,12 +314,21 @@ object PhotoProcessor {
     fun blur(src: Bitmap, amount: Float): Bitmap {
         var factor = 1f + amount.coerceIn(0f, 1f) * 28f
         var cur = src
+        // Each smaller copy replaces the one before it, which is given back to the system at once
+        fun next(made: Bitmap) {
+            if (made !== cur) {
+                if (cur !== src) cur.recycle()
+                cur = made
+            }
+        }
         while (factor > 2f && cur.width > 8 && cur.height > 8) {
-            cur = Bitmap.createScaledBitmap(cur, max(1, cur.width / 2), max(1, cur.height / 2), true)
+            next(Bitmap.createScaledBitmap(cur, max(1, cur.width / 2), max(1, cur.height / 2), true))
             factor /= 2f
         }
-        if (factor > 1.05f) cur = Bitmap.createScaledBitmap(cur, max(1, (cur.width / factor).toInt()), max(1, (cur.height / factor).toInt()), true)
-        return Bitmap.createScaledBitmap(cur, src.width, src.height, true)
+        if (factor > 1.05f) next(Bitmap.createScaledBitmap(cur, max(1, (cur.width / factor).toInt()), max(1, (cur.height / factor).toInt()), true))
+        val out = Bitmap.createScaledBitmap(cur, src.width, src.height, true)
+        if (cur !== src && cur !== out) cur.recycle()
+        return out
     }
 
     private fun sharpen(src: Bitmap, amount: Float): Bitmap {
@@ -328,20 +337,27 @@ object PhotoProcessor {
         val px = IntArray(w * h)
         src.getPixels(px, 0, w, 0, 0, w, h)
         val out = px.copyOf()
-        val a = amount * 0.9f
-        for (y in 1 until h - 1) for (x in 1 until w - 1) {
-            val i = y * w + x
-            val c = px[i]
-            val l = px[i - 1]
-            val r = px[i + 1]
-            val u = px[i - w]
-            val d = px[i + w]
-            fun ch(shift: Int): Int {
-                val centre = (c shr shift) and 255
-                val around = ((l shr shift) and 255) + ((r shr shift) and 255) + ((u shr shift) and 255) + ((d shr shift) and 255)
-                return (centre + a * (4 * centre - around)).toInt().coerceIn(0, 255)
+        val k = (amount * 0.9f * 256).toInt()
+        for (y in 1 until h - 1) {
+            var i = y * w + 1
+            for (x in 1 until w - 1) {
+                val c = px[i]
+                val l = px[i - 1]
+                val r = px[i + 1]
+                val u = px[i - w]
+                val d = px[i + w]
+                val cr = (c shr 16) and 255
+                val cg = (c shr 8) and 255
+                val cb = c and 255
+                var nr = cr + (k * (4 * cr - ((l shr 16) and 255) - ((r shr 16) and 255) - ((u shr 16) and 255) - ((d shr 16) and 255)) shr 8)
+                var ng = cg + (k * (4 * cg - ((l shr 8) and 255) - ((r shr 8) and 255) - ((u shr 8) and 255) - ((d shr 8) and 255)) shr 8)
+                var nb = cb + (k * (4 * cb - (l and 255) - (r and 255) - (u and 255) - (d and 255)) shr 8)
+                if (nr < 0) nr = 0 else if (nr > 255) nr = 255
+                if (ng < 0) ng = 0 else if (ng > 255) ng = 255
+                if (nb < 0) nb = 0 else if (nb > 255) nb = 255
+                out[i] = (c and 0xFF000000.toInt()) or (nr shl 16) or (ng shl 8) or nb
+                i++
             }
-            out[i] = (c and 0xFF000000.toInt()) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
         }
         return Bitmap.createBitmap(out, w, h, Bitmap.Config.ARGB_8888)
     }
@@ -419,7 +435,18 @@ object PhotoProcessor {
     }
 
     fun process(state: PState, retouchBase: Bitmap = state.base): Processed {
-        var bmp = state.base.copy(Bitmap.Config.ARGB_8888, true)
+        // The picture is copied only when something has to be drawn into it; every step that makes a new
+        // picture gives the old one back at once, which keeps memory low on small phones
+        val draws = state.patches.isNotEmpty() || state.smooth > 0f || state.retouch.isNotEmpty()
+        var bmp = if (draws) state.base.copy(Bitmap.Config.ARGB_8888, true) else state.base
+        var owned = draws
+        fun replace(made: Bitmap) {
+            if (made !== bmp) {
+                if (owned) bmp.recycle()
+                bmp = made
+                owned = true
+            }
+        }
         if (state.patches.isNotEmpty()) {
             val c = Canvas(bmp)
             for (p in state.patches) c.drawBitmap(p.bitmap, p.left.toFloat(), p.top.toFloat(), null)
@@ -427,6 +454,7 @@ object PhotoProcessor {
         if (state.smooth > 0f) {
             val soft = blur(bmp, 0.12f + state.smooth * 0.18f)
             Canvas(bmp).drawBitmap(soft, 0f, 0f, Paint().apply { alpha = (255 * state.smooth).toInt() })
+            if (soft !== bmp) soft.recycle()
         }
         if (state.retouch.isNotEmpty()) {
             val soft = blur(bmp, 0.3f)
@@ -451,17 +479,19 @@ object PhotoProcessor {
             }
             Canvas(soft).drawBitmap(mask, 0f, 0f, Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) })
             Canvas(bmp).drawBitmap(soft, 0f, 0f, null)
+            soft.recycle()
+            mask.recycle()
         }
-        if (state.sharpen > 0f) bmp = sharpen(bmp, state.sharpen)
+        if (state.sharpen > 0f) replace(sharpen(bmp, state.sharpen))
         // Colour: the correction and the filter in one pass
         val matrix = state.adjust.matrix()
         matrix.postConcat(PhotoFilters.matrix(state.filter, state.filterAmount))
         if (!state.adjust.isNeutral || state.filter != 0) {
             val coloured = Bitmap.createBitmap(bmp.width, bmp.height, Bitmap.Config.ARGB_8888)
             Canvas(coloured).drawBitmap(bmp, 0f, 0f, Paint().apply { colorFilter = ColorMatrixColorFilter(matrix) })
-            bmp = coloured
+            replace(coloured)
         }
-        if (state.effect != 0) bmp = effect(bmp, state.effect, state.effectAmount)
+        if (state.effect != 0) replace(effect(bmp, state.effect, state.effectAmount))
         val tiny = Bitmap.createScaledBitmap(bmp, max(1, bmp.width / 24), max(1, bmp.height / 24), true)
         return Processed(bmp, tiny)
     }

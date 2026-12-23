@@ -82,7 +82,23 @@ class Exporter(private val context: Context, private val project: Project, short
         }
         project.overlays.filter { it.isVideo && it.hasSound }
             .forEach { overlay -> sequences += audio(overlay.uri, overlay) { overlay.volumeAt(it) } }
-        return Composition.Builder(sequences).build()
+        val builder = Composition.Builder(sequences)
+        if (project.camera.isNotEmpty()) builder.setEffects(Effects(emptyList(), listOf(cameraEffect())))
+        return builder.build()
+    }
+
+    /** The virtual camera: it moves over everything that is in the picture, texts and layers too. */
+    private fun cameraEffect(): MatrixTransformation {
+        val aspect = width.toFloat() / height
+        return MatrixTransformation { timeUs ->
+            val k = between(project.camera, timeUs / 1000) ?: Keyframe(0)
+            Matrix().apply {
+                postScale(k.zoom * aspect, k.zoom)
+                postRotate(k.angle)
+                postScale(1f / aspect, 1f)
+                postTranslate(-k.x * k.zoom * 2, k.y * k.zoom * 2)
+            }
+        }
     }
 
     private fun audio(uri: Uri, item: Timed, volume: (Long) -> Float): EditedMediaItemSequence {
