@@ -159,10 +159,6 @@ class MainActivity : AppCompatActivity() {
     private var wideRoot: LinearLayout? = null
     private lateinit var topBar: LinearLayout
     private lateinit var exportButton: View
-    private lateinit var proButton: View
-    private lateinit var proLabel: TextView
-    private lateinit var accountChip: TextView
-    private val proNotes = ArrayList<TextView>()
     private lateinit var menuButton: View
     private lateinit var underRow: FrameLayout
     private lateinit var underLeft: LinearLayout
@@ -284,7 +280,6 @@ class MainActivity : AppCompatActivity() {
 
     /** One moving text look; its tile plays a small preview of how the text comes in and moves. */
     private fun templateTile(t: Templates.T, pick: () -> Unit): View {
-        val locked = Pro.styleLocked(t.style) && !Pro.on
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -298,9 +293,7 @@ class MainActivity : AppCompatActivity() {
         }
         box.addView(picture, LinearLayout.LayoutParams(MATCH_PARENT, dp(96)))
         box.addView(TextView(this).apply {
-            text = if (locked) android.text.SpannableString("${t.name}  pro").apply {
-                setSpan(android.text.style.ForegroundColorSpan(0xFFFF3B5C.toInt()), t.name.length + 2, length, 0)
-            } else t.name
+            text = t.name
             setTextColor(Color.WHITE); textSize = 12f; gravity = Gravity.CENTER; maxLines = 2; setPadding(0, dp(6), 0, 0)
         })
         // Twelve real frames of the template, drawn once and played in a loop
@@ -322,7 +315,6 @@ class MainActivity : AppCompatActivity() {
             start()
         })
         box.setOnClickListener {
-            if (locked && !Pro.gate(this)) return@setOnClickListener
             pick()
         }
         return box
@@ -339,13 +331,6 @@ class MainActivity : AppCompatActivity() {
         select(overlay.id)
     }
 
-    private fun addEmoji(e: String) {
-        if (currentIndex() == null) return
-        val (at, end) = newSpan()
-        val layer = withFollow(TextLayer(e, newId(), at, end, background = 0, y = 0.5f, size = 120f)) as TextLayer
-        change(project.add(layer))
-        select(layer.id)
-    }
     private val musicPicker =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) addSound(uri)
@@ -370,8 +355,6 @@ class MainActivity : AppCompatActivity() {
         positionMs = 0
         Media.cleanUp(this, Store.loadAll(this))
         buildUi()
-        Pro.onChange = { runOnUiThread { updateProUi() } }
-        updateProUi()
         AssistantOverlay.attach(this) { if (home.visibility == View.VISIBLE) "home" else "video" }
         player.setVideoTextureView(texture)
         // Gets the next video ready before the cut reaches it
@@ -461,7 +444,6 @@ class MainActivity : AppCompatActivity() {
         }
         topBar = top
         exportButton = button("خروجی", primary = true) { export() }
-        proButton = button("pro") { Pro.showInfo(this) }.apply { setTextColor(0xFFFF3B5C.toInt()) }
         menuButton = button("منو") { goHome() }
         timeLabel = TextView(this).apply {
             setTextColor(Color.WHITE)
@@ -700,9 +682,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun fillTopBar() {
         topBar.removeAllViews()
-        listOf(exportButton, proButton, timeLabel, menuButton).forEach { detach(it) }
+        listOf(exportButton, timeLabel, menuButton).forEach { detach(it) }
         topBar.addSpaced(exportButton)
-        topBar.addSpaced(proButton)
         topBar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         topBar.addView(timeLabel)
         topBar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
@@ -911,16 +892,6 @@ class MainActivity : AppCompatActivity() {
             setShadowLayer(dp(14).toFloat(), 0f, 0f, 0xAA8E5CFF.toInt())
             setPadding(0, dp(4), 0, dp(14))
         })
-        proLabel = TextView(this).apply {
-            text = "pro"
-            setTextColor(0xFFFF3B5C.toInt())
-            typeface = Typeface.DEFAULT_BOLD
-            textSize = 14f
-            letterSpacing = 0.2f
-            gravity = Gravity.CENTER
-            visibility = View.GONE
-        }
-        column.addView(proLabel, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = -dp(12); bottomMargin = dp(8) })
         val soon = { toast("این بخش به زودی اضافه می‌شود") }
         // Top: a wide video button (two buttons wide) and the photo button beside it
         val top = LinearLayout(this)
@@ -989,10 +960,6 @@ class MainActivity : AppCompatActivity() {
         column.addView(top)
         // Under them: four smaller options in a row
         val small = LinearLayout(this)
-        proNotes.clear()
-        proNotes += tile("آرت‌ساز", R.drawable.ic_effect, 76, 11f, small, 1f, action = { if (Pro.gate(this)) soon() })
-        proNotes += tile("ادیت صدا", R.drawable.ic_music, 76, 11f, small, 1f, action = { if (Pro.gate(this)) soon() })
-        proNotes += tile("انیمیت", R.drawable.ic_key, 76, 11f, small, 1f, action = { if (Pro.gate(this)) soon() })
         tile("ویدیو افقی", R.drawable.ic_resize, 76, 11f, small, 1f, "") { startProject(true) }
         column.addView(small, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
         column.addView(assistantHomeCard(this), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
@@ -1010,39 +977,12 @@ class MainActivity : AppCompatActivity() {
             addView(homeList)
         }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         home.addView(column, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-        accountChip = TextView(this).apply {
-            text = "ساخت اکانت"
-            textSize = 12f
-            maxLines = 1
-            maxWidth = dp(110)
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.WHITE)
-            background = GradientDrawable().apply { cornerRadius = dp(16).toFloat(); setColor(0x661C1428); setStroke(dp(1), 0x888E5CFF.toInt()) }
-            setPadding(dp(12), dp(6), dp(12), dp(6))
-            setOnClickListener { Accounts.show(this@MainActivity) { updateProUi() } }
-        }
-        home.addView(accountChip, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.LEFT or Gravity.TOP).apply { leftMargin = dp(12); topMargin = dp(30) })
-    }
-
-    /** Keeps everything that depends on Pro or on the account up to date. */
-    private fun updateProUi() {
-        Pro.isPro(this)
-        proNotes.forEach {
-            it.text = if (Pro.on) "به زودی" else "pro"
-            it.setTextColor(if (Pro.on) 0xFFFF6B88.toInt() else 0xFFFF3B5C.toInt())
-            it.typeface = if (Pro.on) Typeface.DEFAULT else Typeface.DEFAULT_BOLD
-        }
-        if (::proLabel.isInitialized) proLabel.visibility = if (Pro.on) View.VISIBLE else View.GONE
-        if (::proButton.isInitialized) proButton.visibility = if (Pro.on) View.GONE else View.VISIBLE
-        if (::accountChip.isInitialized) accountChip.text = Accounts.current(this)?.name ?: "ساخت اکانت"
     }
 
     private val aiHandle: (String) -> String? = { aiRun(it) }
 
     override fun onResume() {
         super.onResume()
-        updateProUi()
         AiBridge.control = aiHandle
     }
 
@@ -1071,12 +1011,6 @@ class MainActivity : AppCompatActivity() {
                 return "ضبط صدا را باز کردم."
             }
             Lang.has(q, "گوینده", "بخون", "صدای هوش") -> { needVideo()?.let { return it }; voiceTools.speakDialog(); return "گوینده را باز کردم؛ متن را بنویس و صدا را انتخاب کن." }
-            Lang.has(q, "شکلک", "ایموجی") -> {
-                needVideo()?.let { return it }
-                val e = AiBridge.emojiFor(q)
-                if (e == null) { voiceTools.emojiDialog { addEmoji(it) }; return "فهرست شکلک‌ها را باز کردم." }
-                addEmoji(e); return "شکلک $e را گذاشتم؛ با ◆ می‌توانی حرکتش بدهی."
-            }
             Lang.has(q, "سرعت") -> {
                 needVideo()?.let { return it }
                 val v = AiBridge.number(q) ?: when {
@@ -1096,7 +1030,6 @@ class MainActivity : AppCompatActivity() {
                 val hit = FX_NAMES.indices.filter { n.contains(Lang.normalize(FX_NAMES[it])) || (FX_ALIASES[it]?.split(" ")?.let { a -> a.size > 1 && n.contains(a.joinToString(" ")) } == true) }
                     .maxByOrNull { FX_NAMES[it].length }
                     ?: return "کدام افکت؟ مثلاً بگو «افکت درخشش بذار» یا «افکت گلیچ بذار»."
-                if (hit in Pro.lockedFx && !Pro.on) { Pro.gate(this); return "این افکت مخصوص نسخه‌ی pro است." }
                 addFx(hit)
                 return "افکت «${FX_NAMES[hit]}» را روی بخش فعلی گذاشتم؛ شدتش را در پنل تنظیم کن."
             }
@@ -1655,14 +1588,6 @@ class MainActivity : AppCompatActivity() {
                     textSize = 14f
                     setTextColor(Color.WHITE)
                 }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(12) })
-                if (name in Pro.menuLocked && !Pro.on) addView(TextView(this@MainActivity).apply {
-                    text = "pro"
-                    textSize = 10f
-                    typeface = Typeface.DEFAULT_BOLD
-                    setTextColor(Color.WHITE)
-                    background = rounded(0xFFFF3B5C.toInt(), 8)
-                    setPadding(dp(6), dp(1), dp(6), dp(1))
-                }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8) })
                 setOnClickListener {
                     window.dismiss()
                     action()
@@ -1734,15 +1659,15 @@ class MainActivity : AppCompatActivity() {
         }
         menuTool(R.drawable.ic_cutout, "حذف زمینه", true, listOf(
             Triple(R.drawable.ic_chroma, "حذف رنگ") { chromaPanel() },
-            Triple(R.drawable.ic_cutout, "حذف بک‌گراند") { if (Pro.gate(this)) cutoutTool() }
+            Triple(R.drawable.ic_cutout, "حذف بک‌گراند") { cutoutTool() }
         ))
         tool(R.drawable.ic_adjust, "تنظیم رنگ", true) { adjustPanel() }
-        tool(R.drawable.ic_target, "افکت ردیابی", true) { if (Pro.gate(this)) maskPanel() }
+        tool(R.drawable.ic_target, "افکت ردیابی", true) { maskPanel() }
         menuTool(R.drawable.ic_expand, "بیشتر", true, listOf(
             Triple(R.drawable.ic_freeze, "فریز") { freezeFrame() },
             Triple(R.drawable.ic_rotate, "چرخش") { editClip { it.copy(rotation = (it.rotation + 90) % 360) } },
             Triple(R.drawable.ic_reset, "اندازه اول") { editClip { it.copy(keyframes = emptyList(), base = Keyframe(0)) } },
-            Triple(R.drawable.ic_target, "تعقیب سوژه") { if (Pro.gate(this)) enterPick(1) }
+            Triple(R.drawable.ic_target, "تعقیب سوژه") { enterPick(1) }
         ))
         fillToolRow()
         return HorizontalScrollView(this).apply {
@@ -1808,7 +1733,6 @@ class MainActivity : AppCompatActivity() {
             kinds.forEach { kind ->
                 val card = Card(this, FX_NAMES[kind], Card.effect(kind)).apply {
                     chosen = kind in favorites
-                    pro = kind in Pro.lockedFx
                     setOnClickListener { addFx(kind) }
                     setOnLongClickListener { toggleFavoriteFx(kind); refreshFx(); true }
                 }
@@ -2207,12 +2131,11 @@ class MainActivity : AppCompatActivity() {
     /** A row of picture cards of which one is chosen. */
     private fun cards(
         names: List<String>, chosen: Int, art: (Int) -> (Canvas, Float, Float, Paint) -> Unit,
-        locked: (Int) -> Boolean = { false }, pick: (Int) -> Unit
+        pick: (Int) -> Unit
     ) {
-        val views = names.mapIndexed { i, name -> Card(this, name, art(i)).apply { this.chosen = i == chosen; pro = locked(i) } }
+        val views = names.mapIndexed { i, name -> Card(this, name, art(i)).apply { this.chosen = i == chosen } }
         views.forEachIndexed { i, card ->
             card.setOnClickListener {
-                if (locked(i) && !Pro.gate(this)) return@setOnClickListener
                 views.forEachIndexed { j, other -> other.chosen = i == j }
                 pick(i)
             }
@@ -2223,7 +2146,6 @@ class MainActivity : AppCompatActivity() {
     // ---------- Effects ----------
 
     private fun addFx(kind: Int) {
-        if (kind in Pro.lockedFx && !Pro.gate(this)) return
         closeEffects()
         if (currentIndex() == null) return
         val (at, end) = newSpan()
@@ -3221,7 +3143,7 @@ class MainActivity : AppCompatActivity() {
     private fun sample(key: String, layer: TextLayer) = textSamples.getOrPut(key) { TextRender.bitmap(this, layer, 360) }
 
     /** A small rounded picture with a name under it; the chosen one has a bright border. */
-    private fun textTile(picture: Bitmap?, caption: String, on: Boolean, none: Boolean = false, height: Int = 58, locked: Boolean = false, action: () -> Unit): View {
+    private fun textTile(picture: Bitmap?, caption: String, on: Boolean, none: Boolean = false, height: Int = 58, action: () -> Unit): View {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -3243,10 +3165,7 @@ class MainActivity : AppCompatActivity() {
         }
         box.addView(face, LinearLayout.LayoutParams(MATCH_PARENT, dp(height)))
         box.addView(TextView(this).apply {
-            text = if (locked && !Pro.on) android.text.SpannableString("$caption  pro").apply {
-                setSpan(android.text.style.ForegroundColorSpan(0xFFFF3B5C.toInt()), caption.length + 2, length, 0)
-                setSpan(android.text.style.StyleSpan(Typeface.BOLD), caption.length + 2, length, 0)
-            } else caption
+            text = caption
             textSize = 10f
             maxLines = 1
             setTextColor(if (on) Color.WHITE else 0xFFB9AED0.toInt())
@@ -3339,10 +3258,9 @@ class MainActivity : AppCompatActivity() {
         when (textTab) {
             0 -> grid(
                 listOf(textTile(null, "بدون", layer.style == 0, none = true, height = 72) { editText { TextStyles.plain(it) }; textTabs(id) }) +
-                    TextStyles.styles.withIndex().filter { !it.value.live }.map { (i, look) ->
-                        textTile(sample("style$i", TextStyles.apply(base, i)), look.name, layer.style == i + 1, height = 72, locked = Pro.styleLocked(i)) {
-                            if (Pro.styleLocked(i) && !Pro.gate(this)) return@textTile
-                            editText { TextStyles.apply(it, i) }
+                    TextStyles.styles.withIndex().filter { !it.value.live && TextStyles.listed(it.index) }.map { (i, look) ->
+                        textTile(sample("style$i", TextStyles.apply(base, i)), look.name, layer.style == i + 1, height = 72) {
+                                editText { TextStyles.apply(it, i) }
                             textTabs(id)
                         }
                     },
@@ -3350,8 +3268,7 @@ class MainActivity : AppCompatActivity() {
             )
             1 -> grid(
                 TextRender.fontNames.mapIndexed { i, name ->
-                    textTile(sample("font$i", base.copy(font = i)), name, layer.font == i, locked = Pro.fontLocked(i)) {
-                        if (Pro.fontLocked(i) && !Pro.gate(this)) return@textTile
+                    textTile(sample("font$i", base.copy(font = i)), name, layer.font == i) {
                         editText { it.copy(font = i) }; textTabs(id)
                     }
                 },
@@ -3431,7 +3348,7 @@ class MainActivity : AppCompatActivity() {
             }
             7, 8 -> animationTab(id, legacy == 8, layer)
             else -> {
-                cards(TextMotion.names, layer.motion, { if (it == 0) Card.none() else Card.textMotion(it) }, { Pro.motionLocked(it) }) { k ->
+                cards(TextMotion.names, layer.motion, { if (it == 0) Card.none() else Card.textMotion(it) }) { k ->
                     editText { it.copy(motion = k) }
                     val now = project.texts.find { it.id == id } ?: return@cards
                     playRange(now.atMs, minOf(now.endMs, now.atMs + 2500))
@@ -3498,9 +3415,8 @@ class MainActivity : AppCompatActivity() {
             })
             val row = LinearLayout(this)
             kinds.forEach { k ->
-                val card = Card(this, names[k], Card.textAnimation(k, leaving)).apply { this.chosen = k == chosen; pro = Pro.animLocked(k) }
+                val card = Card(this, names[k], Card.textAnimation(k, leaving)).apply { this.chosen = k == chosen }
                 card.setOnClickListener {
-                    if (Pro.animLocked(k) && !Pro.gate(this)) return@setOnClickListener
                     editText { if (leaving) it.copy(animOut = k) else it.copy(animIn = k) }
                     dialog.dismiss()
                     textTabs(id)

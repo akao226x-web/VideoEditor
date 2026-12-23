@@ -20,7 +20,7 @@ import androidx.appcompat.app.AppCompatActivity
 import java.io.File
 import java.util.Locale
 
-/** Voice recording, a speaker that reads a typed text aloud, and the emoji list. */
+/** Voice recording, a speaker that reads a typed text aloud. */
 class VoiceTools(private val a: AppCompatActivity, private val onFile: (Uri) -> Unit) {
     private fun dp(v: Int) = (v * a.resources.displayMetrics.density).toInt()
     private fun round(c: Int, r: Int) = GradientDrawable().apply { setColor(c); cornerRadius = dp(r).toFloat() }
@@ -239,31 +239,6 @@ class VoiceTools(private val a: AppCompatActivity, private val onFile: (Uri) -> 
         colors(); modes(); grid()
         box.addView(colorRow); box.addView(modeRow); box.addView(gridBox)
         dialog = AlertDialog.Builder(a).setTitle("شکل‌ها").setView(ScrollView(a).apply { addView(box) })
-            .setNegativeButton("بستن", null).show()
-    }
-
-    // ---------- emoji ----------
-
-    private val emojis = ("😀 😁 😂 🤣 😍 😘 😎 🤩 🥳 😭 😡 🥶 🤯 😱 🤔 🙄 😴 🤗 😈 👻 💀 👽 🤖 🙈 " +
-        "👍 👎 👏 🙌 🙏 💪 👀 🧠 ❤️ 🧡 💛 💚 💙 💜 🖤 💔 💯 🔥 ⭐ ✨ ⚡ 💥 💫 🌈 " +
-        "☀️ 🌙 ☁️ ❄️ 🌊 🌸 🌹 🍀 🎉 🎁 🎈 🎵 🎬 📸 🏆 👑 💎 💰 🚀 ✈️ 🚗 ⚽ 🎮 " +
-        "🍕 🍔 🍟 🍦 ☕ 🍎 🐶 🐱 🦁 🐼 🦋 🐉 ➡️ ⬆️ ✅ ❌ ❓ ❗ 💬 📍").split(" ")
-
-    fun emojiDialog(pick: (String) -> Unit) {
-        lateinit var dialog: AlertDialog
-        val box = LinearLayout(a).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), dp(8), dp(8), dp(8)); layoutDirection = View.LAYOUT_DIRECTION_LTR }
-        emojis.chunked(6).forEach { rowItems ->
-            val row = LinearLayout(a)
-            rowItems.forEach { e ->
-                row.addView(TextView(a).apply {
-                    text = e; textSize = 30f; gravity = Gravity.CENTER
-                    setOnClickListener { dialog.dismiss(); pick(e) }
-                }, LinearLayout.LayoutParams(0, dp(52), 1f))
-            }
-            repeat(6 - rowItems.size) { row.addView(View(a), LinearLayout.LayoutParams(0, 1, 1f)) }
-            box.addView(row)
-        }
-        dialog = AlertDialog.Builder(a).setTitle("شکلک").setView(ScrollView(a).apply { addView(box) })
             .setNegativeButton("بستن", null).show()
     }
 }

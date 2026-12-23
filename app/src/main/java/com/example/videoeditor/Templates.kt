@@ -5,6 +5,6 @@ object Templates {
     class T(val name: String, val style: Int, val text: String = "متن شما")
 
     val all: List<T> by lazy {
-        TextStyles.styles.withIndex().filter { it.value.live }.map { (i, look) -> T(look.name, i) }
+        TextStyles.styles.withIndex().filter { it.value.live && TextStyles.listed(it.index) }.map { (i, look) -> T(look.name, i) }
     }
 }

@@ -711,15 +711,6 @@ class PhotoEditorActivity : AppCompatActivity() {
     private val photoGallery = GalleryPicker(this)
     private val voiceTools by lazy { VoiceTools(this) { } }
 
-    private fun addEmoji(e: String) {
-        if (panelOpen) closePanel(true)
-        val old = state
-        val text = TextLayer(e, nextId, 0, 1000, size = 160f, background = 0)
-        val layer = PLayer(nextId++, PLayer.TEXT, renderText(text), size = 0.4f, text = text)
-        apply(old.copy(layers = old.layers + layer))
-        commit(old)
-        view.selectedId = layer.id
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -959,10 +950,9 @@ class PhotoEditorActivity : AppCompatActivity() {
             Tool(R.drawable.ic_crop, "ابزار") { openTools() },
             Tool(R.drawable.ic_effect, "فیلتر و افکت") { openLook() },
             Tool(R.drawable.ic_retouch, "روتوش") { openRetouch() },
-            Tool(R.drawable.ic_cutout, "حذف زمینه") { if (Pro.gate(this)) openRemoveBackground() },
+            Tool(R.drawable.ic_cutout, "حذف زمینه") { openRemoveBackground() },
             Tool(R.drawable.ic_sticker, "شکل‌ها") { openShapes() },
             Tool(R.drawable.ic_text, "متن") { openText() },
-            Tool(R.drawable.ic_emoji, "شکلک") { voiceTools.emojiDialog { addEmoji(it) } },
             Tool(R.drawable.ic_smarttext, "متن هوشمند") { openSmartText() },
             Tool(R.drawable.ic_photo, "افزودن عکس") { openAddPhoto() },
             Tool(R.drawable.ic_adjust, "تنظیم") { openAdjust() },
@@ -1262,13 +1252,11 @@ class PhotoEditorActivity : AppCompatActivity() {
                     isHorizontalScrollBarEnabled = false
                     addView(LinearLayout(context).apply {
                         effectNames.forEachIndexed { i, name ->
-                            addView(LookTile(this@PhotoEditorActivity, if (Pro.photoEffectLocked(i) && !Pro.on) "$name  pro" else name,
+                            addView(LookTile(this@PhotoEditorActivity, name,
                                 effectPreviews[i] ?: thumb, ColorMatrix(), state.effect == i).apply {
                                 setOnClickListener {
-                                    if (!Pro.photoEffectLocked(i) || Pro.gate(this@PhotoEditorActivity)) {
-                                        apply(state.copy(effect = i))
-                                        rebuild(build)
-                                    }
+                                    apply(state.copy(effect = i))
+                                    rebuild(build)
                                 }
                             })
                         }
@@ -1992,7 +1980,7 @@ class PhotoEditorActivity : AppCompatActivity() {
                 box.addView(strip(listOf(R.drawable.ic_sticker to "استایل", R.drawable.ic_text to "فونت", R.drawable.ic_adjust to "تنظیمات").mapIndexed { i, (icon, name) ->
                     tile(icon, name, tab == i) { tab = i; rebuild(build) }
                 }))
-                fun tile(picture: Bitmap?, caption: String, on: Boolean, locked: Boolean = false, action: () -> Unit): View {
+                fun tile(picture: Bitmap?, caption: String, on: Boolean, action: () -> Unit): View {
                     val cell = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
                     val face: View = if (picture == null) TextView(this).apply {
                         this.text = "⊘"; textSize = 26f; setTextColor(0xFFC9B8E8.toInt()); gravity = Gravity.CENTER
@@ -2006,9 +1994,7 @@ class PhotoEditorActivity : AppCompatActivity() {
                     }
                     cell.addView(face, LinearLayout.LayoutParams(MATCH_PARENT, dp(72)))
                     cell.addView(TextView(this).apply {
-                        this.text = if (locked && !Pro.on) android.text.SpannableString("$caption  pro").apply {
-                            setSpan(android.text.style.ForegroundColorSpan(0xFFFF3B5C.toInt()), caption.length + 2, length, 0)
-                        } else caption
+                        this.text = caption
                         textSize = 10f; maxLines = 1
                         setTextColor(if (on) Color.WHITE else 0xFFB9AED0.toInt())
                         gravity = Gravity.CENTER
@@ -2029,22 +2015,18 @@ class PhotoEditorActivity : AppCompatActivity() {
                     0 -> grid(listOf(tile(null, "بدون", text.style == 0) {
                         updateText { TextStyles.plain(it) }
                         rebuild(build)
-                    }) + TextStyles.styles.withIndex().filter { !it.value.live }.map { (i, look) ->
+                    }) + TextStyles.styles.withIndex().filter { !it.value.live && TextStyles.listed(it.index) }.map { (i, look) ->
                         tile(textSamples.getOrPut("style$i") { TextRender.bitmap(this, TextStyles.apply(base, i), 360) },
-                            look.name, text.style == i + 1, Pro.styleLocked(i)) {
-                            if (!Pro.styleLocked(i) || Pro.gate(this)) {
-                                updateText { TextStyles.apply(it, i) }
-                                rebuild(build)
-                            }
+                            look.name, text.style == i + 1) {
+                            updateText { TextStyles.apply(it, i) }
+                            rebuild(build)
                         }
                     })
                     1 -> grid(TextRender.fontNames.mapIndexed { i, name ->
                         tile(textSamples.getOrPut("font$i") { TextRender.bitmap(this, base.copy(font = i), 360) },
-                            name, text.font == i, Pro.fontLocked(i)) {
-                            if (!Pro.fontLocked(i) || Pro.gate(this)) {
-                                updateText { it.copy(font = i) }
-                                rebuild(build)
-                            }
+                            name, text.font == i) {
+                            updateText { it.copy(font = i) }
+                            rebuild(build)
                         }
                     })
                     else -> {
@@ -2138,7 +2120,6 @@ class PhotoEditorActivity : AppCompatActivity() {
             }
             Lang.has(q, "افکت") && effectNames.drop(1).any { n.contains(Lang.normalize(it)) } -> {
                 val i = effectNames.indices.drop(1).filter { n.contains(Lang.normalize(effectNames[it])) }.maxByOrNull { effectNames[it].length }!!
-                if (Pro.photoEffectLocked(i) && !Pro.on) { Pro.gate(this); return "این افکت مخصوص نسخه‌ی pro است." }
                 direct { it.copy(effect = i) }
                 return "افکت «${effectNames[i]}» را گذاشتم."
             }
@@ -2155,7 +2136,7 @@ class PhotoEditorActivity : AppCompatActivity() {
             Lang.has(q, "افزودن عکس", "عکس اضافه", "عکس بذار", "عکس بزار") -> { if (!panelOpen) openAddPhoto(); return "گالری را باز کردم." }
             Lang.has(q, "فیلتر", "افکت") -> { if (!panelOpen) openLook(); return "فیلتر و افکت را باز کردم." }
             Lang.has(q, "روتوش") -> { if (!panelOpen) openRetouch(); return "روتوش را باز کردم." }
-            Lang.has(q, "حذف زمینه", "حذف بک") -> { if (!panelOpen && Pro.gate(this)) openRemoveBackground(); return "حذف زمینه را باز کردم." }
+            Lang.has(q, "حذف زمینه", "حذف بک") -> { if (!panelOpen) openRemoveBackground(); return "حذف زمینه را باز کردم." }
             Lang.has(q, "شکل") -> { if (!panelOpen) openShapes(); return "شکل‌ها را باز کردم." }
             Lang.has(q, "تنظیم") -> { if (!panelOpen) openAdjust(); return "تنظیم را باز کردم." }
             Lang.has(q, "نقاشی") -> { if (!panelOpen) openDraw(); return "نقاشی را باز کردم." }

@@ -260,11 +260,6 @@ class ChatPanel(context: Context, private val section: () -> String) : LinearLay
 
     fun send(text: String) {
         if (waiting) return
-        if (Pro.tryCode(context, text)) {
-            bubble("حالت pro فعال شد.", false)
-            down()
-            return
-        }
         waiting = true
         ChatStore.add(context, true, text)
         bubble(text, true)
@@ -453,12 +448,6 @@ private class TipBubble(
         val text = input.text.toString().trim()
         if (text.isEmpty()) return
         input.setText("")
-        if (Pro.tryCode(activity, text)) {
-            message.text = "حالت pro فعال شد."
-            place()
-            schedule(6000)
-            return
-        }
         ChatStore.add(activity, true, text)
         val reply = Assistant.reply(text, section(), ChatStore.memory)
         ChatStore.add(activity, false, reply.text)

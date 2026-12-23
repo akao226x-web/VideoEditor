@@ -27,16 +27,4 @@ object AiBridge {
 
     fun number(q: String): Int? = Regex("\\d+").find(Lang.normalize(q))?.value?.toIntOrNull()
 
-    val emojiNames = listOf(
-        listOf("قلب") to "❤️", listOf("آتش", "اتیش") to "🔥", listOf("ستاره") to "⭐", listOf("خنده", "بخند") to "😂",
-        listOf("لایک") to "👍", listOf("تاج") to "👑", listOf("موشک") to "🚀", listOf("موسیقی", "نت") to "🎵",
-        listOf("تشویق", "دست") to "👏", listOf("جشن") to "🎉", listOf("چشم") to "👀", listOf("الماس") to "💎",
-        listOf("رعد", "برق") to "⚡", listOf("ماه") to "🌙", listOf("خورشید") to "☀️", listOf("گریه") to "😭"
-    )
-
-    fun emojiFor(q: String): String? {
-        val n = Lang.normalize(q)
-        Regex("[\\p{So}\\p{Cs}]+").find(q)?.let { return it.value }
-        return emojiNames.firstOrNull { (words, _) -> words.any { n.contains(it) } }?.second
-    }
 }
