@@ -36,5 +36,5 @@ dependencies {
     // Cuts a person out of the picture, on the phone itself
     implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")
     implementation("com.google.android.gms:play-services-tasks:18.2.0")
-    implementation("cz.adaptech.tesseract4android:tesseract4android:4.7.0")
+    implementation("com.github.adaptech-cz:Tesseract4Android:4.7.0")
 }
