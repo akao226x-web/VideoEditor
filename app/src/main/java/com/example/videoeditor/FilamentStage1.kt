@@ -123,7 +123,8 @@ fragment {
                 .material(MATERIAL_SOURCE)
                 .build()
             check(pkg.isValid) { "material did not compile" }
-            return Material.Builder().payload(pkg.data, pkg.size).build(engine)
+            val buf = pkg.buffer
+            return Material.Builder().payload(buf, buf.remaining()).build(engine)
         } finally {
             MaterialBuilder.shutdown()
         }
