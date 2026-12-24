@@ -40,6 +40,8 @@ class FilamentProbeActivity : AppCompatActivity() {
     private var camera: Camera? = null
     private var swapChain: SwapChain? = null
     private var running = false
+    private var stage1: FilamentStage1.Stage1Scene? = null
+    private var aspect = 1f
     private var lastFrame = 0L
     private var frameCount = 0
     private var frameTimeSum = 0.0
@@ -72,6 +74,7 @@ class FilamentProbeActivity : AppCompatActivity() {
         camera = e.createCamera(e.entityManager.create())
         view?.scene = scene
         view?.camera = camera
+        scene?.let { stage1 = FilamentStage1.build(e, it) }
 
         uiHelper = UiHelper(UiHelper.ContextErrorPolicy.DONT_CHECK).apply {
             isOpaque = true
@@ -88,6 +91,7 @@ class FilamentProbeActivity : AppCompatActivity() {
 
                 override fun onResized(width: Int, height: Int) {
                     view?.viewport = Viewport(0, 0, width, height)
+                    if (height > 0) aspect = width.toFloat() / height.toFloat()
                 }
             }
         }
@@ -127,6 +131,7 @@ class FilamentProbeActivity : AppCompatActivity() {
         val sc = swapChain
         if (e != null && r != null && sc != null) {
             val phase = (time / 1_000_000_000.0).toFloat()
+            camera?.let { FilamentStage1.orbit(it, time, aspect) }
             r.clearOptions = Renderer.ClearOptions().apply {
                 clear = true
                 clearColor = floatArrayOf(
@@ -150,7 +155,7 @@ class FilamentProbeActivity : AppCompatActivity() {
             val avg = frameTimeSum / frameCount
             val native = Debug.getNativeHeapAllocatedSize() / (1024.0 * 1024.0)
             stats.text = String.format(
-                "آزمایشی · Filament 1.56.0\nABI: %s\n%.1f ms  %.0f fps\nnative %.1f MB",
+                "آزمایشی · Filament 1.56.0 · مرحله ۱\nABI: %s\n%.1f ms  %.0f fps\nnative %.1f MB",
                 android.os.Build.SUPPORTED_ABIS.joinToString(", "), avg, 1000.0 / avg, native
             )
             frameTimeSum = 0.0

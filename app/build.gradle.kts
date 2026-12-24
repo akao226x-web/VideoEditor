@@ -34,6 +34,8 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("com.google.android.material:material:1.13.0")
     implementation("com.google.android.filament:filament-android:1.56.0")
+    implementation("com.google.android.filament:filamat-android:1.56.0")
+    implementation("com.google.android.filament:gltfio-android:1.56.0")
     // Cuts a person out of the picture, on the phone itself
     implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")
     implementation("com.google.android.gms:play-services-tasks:18.2.0")

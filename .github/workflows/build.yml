@@ -33,13 +33,3 @@ jobs:
           echo "APK_BYTES=$(stat -c %s $APK)"
           unzip -l $APK | awk '/lib\//{print $4}' | sed 's#lib/\([^/]*\)/.*#\1#' | sort | uniq -c
           unzip -l $APK | grep -i "libfilament" | awk '{print $1, $4}'
-      - name: Publish experimental pre-release
-        if: success()
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          cp app/build/outputs/apk/debug/app-debug.apk VideoEditor-filament-trial.apk
-          gh release create "filament-trial-${{ github.run_number }}" VideoEditor-filament-trial.apk \
-            --prerelease --latest=false \
-            --title "EXPERIMENTAL Filament 1.56.0 compatibility test (build ${{ github.run_number }})" \
-            --notes "Experimental test build, not the stable app. It contains the Filament compatibility probe (long-press the CGI tile on the start screen). Filament 1.56.0, compileSdk 36, AGP 8.13. Native libraries: arm64-v8a and armeabi-v7a. Install over the stable app only if you accept that this build replaces it."
