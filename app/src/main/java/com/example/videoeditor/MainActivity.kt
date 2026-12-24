@@ -998,12 +998,6 @@ class MainActivity : AppCompatActivity() {
         tile("ویدیو افقی", R.drawable.ic_resize, 76, 11f, small, 1f, "") { startProject(true) }
         tile("سی‌جی‌آی", R.drawable.ic_cgi_cube, 76, 11f, small, 1f, "") {
             startActivity(android.content.Intent(this, CgiActivity::class.java))
-        }.also { label ->
-            // Long press opens the Filament check (development only)
-            (label.parent as View).setOnLongClickListener {
-                startActivity(android.content.Intent(this, FilamentProbeActivity::class.java))
-                true
-            }
         }
         column.addView(small, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
         column.addView(assistantHomeCard(this), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
