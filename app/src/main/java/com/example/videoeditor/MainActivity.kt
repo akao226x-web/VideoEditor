@@ -1247,8 +1247,17 @@ class MainActivity : AppCompatActivity() {
             header.addView(HorizontalScrollView(this).apply {
                 isHorizontalScrollBarEnabled = false
                 addView(chips)
-            })
+            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         }
+        header.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_cgi_cube)
+            setColorFilter(0xFFC9A6FF.toInt())
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            contentDescription = "استودیو سه‌بعدی"
+            tooltipText = "استودیو سه‌بعدی"
+            background = rounded(SURFACE, 16).apply { setStroke(dp(1), 0x44C9A6FF) }
+            setOnClickListener { startActivity(android.content.Intent(this@MainActivity, CgiActivity::class.java)) }
+        }, LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginStart = dp(8) })
         return header
     }
 
