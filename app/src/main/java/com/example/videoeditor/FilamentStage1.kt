@@ -105,11 +105,7 @@ fragment {
     fun orbit(camera: Camera, timeNs: Long, aspect: Float) {
         val a = (timeNs / 1_000_000_000.0 * 0.25).toDouble()
         camera.setProjection(45.0, aspect.toDouble(), 0.1, 100.0, Camera.Fov.VERTICAL)
-        camera.lookAt(
-            doubleArrayOf(6.0 * cos(a), 3.2, 6.0 * sin(a)),
-            doubleArrayOf(0.0, 0.4, 0.0),
-            doubleArrayOf(0.0, 1.0, 0.0)
-        )
+        camera.lookAt(6.0 * cos(a), 3.2, 6.0 * sin(a), 0.0, 0.4, 0.0, 0.0, 1.0, 0.0)
     }
 
     private fun setLook(mi: MaterialInstance, r: Float, g: Float, b: Float, a: Float, roughness: Float, metallic: Float) {
