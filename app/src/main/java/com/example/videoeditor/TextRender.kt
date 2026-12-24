@@ -31,6 +31,12 @@ object TextRender {
         return if ((layer.align == 0) != rtl) Layout.Alignment.ALIGN_NORMAL else Layout.Alignment.ALIGN_OPPOSITE
     }
 
+    /** Sets the font and thickness on a paint, the same way the text is drawn. */
+    fun applyFont(context: Context, paint: Paint, font: Int, weight: Int) {
+        paint.typeface = typeface(context, font)
+        paint.fontVariationSettings = "'wght' $weight"
+    }
+
     fun bitmap(context: Context, layer: TextLayer, frameWidth: Int, timeMs: Long = 0L): Bitmap {
         if (layer.style > 0) return TextStyles.render(context, layer, frameWidth, timeMs)
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {

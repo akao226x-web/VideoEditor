@@ -170,6 +170,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var curveButton: View
     private lateinit var audioButton: View
     private lateinit var layerButton: View
+    private lateinit var cameraButton: View
     private lateinit var sizeButton: View
     private lateinit var quickStrip: View
     /** While on, tapping a bar on the timeline adds it to the chosen bars or takes it out. */
@@ -394,17 +395,25 @@ class MainActivity : AppCompatActivity() {
 
     /** A pill-shaped button; primary ones are filled with light blue. */
     private fun button(label: String, primary: Boolean = false, action: () -> Unit) = TextView(this).apply {
-        text = label
         textSize = 14f
         gravity = Gravity.CENTER
-        setTextColor(if (primary) Color.WHITE else ACCENT)
-        background = if (primary) {
+        paintPill(this, primary)
+        IconLabels.set(this, label, if (primary) Color.WHITE else ACCENT)
+        setPadding(dp(16), dp(9), dp(16), dp(9))
+        setOnClickListener { action() }
+    }
+
+    /** A pill that shows [icon]; [name] is what it is called for long press and screen readers. */
+    private fun iconButton(icon: Int, name: String, on: Boolean = false, action: () -> Unit) =
+        button(name, on, action).also { IconLabels.show(it, icon, name, if (on) Color.WHITE else ACCENT) }
+
+    private fun paintPill(view: TextView, primary: Boolean) {
+        view.setTextColor(if (primary) Color.WHITE else ACCENT)
+        view.background = if (primary) {
             GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(VIOLET, RED)).apply {
                 cornerRadius = dp(20).toFloat()
             }
         } else rounded(SURFACE, 20).apply { setStroke(dp(1), 0x44C9A6FF) }
-        setPadding(dp(16), dp(9), dp(16), dp(9))
-        setOnClickListener { action() }
     }
 
     /** A small round button with a white icon. */
@@ -531,7 +540,7 @@ class MainActivity : AppCompatActivity() {
         timeline = TimelineView(this, object : TimelineView.Listener {
             override fun onScrub(time: Long) {
                 pause()
-                closePanel()
+                if (!cameraEditing) closePanel()
                 // Every frame is shown while the timeline moves; seeks are spaced so that the decoder can keep up
                 player.setSeekParameters(SeekParameters.EXACT)
                 handler.removeCallbacks(exactSeek)
@@ -544,6 +553,8 @@ class MainActivity : AppCompatActivity() {
 
             override fun onSelect(id: Long?) {
                 pause()
+                // While the camera is being set, touching the video only moves the white line
+                if (cameraEditing && (id == null || id == VIDEO)) return
                 if (multiMode && id != null && id != VIDEO) return toggleMulti(id)
                 closePanel()
                 clearMulti()
@@ -638,6 +649,27 @@ class MainActivity : AppCompatActivity() {
             }
 
             override fun onEditEnd() = refresh()
+
+            override fun onCameraTap(time: Long) {
+                pause()
+                if (cameraEditing) return seek(time)
+                closePanel()
+                clearMulti()
+                seek(time)
+                cameraPanel()
+            }
+
+            override fun onCameraKeyStart() {
+                pause()
+                remember()
+            }
+
+            override fun onCameraKeyMove(from: Long, to: Long) {
+                project = project.copy(camera = project.camera.map { if (it.timeMs == from) it.copy(timeMs = to) else it }.sortedBy { it.timeMs })
+                updatePreview()
+            }
+
+            override fun onCameraKeyEnd() = saveSoon()
         })
         timeline.layoutDirection = View.LAYOUT_DIRECTION_LTR
         column.addView(timeline, MATCH_PARENT, idleTimelineHeight())
@@ -701,7 +733,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun fillQuickBox() {
         quickBox.removeAllViews()
-        listOf(keyButton, audioButton, curveButton, layerButton, sizeButton).forEachIndexed { i, b ->
+        listOf(keyButton, cameraButton, audioButton, curveButton, layerButton, sizeButton).forEachIndexed { i, b ->
             detach(b)
             quickBox.addView(b, LinearLayout.LayoutParams(dp(36), dp(36)).apply { if (i > 0) leftMargin = dp(6) })
         }
@@ -794,7 +826,7 @@ class MainActivity : AppCompatActivity() {
             detach(it)
             underLeft.addView(it, LinearLayout.LayoutParams(dp(36), dp(36)).apply { leftMargin = dp(5) })
         }
-        listOf(layerButton, sizeButton).forEach {
+        listOf(cameraButton, layerButton, sizeButton).forEach {
             detach(it)
             underRight.addView(it, LinearLayout.LayoutParams(dp(36), dp(36)).apply { leftMargin = dp(5) })
         }
@@ -814,7 +846,9 @@ class MainActivity : AppCompatActivity() {
             button, LinearLayout.LayoutParams(dp(36), dp(36)).apply { if (!first) leftMargin = dp(6) }
         )
         curveButton = roundButton(R.drawable.ic_curve, closes = false) { curvePanel() }
-        audioButton = roundButton(R.drawable.ic_music, closes = false) { videoToSound() }
+        audioButton = roundButton(R.drawable.ic_extract_audio, closes = false) { videoToSound() }
+        cameraButton = roundButton(R.drawable.ic_camera, closes = false) { setQuick(false); closePanel(); cameraPanel() }
+            .apply { contentDescription = "دوربین" }
         layerButton = roundButton(R.drawable.ic_layer) { setQuick(false); chooseLayer() }
         sizeButton = roundButton(R.drawable.ic_resize) { setQuick(false); aspectPanel() }
         fillQuickBox()
@@ -1457,7 +1491,7 @@ class MainActivity : AppCompatActivity() {
             list.forEach { if (it.video) addVideo(it.uri) else addMainPhoto(it.uri) }
         } as TextView
         fun updateConfirm() {
-            confirm.text = if (chosen.isEmpty()) "افزودن" else "افزودن (${chosen.size})"
+            IconLabels.show(confirm, R.drawable.ic_check, "افزودن", Color.WHITE, after = if (chosen.isEmpty()) "" else " ${chosen.size}")
             confirm.alpha = if (chosen.isEmpty()) 0.4f else 1f
             confirm.isEnabled = chosen.isNotEmpty()
         }
@@ -1647,12 +1681,12 @@ class MainActivity : AppCompatActivity() {
         tool(R.drawable.ic_layers, "لایه") { layerPanel() }
         tool(R.drawable.ic_swap, "انتقال") { moveVideoLane() }
         tool(R.drawable.ic_text, "متن") { if (currentIndex() != null) textDialog(null) }
-        tool(R.drawable.ic_sticker, "شکل") { if (currentIndex() != null) voiceTools.shapeDialog { addShape(it) } }
+        tool(R.drawable.ic_shapes, "شکل") { if (currentIndex() != null) voiceTools.shapeDialog { addShape(it) } }
         tool(R.drawable.ic_mic, "ضبط") {
             if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) voiceTools.recordDialog()
             else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
         }
-        tool(R.drawable.ic_volume, "گوینده") { if (currentIndex() != null) voiceTools.speakDialog() }
+        tool(R.drawable.ic_voice, "گوینده") { if (currentIndex() != null) voiceTools.speakDialog() }
         tool(R.drawable.ic_music, "آهنگ") { if (currentIndex() != null) musicPicker.launch(arrayOf("audio/*")) }
         tool(R.drawable.ic_volume, "صدا", true) { volumePanel() }
         tool(R.drawable.ic_speed, "سرعت", true) { speedPanel() }
@@ -1666,13 +1700,12 @@ class MainActivity : AppCompatActivity() {
             Triple(R.drawable.ic_cutout, "حذف بک‌گراند") { cutoutTool() }
         ))
         tool(R.drawable.ic_adjust, "تنظیم رنگ", true) { adjustPanel() }
-        tool(R.drawable.ic_target, "افکت ردیابی", true) { maskPanel() }
-        tool(R.drawable.ic_camera, "دوربین", true) { cameraPanel() }
+        tool(R.drawable.ic_track, "افکت ردیابی", true) { maskPanel() }
         menuTool(R.drawable.ic_expand, "بیشتر", true, listOf(
             Triple(R.drawable.ic_freeze, "فریز") { freezeFrame() },
             Triple(R.drawable.ic_rotate, "چرخش") { editClip { it.copy(rotation = (it.rotation + 90) % 360) } },
             Triple(R.drawable.ic_reset, "اندازه اول") { editClip { it.copy(keyframes = emptyList(), base = Keyframe(0)) } },
-            Triple(R.drawable.ic_target, "تعقیب سوژه") { enterPick(1) }
+            Triple(R.drawable.ic_follow, "تعقیب سوژه") { enterPick(1) }
         ))
         fillToolRow()
         return HorizontalScrollView(this).apply {
@@ -1854,11 +1887,11 @@ class MainActivity : AppCompatActivity() {
             val locked = items.all { it.meta.locked }
             val hidden = items.all { it.meta.hidden }
             line(
-                button(if (locked) "🔓 باز کردن قفل" else "🔒 قفل") {
+                iconButton(if (locked) R.drawable.ic_lock else R.drawable.ic_unlock, if (locked) "باز کردن قفل" else "قفل", locked) {
                     editMeta { it.copy(locked = !locked) }
                     layerPanel(false)
                 },
-                button(if (hidden) "نمایش" else "🚫 مخفی") {
+                iconButton(if (hidden) R.drawable.ic_eye_off else R.drawable.ic_eye, if (hidden) "نمایش" else "مخفی", hidden) {
                     editMeta { it.copy(hidden = !hidden) }
                     layerPanel(false)
                 }
@@ -1877,7 +1910,7 @@ class MainActivity : AppCompatActivity() {
                 }
             )
         }
-        line(button(if (multiMode) "انتخاب چندتایی: روشن ✓" else "انتخاب چندتایی: خاموش") {
+        line(iconButton(R.drawable.ic_multi, "انتخاب چندتایی", multiMode) {
             multiMode = !multiMode
             timeline.multiMode = multiMode
             multi = if (multiMode) targets().map { it.id }.toSet() else emptySet()
@@ -2010,6 +2043,8 @@ class MainActivity : AppCompatActivity() {
             maskEdit.visibility = View.GONE
         }
         cameraEditing = false
+        timeline.cameraMode = false
+        cameraBars.clear()
         timeline.visibility = View.VISIBLE
         layerPanelOpen = false
         if (multiMode) {
@@ -2239,13 +2274,18 @@ class MainActivity : AppCompatActivity() {
         }
         if (fx.kind == FX_TILES || fx.kind == FX_EDGEDET) {
             lateinit var toggle: TextView
-            fun name(on: Boolean) = if (fx.kind == FX_TILES) (if (on) "آینه: روشن ✓" else "آینه: خاموش")
-            else (if (on) "خط تیره روی زمینه روشن ✓" else "خط روشن روی زمینه تیره")
-            toggle = button(name(fx.option == 1)) {
+            fun show(on: Boolean) {
+                paintPill(toggle, on)
+                val name = if (fx.kind == FX_TILES) "آینه" else if (on) "خط تیره روی زمینه روشن" else "خط روشن روی زمینه تیره"
+                val icon = if (fx.kind == FX_TILES) R.drawable.ic_flip_h else R.drawable.ic_invert
+                IconLabels.show(toggle, icon, name, if (on) Color.WHITE else ACCENT)
+            }
+            toggle = button("") {
                 val on = (project.find(id) as? Fx)?.option != 1
                 edit { it.copy(option = if (on) 1 else 0) }
-                toggle.text = name(on)
-            } as TextView
+                show(on)
+            }
+            show(fx.option == 1)
             panel.addView(toggle, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
         }
     }
@@ -2260,15 +2300,19 @@ class MainActivity : AppCompatActivity() {
             updatePreview()
             Store.save(this, project)
         }
-        fun mode(fill: Boolean) = if (fill) "ویدیو کادر را پر کند ✓" else "ویدیو کامل دیده شود (با حاشیه سیاه)"
         lateinit var toggle: TextView
-        toggle = button(mode(project.fill)) {
+        fun show() {
+            val name = if (project.fill) "ویدیو کادر را پر کند" else "ویدیو کامل دیده شود (با حاشیه سیاه)"
+            IconLabels.show(toggle, if (project.fill) R.drawable.ic_ratio_fill else R.drawable.ic_ratio_fit, name, ACCENT)
+        }
+        toggle = button("") {
             remember()
             project = project.copy(fill = !project.fill)
-            toggle.text = mode(project.fill)
+            show()
             updatePreview()
             Store.save(this, project)
-        } as TextView
+        }
+        show()
         panel.addView(toggle, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
     }
 
@@ -3201,14 +3245,15 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { action() }
         }
         box.addView(TextView(this).apply {
-            text = name
             textSize = 15f
             maxLines = 1
             gravity = Gravity.CENTER
             typeface = if (on) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
             setTextColor(if (on) Color.WHITE else 0xFF9C93B3.toInt())
             setPadding(0, dp(4), 0, dp(4))
+            IconLabels.set(this, name, if (on) Color.WHITE else 0xFF9C93B3.toInt(), 24)
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        box.contentDescription = name
         box.addView(View(this).apply { setBackgroundColor(if (on) 0xFF3DE0D0.toInt() else 0) }, LinearLayout.LayoutParams(dp(28), dp(3)))
         return box
     }
@@ -3508,7 +3553,8 @@ class MainActivity : AppCompatActivity() {
         selected = id
         timeline.selected = id
         val item = id?.let { project.find(it) }
-        editChip.text = if (item is Fx) "⚙ تنظیم افکت" else "✎ ویرایش متن"
+        if (item is Fx) IconLabels.show(editChip, R.drawable.ic_settings, "تنظیم افکت", Color.WHITE)
+        else IconLabels.show(editChip, R.drawable.ic_edit, "ویرایش متن", Color.WHITE)
         editChip.visibility = if (item is TextLayer || item is Fx) View.VISIBLE else View.GONE
         // Jump to the item so it can be seen
         if (jump && (item is TextLayer || item is Overlay) && !item.visibleAt(positionMs)) seek(item.atMs)
@@ -4102,8 +4148,12 @@ class MainActivity : AppCompatActivity() {
         })
         if (sel == null) return
         strip(listOf(
-            button(if (sel.hidden) "نمایش" else "پنهان") { editMask(sel.id) { it.copy(hidden = !it.hidden) }; maskPanel() },
-            button(if (sel.locked) "باز کردن قفل" else "قفل") { editMask(sel.id) { it.copy(locked = !it.locked) }; maskPanel() },
+            iconButton(if (sel.hidden) R.drawable.ic_eye_off else R.drawable.ic_eye, if (sel.hidden) "نمایش" else "پنهان", sel.hidden) {
+                editMask(sel.id) { it.copy(hidden = !it.hidden) }; maskPanel()
+            },
+            iconButton(if (sel.locked) R.drawable.ic_lock else R.drawable.ic_unlock, if (sel.locked) "باز کردن قفل" else "قفل", sel.locked) {
+                editMask(sel.id) { it.copy(locked = !it.locked) }; maskPanel()
+            },
             button("نام") { renameMask(sel) },
             button("حذف") { setMasks(maskList().filter { it.id != sel.id }); maskSel = null; updatePreview(); maskPanel() }
         ))
@@ -4119,7 +4169,7 @@ class MainActivity : AppCompatActivity() {
                 slider("چرخش", -180, 180, sel.angle.toInt()) { v -> editMask(sel.id) { it.copy(angle = v.toFloat()) } }
                 slider("نرمی لبه", 0, 100, pct(sel.feather)) { v -> editMask(sel.id) { it.copy(feather = v / 100f) } }
                 slider("گسترش", -50, 100, pct(sel.expand)) { v -> editMask(sel.id) { it.copy(expand = v / 100f) } }
-                strip(listOf(button(if (sel.invert) "معکوس: روشن" else "معکوس: خاموش", sel.invert) {
+                strip(listOf(iconButton(R.drawable.ic_invert, "معکوس", sel.invert) {
                     editMask(sel.id) { it.copy(invert = !it.invert) }; maskPanel()
                 }))
                 slider("جای افقی", 0, 100, pct(sel.cx)) { v -> editMask(sel.id) { it.copy(cx = v / 100f) } }
@@ -4147,21 +4197,21 @@ class MainActivity : AppCompatActivity() {
                 slider("بلور", 0, 100, pct(fx.blur)) { v -> fxEdit { it.copy(blur = v / 100f) } }
                 slider("جدا شدن RGB", 0, 100, pct(fx.rgbSplit)) { v -> fxEdit { it.copy(rgbSplit = v / 100f) } }
                 slider("گلیچ", 0, 100, pct(fx.glitch)) { v -> fxEdit { it.copy(glitch = v / 100f) } }
-                strip(listOf(button(if (fx.energy) "انرژی: روشن" else "انرژی: خاموش", fx.energy) {
+                strip(listOf(iconButton(R.drawable.ic_bolt, "انرژی", fx.energy) {
                     fxEdit { it.copy(energy = !it.energy) }; maskPanel()
                 }))
             }
             else -> {
                 panel.addView(label("${sel.keys.size} نقطه کلیدی"))
                 panel.addView(label("کیفیت ردیابی"))
-                strip(listOf("سریع", "معمولی", "دقیق").mapIndexed { i, t ->
-                    button(t, sel.quality == i) { editMask(sel.id) { it.copy(quality = i) }; maskPanel() }
+                strip(listOf(R.drawable.ic_q_fast to "سریع", R.drawable.ic_q_normal to "معمولی", R.drawable.ic_q_fine to "دقیق").mapIndexed { i, (icon, t) ->
+                    iconButton(icon, t, sel.quality == i) { editMask(sel.id) { it.copy(quality = i) }; maskPanel() }
                 })
                 val again = if (sel.keys.isEmpty()) "" else "محاسبه مجدد "
                 strip(listOf(
-                    button(again + "ردیابی به جلو") { trackMask(sel, 1) },
-                    button(again + "به عقب") { trackMask(sel, -1) },
-                    button(again + "هر دو") { trackMask(sel, 0) }
+                    iconButton(R.drawable.ic_forward, again + "ردیابی به جلو") { trackMask(sel, 1) },
+                    iconButton(R.drawable.ic_backward, again + "ردیابی به عقب") { trackMask(sel, -1) },
+                    iconButton(R.drawable.ic_both, again + "ردیابی هر دو طرف") { trackMask(sel, 0) }
                 ))
                 strip(listOf(
                     button("◆ ثبت جا و اندازه") {
@@ -4312,10 +4362,14 @@ class MainActivity : AppCompatActivity() {
     // ---------- Virtual camera ----------
     private var cameraEditing = false
     private var cameraEditAt = 0L
+    private val cameraBars = ArrayList<SeekBar>()
+    private val cameraNumbers = ArrayList<TextView>()
+    private val cameraCurves = ArrayList<CurveIcon>()
 
     /** Moves the whole scene the way the camera keys say; while a layer is picked the picture stays still so that dragging stays exact. */
     private fun applyCamera() {
-        val k = if (project.camera.isEmpty() || (selected != null && !cameraEditing)) null else between(project.camera, positionMs)
+        val layerPicked = selected != null && selected != VIDEO
+        val k = if (project.camera.isEmpty() || (layerPicked && !cameraEditing)) null else between(project.camera, positionMs)
         scene.scaleX = k?.zoom ?: 1f
         scene.scaleY = k?.zoom ?: 1f
         scene.rotation = -(k?.angle ?: 0f)
@@ -4335,65 +4389,175 @@ class MainActivity : AppCompatActivity() {
     /** Changes the camera key at the moment of the white line; a key is made there if none exists. */
     private fun cameraKey(edit: (Keyframe) -> Keyframe) {
         val t = positionMs
-        val now = (between(project.camera, t) ?: Keyframe(t)).copy(timeMs = t, alpha = 1f)
         val old = project.camera.firstOrNull { abs(it.timeMs - t) <= 40 }
-        setCamera(project.camera.filter { abs(it.timeMs - t) > 40 } + edit(now).copy(timeMs = t, ease = old?.ease ?: now.ease))
+        val curve = old?.ease ?: project.camera.lastOrNull { it.timeMs <= t }?.ease ?: CameraMoves.soft
+        val now = (between(project.camera, t) ?: Keyframe(t)).copy(timeMs = t, alpha = 1f, ease = curve)
+        setCamera(project.camera.filter { abs(it.timeMs - t) > 40 } + edit(now).copy(timeMs = t))
     }
 
-    /** Ready-made camera moves over the next seconds. */
-    private fun cameraMove(name: String) {
-        val t0 = positionMs
-        val t1 = (t0 + 3000).coerceAtMost(maxOf(project.lengthMs, t0 + 600))
-        val soft = Ease.PRESETS.first { it.first == "نرم" }.second
-        fun k(t: Long, zoom: Float = 1f, x: Float = 0f, y: Float = 0f, angle: Float = 0f, ease: Ease = soft) =
-            Keyframe(t, zoom, x, y, angle, ease)
-        val mid = (t0 + t1) / 2
-        val keys: List<Keyframe> = when (name) {
-            "زوم به داخل" -> listOf(k(t0), k(t1, 1.35f))
-            "زوم به بیرون" -> listOf(k(t0, 1.35f), k(t1))
-            "پن به راست" -> listOf(k(t0, 1.25f, -0.1f), k(t1, 1.25f, 0.1f))
-            "پن به چپ" -> listOf(k(t0, 1.25f, 0.1f), k(t1, 1.25f, -0.1f))
-            "پن به پایین" -> listOf(k(t0, 1.25f, 0f, -0.1f), k(t1, 1.25f, 0f, 0.1f))
-            "چرخش آرام" -> listOf(k(t0, 1.15f), k(t1, 1.15f, 0f, 0f, 8f))
-            "نبض" -> listOf(k(t0), k(t0 + (t1 - t0) / 4, 1.12f), k(mid), k(t0 + (t1 - t0) * 3 / 4, 1.12f), k(t1))
-            "ضربه" -> listOf(k(t0, ease = Ease.PRESETS.last().second), k(t0 + 120, 1.18f), k(t0 + 600))
-            else -> { // handheld
-                val rnd = java.util.Random(7)
-                (0..((t1 - t0) / 250).toInt()).map { i ->
-                    k(t0 + i * 250L, 1.06f, (rnd.nextFloat() - 0.5f) * 0.02f, (rnd.nextFloat() - 0.5f) * 0.02f, (rnd.nextFloat() - 0.5f) * 1.2f)
-                }
-            }
+    /** The key whose curve leads through this moment. */
+    private fun cameraSegmentKey(): Keyframe? =
+        project.camera.lastOrNull { it.timeMs <= positionMs + 40 } ?: project.camera.firstOrNull()
+
+    private fun cameraEase(ease: Ease) {
+        val key = cameraSegmentKey() ?: return cameraKey { it.copy(ease = ease) }
+        setCamera(project.camera.map { if (it.timeMs == key.timeMs) it.copy(ease = ease) else it })
+    }
+
+    private fun cameraJump(forward: Boolean) {
+        val key = if (forward) project.camera.firstOrNull { it.timeMs > positionMs + 40 }
+        else project.camera.lastOrNull { it.timeMs < positionMs - 40 }
+        if (key != null) {
+            pause()
+            seek(key.timeMs)
         }
+    }
+
+    /** A ready-made camera move over the next seconds; it is played at once so it can be seen. */
+    private fun cameraMove(name: String) {
+        pause()
+        val t0 = positionMs.coerceAtMost(maxOf(0L, project.lengthMs - 600))
+        val t1 = (t0 + 3000).coerceAtMost(maxOf(project.lengthMs, t0 + 600))
+        val keys = CameraMoves.keys(name, t0, t1)
         val from = keys.first().timeMs
         val to = keys.last().timeMs
         setCamera(project.camera.filter { it.timeMs < from || it.timeMs > to } + keys)
-        cameraPanel()
+        playRange(from, to)
     }
+
+    /** The picture at the white line, small, for the moving samples in the camera panel. */
+    private fun cameraPicture(): Bitmap? = runCatching {
+        val clip = project.clips[project.indexAt(positionMs)]
+        val raw = if (clip.photo) (photoView.drawable as? BitmapDrawable)?.bitmap?.let {
+            Bitmap.createScaledBitmap(it, 180, maxOf(2, 180 * it.height / it.width), true)
+        } else if (texture.isAvailable && texture.width > 0) texture.getBitmap(180, maxOf(2, 180 * texture.height / texture.width))
+        else null
+        if (raw == null || clip.rotation == 0) raw
+        else Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, android.graphics.Matrix().apply { postRotate(clip.rotation.toFloat()) }, true)
+    }.getOrNull()
 
     private fun cameraPanel() {
         if (project.clips.isEmpty()) return
-        openPanel(dp(440), 0.62f)
+        if (selected != null) select(null)
+        openPanel(dp(344), 0.44f)
         cameraEditing = true
-        val t = positionMs
-        val now = between(project.camera, t) ?: Keyframe(t)
-        panel.addView(label("حرکت آماده از همین لحظه"))
-        strip(listOf("زوم به داخل", "زوم به بیرون", "پن به راست", "پن به چپ", "پن به پایین", "چرخش آرام", "نبض", "ضربه", "دوربین دستی").map { n ->
-            button(n) { cameraMove(n) }
-        })
-        panel.addView(label("حالت دوربین در این لحظه"))
-        slider("زوم", 30, 400, (now.zoom * 100).roundToInt(), { "$it%" }) { v -> cameraKey { it.copy(zoom = v / 100f) } }
-        slider("جابه‌جایی افقی", -100, 100, (now.x * 100).roundToInt(), { "$it%" }) { v -> cameraKey { it.copy(x = v / 100f) } }
-        slider("جابه‌جایی عمودی", -100, 100, (now.y * 100).roundToInt(), { "$it%" }) { v -> cameraKey { it.copy(y = v / 100f) } }
-        slider("چرخش", -45, 45, now.angle.roundToInt(), { "$it°" }) { v -> cameraKey { it.copy(angle = v.toFloat()) } }
-        panel.addView(label("سرعت حرکت تا کلید بعدی"))
-        strip(Ease.PRESETS.map { (name, ease) -> button(name) { cameraKey { it.copy(ease = ease) } } })
-        panel.addView(label("${project.camera.size} کلید دوربین"))
-        strip(listOf(
-            button("◆ ثبت کلید اینجا") { cameraKey { it }; cameraPanel() },
-            button("حذف کلید اینجا") { setCamera(project.camera.filter { abs(it.timeMs - positionMs) > 60 }); cameraPanel() },
-            button("پاک کردن دوربین") { setCamera(emptyList()); cameraPanel() }
-        ))
-        panel.addView(button("تأیید ✓", primary = true) { closePanel(); updatePreview() })
+        timeline.cameraMode = true
+        cameraBars.clear()
+        cameraNumbers.clear()
+        cameraCurves.clear()
+
+        fun tool(icon: Int, name: String, action: () -> Unit) = ImageView(this).apply {
+            setImageResource(icon)
+            contentDescription = name
+            tooltipText = name
+            setPadding(dp(7), dp(7), dp(7), dp(7))
+            background = rounded(SURFACE, 18).apply { setStroke(dp(1), 0x44C9A6FF) }
+            setOnClickListener { action() }
+        }
+        val head = LinearLayout(this).apply {
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        fun add(view: View, gap: Int = 8) = head.addView(view, LinearLayout.LayoutParams(dp(38), dp(38)).apply { rightMargin = dp(gap) })
+        add(tool(R.drawable.ic_key_prev, "کلید قبلی") { cameraJump(false) })
+        add(tool(R.drawable.ic_key_add, "ثبت کلید اینجا") { pause(); cameraKey { it } })
+        add(tool(R.drawable.ic_key_remove, "حذف کلید اینجا") { setCamera(project.camera.filter { abs(it.timeMs - positionMs) > 60 }) })
+        add(tool(R.drawable.ic_key_next, "کلید بعدی") { cameraJump(true) })
+        head.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        add(tool(R.drawable.ic_clear, "پاک کردن دوربین") { pause(); setCamera(emptyList()) })
+        add(tool(R.drawable.ic_check, "تأیید") { closePanel(); updatePreview() }.apply {
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(VIOLET, RED)).apply { cornerRadius = dp(18).toFloat() }
+        }, 0)
+        panel.addView(head)
+
+        // The ready-made moves, each playing on the picture itself
+        val shot = cameraPicture()
+        val tiles = LinearLayout(this)
+        CameraMoves.list.forEach { move ->
+            val tile = CameraTile(this, shot, move.name, getDrawable(move.icon)!!.mutate().apply { setTint(Color.WHITE) })
+            tile.setOnClickListener { cameraMove(move.name) }
+            tiles.addView(tile, LinearLayout.LayoutParams(dp(72), dp(72)).apply { marginEnd = dp(8) })
+        }
+        panel.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(tiles)
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8); bottomMargin = dp(4) })
+
+        fun row(icon: Int, name: String, min: Int, max: Int, unit: String, change: (Int) -> Unit) {
+            val line = LinearLayout(this).apply {
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            line.addView(ImageView(this).apply {
+                setImageResource(icon)
+                contentDescription = name
+                tooltipText = name
+                setPadding(dp(4), dp(4), dp(4), dp(4))
+            }, LinearLayout.LayoutParams(dp(30), dp(30)))
+            val number = TextView(this).apply {
+                setTextColor(Color.WHITE)
+                textSize = 11f
+                gravity = Gravity.CENTER
+                textDirection = View.TEXT_DIRECTION_LTR
+                background = rounded(0xFF3A2A5C.toInt(), 10)
+                setPadding(0, dp(2), 0, dp(2))
+            }
+            val bar = SeekBar(this).apply {
+                this.max = max - min
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+                progressTintList = ColorStateList.valueOf(ACCENT)
+                thumbTintList = ColorStateList.valueOf(ACCENT)
+                contentDescription = name
+            }
+            bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar, progress: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    number.text = "${progress + min}$unit"
+                    change(progress + min)
+                }
+                override fun onStartTrackingTouch(s: SeekBar) = pause()
+                override fun onStopTrackingTouch(s: SeekBar) {}
+            })
+            line.addView(bar, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            line.addView(number, LinearLayout.LayoutParams(dp(48), WRAP_CONTENT))
+            panel.addView(line, LinearLayout.LayoutParams(MATCH_PARENT, dp(36)))
+            cameraBars.add(bar)
+            cameraNumbers.add(number)
+        }
+        row(R.drawable.ic_zoom_in, "زوم", 30, 400, "%") { v -> cameraKey { it.copy(zoom = v / 100f) } }
+        row(R.drawable.ic_move_x, "جابه‌جایی افقی", -100, 100, "%") { v -> cameraKey { it.copy(x = v / 100f) } }
+        row(R.drawable.ic_move_y, "جابه‌جایی عمودی", -100, 100, "%") { v -> cameraKey { it.copy(y = v / 100f) } }
+        row(R.drawable.ic_roll, "چرخش", -45, 45, "°") { v -> cameraKey { it.copy(angle = v.toFloat()) } }
+
+        // How fast the camera goes from one key to the next
+        val curves = LinearLayout(this)
+        Ease.PRESETS.forEach { (name, ease) ->
+            val curve = CurveIcon(this, ease, name)
+            curve.setOnClickListener { cameraEase(ease) }
+            cameraCurves.add(curve)
+            curves.addView(curve, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(6) })
+        }
+        panel.addView(HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(curves)
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
+        refreshCamera()
+    }
+
+    /** The sliders and curves follow the white line. */
+    private fun refreshCamera() {
+        if (!cameraEditing || cameraBars.size < 4) return
+        val k = between(project.camera, positionMs) ?: Keyframe(positionMs)
+        val values = intArrayOf((k.zoom * 100).roundToInt(), (k.x * 100).roundToInt(), (k.y * 100).roundToInt(), k.angle.roundToInt())
+        val lowest = intArrayOf(30, -100, -100, -45)
+        for (i in 0 until 4) {
+            if (cameraBars[i].isPressed) continue
+            cameraBars[i].progress = values[i] - lowest[i]
+            val text = if (i == 3) "${values[i]}°" else "${values[i]}%"
+            if (cameraNumbers[i].text.toString() != text) cameraNumbers[i].text = text
+        }
+        val ease = cameraSegmentKey()?.ease ?: CameraMoves.soft
+        cameraCurves.forEach { it.chosen = it.ease == ease }
     }
 
     private fun cutoutTool() {
@@ -4423,7 +4587,8 @@ class MainActivity : AppCompatActivity() {
         pick.frame = RectF(screen.left.toFloat(), screen.top.toFloat(), screen.right.toFloat(), screen.bottom.toFloat())
         pick.visibility = View.VISIBLE
         pickBar.visibility = View.VISIBLE
-        pickAction.text = if (mode == 1) "تعقیب سوژه ▸" else "حذف پس‌زمینه ✓"
+        if (mode == 1) IconLabels.show(pickAction, R.drawable.ic_follow, "تعقیب سوژه", Color.WHITE)
+        else IconLabels.show(pickAction, R.drawable.ic_check, "حذف پس‌زمینه", Color.WHITE)
         pickSwatches.visibility = if (mode == 2) View.VISIBLE else View.GONE
         pick.clear()
         updatePreview()
@@ -4696,8 +4861,10 @@ class MainActivity : AppCompatActivity() {
     private fun togglePlay() {
         if (playing) return pause()
         if (project.clips.isEmpty()) return toast("اول یک ویدیو اضافه کن")
-        closePanel()
-        select(null)
+        if (!cameraEditing) {
+            closePanel()
+            select(null)
+        }
         handler.removeCallbacks(exactSeek)
         player.setSeekParameters(SeekParameters.EXACT)
         if (positionMs >= project.lengthMs - 100) seek(0)
@@ -4834,6 +5001,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         if (!playing) settleUntil = SystemClock.elapsedRealtime() + 900
+        if (cameraEditing) refreshCamera()
         if (timeline.project !== project) timeline.project = project
         if (timeline.positionMs != positionMs) timeline.positionMs = positionMs
         val time = "${clock(positionMs)}  /  ${clock(project.lengthMs)}"

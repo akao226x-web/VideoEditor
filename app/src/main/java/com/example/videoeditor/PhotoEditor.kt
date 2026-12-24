@@ -754,9 +754,9 @@ class PhotoEditorActivity : AppCompatActivity() {
     }
 
     private fun chip(text: String, on: Boolean, click: () -> Unit) = TextView(this).apply {
-        this.text = text
         textSize = 13f
         setTextColor(if (on) Color.WHITE else 0xFFC9B8E8.toInt())
+        IconLabels.set(this, text, if (on) Color.WHITE else 0xFFC9B8E8.toInt())
         background = rounded(if (on) 0xFF5B3BA8.toInt() else SURFACE, 16).apply { setStroke(dp(1), 0x44C9A6FF) }
         setPadding(dp(13), dp(7), dp(13), dp(7))
         setOnClickListener { click() }
@@ -891,27 +891,21 @@ class PhotoEditorActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(10), dp(8), dp(10), dp(6))
         }
-        top.addView(TextView(this).apply {
-            text = "‹"
-            textSize = 26f
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            background = rounded(SURFACE, 20)
-            setOnClickListener { finish() }
-        }, LinearLayout.LayoutParams(dp(40), dp(40)))
+        top.addView(iconButton(R.drawable.ic_chevron) { finish() }.apply { contentDescription = "برگشت" },
+            LinearLayout.LayoutParams(dp(40), dp(40)))
         undoButton = iconButton(R.drawable.ic_undo) { undo() }
         redoButton = iconButton(R.drawable.ic_redo) { redo() }
         top.addView(undoButton, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginStart = dp(8) })
         top.addView(redoButton, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginStart = dp(6) })
         top.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         saveButton = TextView(this).apply {
-            text = "ذخیره"
             textSize = 14f
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
             background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(VIOLET, RED)).apply { cornerRadius = dp(20).toFloat() }
             setPadding(dp(20), dp(9), dp(20), dp(9))
+            IconLabels.show(this, R.drawable.ic_download, "ذخیره", Color.WHITE)
             setOnClickListener { save() }
         }
         top.addView(saveButton)
@@ -951,7 +945,7 @@ class PhotoEditorActivity : AppCompatActivity() {
             Tool(R.drawable.ic_effect, "فیلتر و افکت") { openLook() },
             Tool(R.drawable.ic_retouch, "روتوش") { openRetouch() },
             Tool(R.drawable.ic_cutout, "حذف زمینه") { openRemoveBackground() },
-            Tool(R.drawable.ic_sticker, "شکل‌ها") { openShapes() },
+            Tool(R.drawable.ic_shapes, "شکل‌ها") { openShapes() },
             Tool(R.drawable.ic_text, "متن") { openText() },
             Tool(R.drawable.ic_smarttext, "متن هوشمند") { openSmartText() },
             Tool(R.drawable.ic_photo, "افزودن عکس") { openAddPhoto() },
@@ -1059,14 +1053,8 @@ class PhotoEditorActivity : AppCompatActivity() {
             setPadding(dp(12), dp(4), dp(12), dp(8))
         }
         val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        head.addView(TextView(this).apply {
-            text = "✕"
-            textSize = 18f
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            background = rounded(SURFACE, 18)
-            setOnClickListener { closePanel(false) }
-        }, LinearLayout.LayoutParams(dp(38), dp(38)))
+        head.addView(iconButton(R.drawable.ic_close) { closePanel(false) }.apply { contentDescription = "انصراف" },
+            LinearLayout.LayoutParams(dp(38), dp(38)))
         head.addView(TextView(this).apply {
             text = title
             textSize = 15f
@@ -1074,16 +1062,12 @@ class PhotoEditorActivity : AppCompatActivity() {
             setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
         }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        head.addView(TextView(this).apply {
-            text = "✓"
-            textSize = 18f
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
+        head.addView(iconButton(R.drawable.ic_check) {
+            onApply()
+            closePanel(true)
+        }.apply {
+            contentDescription = "تأیید"
             background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(VIOLET, RED)).apply { cornerRadius = dp(18).toFloat() }
-            setOnClickListener {
-                onApply()
-                closePanel(true)
-            }
         }, LinearLayout.LayoutParams(dp(38), dp(38)))
         content.addView(head)
         build(content)
@@ -1440,9 +1424,11 @@ class PhotoEditorActivity : AppCompatActivity() {
             })
             addView(ScrollView(this@PhotoEditorActivity).apply { addView(list) }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
-        fun icon(t: String, on: Boolean, click: () -> Unit) = TextView(this).apply {
-            text = t; textSize = 15f; gravity = Gravity.CENTER
-            setTextColor(if (on) Color.WHITE else 0x77FFFFFF)
+        fun icon(picture: Int, on: Boolean, click: () -> Unit) = ImageView(this).apply {
+            setImageResource(picture)
+            setColorFilter(if (on) Color.WHITE else 0x99FFFFFF.toInt())
+            setPadding(dp(5), dp(5), dp(5), dp(5))
+            background = rounded(0x88000000.toInt(), 10)
             setOnClickListener { click() }
         }
         fun refresh() {
@@ -1458,10 +1444,10 @@ class PhotoEditorActivity : AppCompatActivity() {
                     setImageBitmap(l.bitmap); scaleType = ImageView.ScaleType.FIT_CENTER
                     setBackgroundColor(0xFF3A3A3C.toInt()); alpha = if (l.hidden) 0.35f else 1f
                 }, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-                cell.addView(icon(if (l.hidden) "◌" else "◉", true) {
+                cell.addView(icon(if (l.hidden) R.drawable.ic_eye_off else R.drawable.ic_eye, true) {
                     apply(state.copy(layers = state.layers.map { if (it.id == l.id) it.copy(hidden = !it.hidden) else it }))
                 }, FrameLayout.LayoutParams(dp(30), dp(30), Gravity.TOP or Gravity.LEFT))
-                cell.addView(icon(if (l.locked) "🔒" else "🔓", l.locked) {
+                cell.addView(icon(if (l.locked) R.drawable.ic_lock else R.drawable.ic_unlock, l.locked) {
                     apply(state.copy(layers = state.layers.map { if (it.id == l.id) it.copy(locked = !it.locked) else it }))
                     if (view.selectedId == l.id && !l.locked) { view.selectedId = null }
                 }, FrameLayout.LayoutParams(dp(30), dp(30), Gravity.TOP or Gravity.RIGHT))
@@ -1648,6 +1634,10 @@ class PhotoEditorActivity : AppCompatActivity() {
             val result = ocrResult ?: return
             if (ids.isEmpty() || scanning || working) return
             val lines = lineBoxes(result, ids)
+            // The widest line of the old words says which font they were written in
+            val widest = ids.sorted().groupBy { result.words[it].para to result.words[it].line }.values
+                .maxByOrNull { group -> result.box(group)?.w ?: 0 }
+            val oldLine = widest?.let { result.textOf(it) }.orEmpty()
             val key = sourceKey()
             val keep = state.base
             val source = state.bakedBase()
@@ -1665,6 +1655,10 @@ class PhotoEditorActivity : AppCompatActivity() {
                 }
                 if (source !== keep) source.recycle()
                 val done = outcome
+                val shape = done?.look?.shape
+                val font = if (shape != null && oldLine.isNotBlank()) {
+                    runCatching { FontMatch.match(this, shape, oldLine) }.getOrNull()
+                } else null
                 runOnUiThread {
                     working = false
                     if (!panelOpen) return@runOnUiThread
@@ -1674,7 +1668,7 @@ class PhotoEditorActivity : AppCompatActivity() {
                         return@runOnUiThread
                     }
                     val lay = PhotoPainter.layout(state)
-                    val layer = SmartEdit.textLayer(this, nextId, done.look, newText, script, lay, state.base.width)
+                    val layer = SmartEdit.textLayer(this, nextId, done.look, newText, script, lay, state.base.width, font)
                     var next = state.copy(patches = state.patches + done.patches)
                     if (layer != null) {
                         nextId++
@@ -1977,7 +1971,7 @@ class PhotoEditorActivity : AppCompatActivity() {
             val text = sel?.text
             if (text != null) {
                 val base = TextLayer("متن", 0, 0, 1000, size = 52f)
-                box.addView(strip(listOf(R.drawable.ic_sticker to "استایل", R.drawable.ic_text to "فونت", R.drawable.ic_adjust to "تنظیمات").mapIndexed { i, (icon, name) ->
+                box.addView(strip(listOf(R.drawable.ic_style to "استایل", R.drawable.ic_font to "فونت", R.drawable.ic_adjust to "تنظیمات").mapIndexed { i, (icon, name) ->
                     tile(icon, name, tab == i) { tab = i; rebuild(build) }
                 }))
                 fun tile(picture: Bitmap?, caption: String, on: Boolean, action: () -> Unit): View {
@@ -2220,7 +2214,7 @@ class PhotoEditorActivity : AppCompatActivity() {
                     view.eraser = false
                     rebuild(build)
                 }
-            } + tile(R.drawable.ic_sticker, if (view.fill) "پر" else "توخالی", view.fill) { view.fill = !view.fill; rebuild(build) }))
+            } + tile(if (view.fill) R.drawable.ic_fill else R.drawable.ic_outline, if (view.fill) "پر" else "توخالی", view.fill) { view.fill = !view.fill; rebuild(build) }))
             box.addView(swatches(view.brushColor) { c ->
                 view.brushColor = c
                 view.eraser = false
@@ -2272,7 +2266,10 @@ class PhotoEditorActivity : AppCompatActivity() {
                     }
                 }
             }.isSuccess
-            runOnUiThread { saveButton.text = if (ok) "ذخیره شد ✓" else "ناموفق"; saveButton.postDelayed({ saveButton.text = "ذخیره" }, 2200) }
+            runOnUiThread {
+                IconLabels.show(saveButton, if (ok) R.drawable.ic_check else R.drawable.ic_close, if (ok) "ذخیره شد" else "ناموفق", Color.WHITE)
+                saveButton.postDelayed({ IconLabels.show(saveButton, R.drawable.ic_download, "ذخیره", Color.WHITE) }, 2200)
+            }
         }
     }
 }

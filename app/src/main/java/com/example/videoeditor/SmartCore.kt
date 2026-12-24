@@ -323,6 +323,153 @@ object SmartPixels {
     private fun colorDistance(a: Int, b: Int): Float =
         max(abs(red(a) - red(b)), max(abs(green(a) - green(b)), abs(blue(a) - blue(b)))).toFloat()
 
+    /** The colour of the letters: the one of the pixels that stand out most. */
+    fun inkColor(px: Px, glyphs: Glyphs): Int {
+        var most = 0f
+        for (i in glyphs.mask.indices) if (glyphs.mask[i] && glyphs.distance[i] > most) most = glyphs.distance[i]
+        val core = ArrayList<Int>()
+        for (i in glyphs.mask.indices) if (glyphs.mask[i] && glyphs.distance[i] >= most * 0.6f) {
+            core.add(px[glyphs.box.l + i % glyphs.box.w, glyphs.box.t + i / glyphs.box.w])
+        }
+        return if (core.isEmpty()) 0xFF000000.toInt() else median(core)
+    }
+
+    /**
+     * Rebuilds a whole box from the picture right around it, for when that is calm: one colour, a gradient,
+     * a banner or straight stripes. Nothing of the old letters, their soft edges, outlines or shadows can
+     * stay behind then. gap is the distance from the box to the pixels that are learnt from. Null when the
+     * surroundings are too busy for this.
+     */
+    fun calmFill(px: Px, box: Box, ink: Int, gap: Int = 2): IntArray? {
+        val w = box.w
+        val h = box.h
+        if (w < 2 || h < 2) return null
+        val band = 6
+        val near = ArrayList<Int>()
+        for (x in box.l until box.r step 2) for (d in 0 until band) {
+            val above = box.t - gap - d
+            val below = box.b - 1 + gap + d
+            if (px.inside(x, above)) near.add(px[x, above])
+            if (px.inside(x, below)) near.add(px[x, below])
+        }
+        if (near.size < 12) return null
+        // Pixels that look like letters (of this word or the next one) do not count as background
+        val tolerance = (colorDistance(ink, median(near)) * 0.45f).coerceIn(18f, 60f)
+        val samples = ArrayList<IntArray>()
+        fun side(index: Int, length: Int, at: (Int, Int) -> Pair<Int, Int>): Array<FloatArray>? {
+            val colors = arrayOfNulls<Int>(length)
+            for (i in 0 until length) {
+                val found = ArrayList<Int>(band)
+                for (d in 0 until band) {
+                    val (x, y) = at(i, d)
+                    if (!px.inside(x, y)) continue
+                    val c = px[x, y]
+                    if (colorDistance(c, ink) <= tolerance) continue
+                    found.add(c)
+                    if ((i + d) % 3 == 0) samples.add(intArrayOf(index, i, c))
+                }
+                if (found.isNotEmpty()) colors[i] = median(found)
+            }
+            val known = (0 until length).filter { colors[it] != null }
+            if (known.size < max(1, length / 4)) return null
+            var next = 0
+            val full = IntArray(length) { i ->
+                while (next < known.size - 1 && known[next + 1] <= i) next++
+                val p = known[next]
+                val q = if (p >= i || next == known.size - 1) p else known[next + 1]
+                val cp = colors[p]!!
+                if (p == q) cp else {
+                    val f = (i - p).toFloat() / (q - p)
+                    val cq = colors[q]!!
+                    rgb((red(cp) + (red(cq) - red(cp)) * f).toInt(), (green(cp) + (green(cq) - green(cp)) * f).toInt(),
+                        (blue(cp) + (blue(cq) - blue(cp)) * f).toInt())
+                }
+            }
+            // A median over a short stretch takes out pieces of letters that slipped through
+            return Array(3) { ch ->
+                FloatArray(length) { i ->
+                    val part = IntArray(9) { channel(full[(i + it - 4).coerceIn(0, length - 1)], ch) }
+                    part.sort()
+                    part[4].toFloat()
+                }
+            }
+        }
+        var top = side(0, w) { i, d -> (box.l + i) to (box.t - gap - d) }
+        var bottom = side(1, w) { i, d -> (box.l + i) to (box.b - 1 + gap + d) }
+        var left = side(2, h) { i, d -> (box.l - gap - d) to (box.t + i) }
+        var right = side(3, h) { i, d -> (box.r - 1 + gap + d) to (box.t + i) }
+        top = top ?: bottom
+        bottom = bottom ?: top
+        left = left ?: right
+        right = right ?: left
+        if (top == null || bottom == null || left == null || right == null || samples.size < 16) return null
+        val sides = arrayOf(top, bottom, left, right)
+        // Calm means the samples lie close to the smoothed edges and the edges meet at the corners
+        val off = samples.map { s ->
+            var v = 0f
+            for (ch in 0 until 3) v = max(v, abs(channel(s[2], ch) - sides[s[0]][ch][s[1]]))
+            v
+        }.sorted()
+        if (off[(off.size * 0.85f).toInt().coerceAtMost(off.size - 1)] > 13f) return null
+        for (ch in 0 until 3) {
+            if (abs(top[ch][0] - left[ch][0]) > 36f || abs(top[ch][w - 1] - right[ch][0]) > 36f ||
+                abs(bottom[ch][0] - left[ch][h - 1]) > 36f || abs(bottom[ch][w - 1] - right[ch][h - 1]) > 36f) return null
+        }
+        val grain = (off.sum() / off.size * 0.7f).coerceAtMost(5f)
+        val corner = Array(3) { ch ->
+            floatArrayOf((top[ch][0] + left[ch][0]) / 2, (top[ch][w - 1] + right[ch][0]) / 2,
+                (bottom[ch][0] + left[ch][h - 1]) / 2, (bottom[ch][w - 1] + right[ch][h - 1]) / 2)
+        }
+        val random = java.util.Random(7)
+        val out = IntArray(w * h)
+        val value = FloatArray(3)
+        for (y in 0 until h) for (x in 0 until w) {
+            val u = x.toFloat() / (w - 1)
+            val v = y.toFloat() / (h - 1)
+            val noise = if (grain > 0.6f) (random.nextGaussian() * grain).toFloat() else 0f
+            for (ch in 0 until 3) {
+                val c = corner[ch]
+                value[ch] = (1 - v) * top[ch][x] + v * bottom[ch][x] + (1 - u) * left[ch][y] + u * right[ch][y] -
+                    ((1 - u) * (1 - v) * c[0] + u * (1 - v) * c[1] + (1 - u) * v * c[2] + u * v * c[3]) + noise
+            }
+            out[y * w + x] = rgb(value[0].toInt(), value[1].toInt(), value[2].toInt())
+        }
+        return out
+    }
+
+    /**
+     * The border round the letters, when they have one: the fill and border colours, or null.
+     * A soft edge is only a mix of letter and background; a border is a colour of its own.
+     */
+    fun outline(px: Px, glyphs: Glyphs): Pair<Int, Int>? {
+        val w = glyphs.box.w
+        val h = glyphs.box.h
+        fun colorAt(i: Int) = px[glyphs.box.l + i % w, glyphs.box.t + i / w]
+        var inner = glyphs.mask
+        val edge = ArrayList<Int>()
+        repeat(max(2, (h * 0.07f).toInt())) { round ->
+            val next = inner.copyOf()
+            for (y in 0 until h) for (x in 0 until w) {
+                val i = y * w + x
+                if (!inner[i]) continue
+                val rim = x == 0 || y == 0 || x == w - 1 || y == h - 1 || !inner[i - 1] || !inner[i + 1] || !inner[i - w] || !inner[i + w]
+                if (rim) {
+                    next[i] = false
+                    if (round == 0) edge.add(colorAt(i))
+                }
+            }
+            inner = next
+        }
+        val deep = inner.indices.filter { inner[it] }.map { colorAt(it) }
+        if (deep.size < 30 || edge.size < 30) return null
+        val fill = median(deep)
+        val border = median(edge)
+        val background = glyphs.plane.color(glyphs.box.cx, glyphs.box.cy)
+        val apart = colorDistance(fill, border)
+        val own = apart + colorDistance(border, background) - colorDistance(fill, background)
+        return if (apart > 90f && own > 90f) fill to border else null
+    }
+
     /** Pixels shut in by the letters (the inside of an outlined stroke, the eye of an o) are part of them. */
     private fun fillHoles(mask: BooleanArray, w: Int, h: Int): BooleanArray {
         val outside = BooleanArray(w * h)
@@ -690,7 +837,11 @@ object SmartPixels {
         /** Height of one line of letters along the turned text, in pixels. */
         val lineHeight: Float,
         /** Width of the widest line, in pixels. */
-        val textWidth: Float
+        val textWidth: Float,
+        /** Colour of the border round the letters, 0 without one. */
+        val border: Int = 0,
+        /** The letters of the widest line as a grid, to compare with the fonts of the app. */
+        val shape: InkShape? = null
     )
 
     /** Looks at the letters inside the lines (each a box) and describes how they are written. */
@@ -801,7 +952,10 @@ object SmartPixels {
                 else -> 1
             }
         }
-        return Look(color, centre, ink, stroke / lineHeight, contrast, angle, inks.size, gap, align, lineHeight, inks.maxOf { it.w }.toFloat())
+        val widest = perLine.maxByOrNull { it.box.w }!!
+        val bordered = outline(px, widest)
+        return Look(bordered?.first ?: color, centre, ink, stroke / lineHeight, contrast, angle, inks.size, gap, align, lineHeight,
+            inks.maxOf { it.w }.toFloat(), bordered?.second ?: 0, InkShape.of(widest.mask, widest.box.w, widest.box.h, angle))
     }
 
     private fun spreadOf(values: List<Float>): Float {
@@ -861,6 +1015,70 @@ object SmartPixels {
 
     @Suppress("unused")
     private fun slope(dx: Float, dy: Float): Float = Math.toDegrees(atan2(dy, dx).toDouble()).toFloat()
+}
+
+/** The letters of one line as a small grid, 32 rows high, each cell the share of it that is ink. */
+class InkShape(val width: Int, val cells: FloatArray, val ratio: Float) {
+    companion object {
+        const val ROWS = 32
+
+        /** From a mask; angle turns the line level first. */
+        fun of(mask: BooleanArray, w: Int, h: Int, angle: Float): InkShape? {
+            val a = Math.toRadians(angle.toDouble())
+            val c = cos(a).toFloat()
+            val s = sin(a).toFloat()
+            val xs = FloatArray(w * h)
+            val ys = FloatArray(w * h)
+            var left = Float.MAX_VALUE
+            var right = -Float.MAX_VALUE
+            var top = Float.MAX_VALUE
+            var bottom = -Float.MAX_VALUE
+            for (y in 0 until h) for (x in 0 until w) {
+                val i = y * w + x
+                xs[i] = x * c + y * s
+                ys[i] = y * c - x * s
+                if (!mask[i]) continue
+                left = min(left, xs[i]); right = max(right, xs[i]); top = min(top, ys[i]); bottom = max(bottom, ys[i])
+            }
+            if (right <= left || bottom <= top) return null
+            val bw = right - left + 1
+            val bh = bottom - top + 1
+            val columns = (ROWS * bw / bh).toInt().coerceIn(8, 640)
+            val ink = FloatArray(columns * ROWS)
+            val all = FloatArray(columns * ROWS)
+            for (i in 0 until w * h) {
+                val gx = ((xs[i] - left) / bw * columns).toInt()
+                val gy = ((ys[i] - top) / bh * ROWS).toInt()
+                if (gx !in 0 until columns || gy !in 0 until ROWS || xs[i] < left || ys[i] < top) continue
+                val cell = gy * columns + gx
+                all[cell] += 1f
+                if (mask[i]) ink[cell] += 1f
+            }
+            for (i in ink.indices) if (all[i] > 0) ink[i] = ink[i] / all[i]
+            return InkShape(columns, ink, bw / bh)
+        }
+    }
+
+    /** 0 nothing alike, 1 the same. */
+    fun likeness(other: InkShape): Float {
+        var both = 0f
+        var either = 0f
+        var mine = 0f
+        var theirs = 0f
+        for (y in 0 until ROWS) for (x in 0 until width) {
+            val a = cells[y * width + x]
+            val b = other.cells[y * other.width + (x * other.width / width).coerceAtMost(other.width - 1)]
+            both += min(a, b)
+            either += max(a, b)
+            mine += a
+            theirs += b
+        }
+        if (either <= 0f) return 0f
+        val shape = both / either
+        val wide = min(ratio, other.ratio) / max(ratio, other.ratio)
+        val dark = min(mine, theirs) / max(1f, max(mine, theirs))
+        return shape * 0.55f + wide * 0.25f + dark * 0.2f
+    }
 }
 
 /** Picks the nearest font among those of the app for a text that looks like the given one. */

@@ -43,6 +43,97 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
         fun onTrimStart()
         fun onTrim(index: Int, startMs: Long, endMs: Long)
         fun onTrimEnd()
+        /** The camera track was tapped: the moment of the key that was hit, or the moment touched. */
+        fun onCameraTap(time: Long)
+        /** A camera key is being dragged along its track. */
+        fun onCameraKeyStart()
+        fun onCameraKeyMove(from: Long, to: Long)
+        fun onCameraKeyEnd()
+    }
+
+    /** While the camera is being set its track is shown even before it has a key. */
+    var cameraMode = false
+        set(value) { field = value; invalidate() }
+    private val laneShown get() = cameraMode || project.camera.isNotEmpty()
+    /** The camera track sits right under the video; it is slimmer when the timeline is low. */
+    private val camTop get() = videoBottom + (if (height < 124 * dp) 1 else 5) * dp
+    private val camBottom get() = camTop + (if (height < 124 * dp) 16 else 24) * dp
+    /** Where the bars may start: under the video, or under the camera track. */
+    private val barsFrom get() = if (laneShown) camBottom else videoBottom
+    private var cameraKeyAt = 0L
+    private var cameraKeyFrom = 0L
+    private val laneIcons = HashMap<Int, android.graphics.drawable.Drawable>()
+    private val lanePath = Path()
+    private val laneBox = RectF()
+
+    private fun laneIcon(canvas: Canvas, id: Int, x: Float, y: Float, size: Float) {
+        val picture = laneIcons.getOrPut(id) { context.getDrawable(id)!!.mutate().apply { setTint(Color.WHITE) } }
+        picture.setBounds((x - size / 2).toInt(), (y - size / 2).toInt(), (x + size / 2).toInt(), (y + size / 2).toInt())
+        picture.draw(canvas)
+    }
+
+    private fun inLane(y: Float) = laneShown && y >= camTop - 4 * dp && y <= camBottom + 4 * dp
+
+    private fun cameraKeyNear(x: Float): Keyframe? =
+        project.camera.filter { abs(x - xOf(it.timeMs)) < 16 * dp }.minByOrNull { abs(x - xOf(it.timeMs)) }
+
+    /** The camera's own track: a line that rises as it zooms in, a sign for each move and a diamond for each key. */
+    private fun drawCameraLane(canvas: Canvas) {
+        if (!laneShown) return
+        val top = camTop
+        val bottom = camBottom
+        val middle = (top + bottom) / 2
+        val keys = project.camera
+        val start = xOf(0)
+        val end = xOf(project.lengthMs)
+        laneBox.set(start, top, maxOf(end, start + 2 * dp), bottom)
+        paint.style = Paint.Style.FILL
+        paint.color = if (cameraMode) 0xFF2E2148.toInt() else 0xFF1F1830.toInt()
+        canvas.drawRoundRect(laneBox, 6 * dp, 6 * dp, paint)
+        if (cameraMode) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 1.2f * dp
+            paint.color = 0xFF8E5CFF.toInt()
+            canvas.drawRoundRect(laneBox, 6 * dp, 6 * dp, paint)
+            paint.style = Paint.Style.FILL
+        }
+        if (keys.isNotEmpty()) {
+            val low = minOf(1f, keys.minOf { it.zoom })
+            val high = maxOf(low + 0.5f, keys.maxOf { it.zoom })
+            lanePath.reset()
+            var x = maxOf(start, 0f)
+            val last = minOf(end, width.toFloat())
+            var first = true
+            while (x <= last) {
+                val zoomed = between(keys, timeAt(x))?.zoom ?: 1f
+                val y = bottom - 3 * dp - (zoomed - low) / (high - low) * (bottom - top - 6 * dp)
+                if (first) lanePath.moveTo(x, y) else lanePath.lineTo(x, y)
+                first = false
+                x += 3 * dp
+            }
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = 1.6f * dp
+            paint.color = 0xFFFF3B5C.toInt()
+            canvas.drawPath(lanePath, paint)
+            paint.style = Paint.Style.FILL
+            for (i in 0 until keys.size - 1) {
+                val a = keys[i]
+                val b = keys[i + 1]
+                val left = xOf(a.timeMs)
+                val right = xOf(b.timeMs)
+                if (right - left < 36 * dp || right < 0 || left > width) continue
+                val sign = CameraMoves.glyph(a, b) ?: continue
+                paint.color = 0xE607050B.toInt()
+                canvas.drawCircle((left + right) / 2, middle, (bottom - top) * 0.42f, paint)
+                laneIcon(canvas, sign, (left + right) / 2, middle, (bottom - top) * 0.62f)
+            }
+            keys.forEach { drawKey(canvas, xOf(it.timeMs), middle, abs(it.timeMs - positionMs) <= 40) }
+        }
+        // The camera's sign stays at the left edge so the track can always be told apart
+        paint.style = Paint.Style.FILL
+        paint.color = 0xEE5B3BA8.toInt()
+        canvas.drawCircle(13 * dp, middle, (bottom - top) / 2, paint)
+        laneIcon(canvas, R.drawable.ic_camera, 13 * dp, middle, (bottom - top) * 0.7f)
     }
 
     var project = Project()
@@ -126,7 +217,7 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
         paint.style = Paint.Style.FILL
     }
 
-    private enum class Mode { SCROLL, MOVE, LEFT, RIGHT, REORDER, TRIM_START, TRIM_END }
+    private enum class Mode { SCROLL, MOVE, LEFT, RIGHT, REORDER, TRIM_START, TRIM_END, CAMERA_KEY }
     private var trimIndex = -1
     private var trimClip: Clip? = null
     private var mode = Mode.SCROLL
@@ -149,7 +240,7 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
     /** Holding a bar picks it up so it can be dragged; holding the video picks up that piece. */
     private fun holdFired() {
         holdTimer = null
-        if (dragged) return
+        if (dragged || inLane(downY)) return
         val bar = rows.find { it.second.contains(downX, downY) }
         if (bar != null) {
             val item = project.find(bar.first.id) ?: return
@@ -188,7 +279,7 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
     private fun layoutRows(): List<Pair<Timed, RectF>> {
         val rowHeight = 34 * dp
         val step = rowHeight + 4 * dp
-        val top = videoBottom + 6 * dp - scroll
+        val top = barsFrom + 6 * dp - scroll
         val busy = ArrayList<MutableList<Timed>>()
         fun free(row: Int, item: Timed): Boolean {
             while (busy.size <= row) busy.add(mutableListOf())
@@ -227,6 +318,9 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
                 cancelHold()
                 if (mode == Mode.REORDER) {
                     reorderFrom = -1
+                    mode = Mode.SCROLL
+                } else if (mode == Mode.CAMERA_KEY) {
+                    if (dragged) listener.onCameraKeyEnd()
                     mode = Mode.SCROLL
                 } else if (dragged && target != null) listener.onEditEnd()
                 target = null
@@ -282,6 +376,11 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
                     }
                 }
                 cancelHold()
+                if (mode == Mode.SCROLL && inLane(event.y)) cameraKeyNear(event.x)?.let {
+                    mode = Mode.CAMERA_KEY
+                    cameraKeyAt = it.timeMs
+                    cameraKeyFrom = it.timeMs
+                }
                 if (mode == Mode.SCROLL) holdTimer = Runnable { holdFired() }.also { postDelayed(it, 380) }
             }
             MotionEvent.ACTION_MOVE -> {
@@ -299,6 +398,19 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
                     dragged = true
                     if (target != null) listener.onEditStart()
                     if (mode == Mode.TRIM_START || mode == Mode.TRIM_END) listener.onTrimStart()
+                    if (mode == Mode.CAMERA_KEY) listener.onCameraKeyStart()
+                }
+                if (mode == Mode.CAMERA_KEY) {
+                    // A key slides between its neighbours; it cannot pass them
+                    val low = project.camera.filter { it.timeMs < cameraKeyAt }.maxOfOrNull { it.timeMs + 50 } ?: 0L
+                    val high = project.camera.filter { it.timeMs > cameraKeyAt }.minOfOrNull { it.timeMs - 50 } ?: project.lengthMs
+                    val to = (cameraKeyFrom + (dx / pxPerMs).toLong()).coerceIn(low, maxOf(low, high))
+                    if (to != cameraKeyAt) {
+                        val from = cameraKeyAt
+                        cameraKeyAt = to
+                        listener.onCameraKeyMove(from, to)
+                    }
+                    return true
                 }
                 val original = trimClip
                 if ((mode == Mode.TRIM_START || mode == Mode.TRIM_END) && original != null) {
@@ -335,6 +447,11 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 cancelHold()
+                if (mode == Mode.CAMERA_KEY) {
+                    mode = Mode.SCROLL
+                    if (dragged) listener.onCameraKeyEnd() else if (event.actionMasked == MotionEvent.ACTION_UP) tap(event.x, event.y)
+                    return true
+                }
                 if (mode == Mode.REORDER) {
                     val from = reorderFrom
                     val to = reorderDrop
@@ -395,6 +512,11 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
                 }
             }
         }
+        if (inLane(y)) {
+            val time = cameraKeyNear(x)?.timeMs ?: timeAt(x).coerceIn(0, project.lengthMs)
+            listener.onCameraTap(time)
+            return
+        }
         for ((item, rect) in rows) {
             for (key in item.keys) {
                 val kx = xOf(item.timeOfLocal(key.timeMs))
@@ -429,13 +551,14 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
         rows = layoutRows()
 
         canvas.save()
-        canvas.clipRect(0f, videoBottom + 2 * dp, width.toFloat(), height.toFloat())
+        canvas.clipRect(0f, barsFrom + 2 * dp, width.toFloat(), height.toFloat())
         rows.forEach { (item, rect) -> drawBar(canvas, item, rect) }
         canvas.restore()
 
         drawVideo(canvas)
         drawCuts(canvas)
         drawHeldClip(canvas)
+        drawCameraLane(canvas)
         drawRuler(canvas)
 
         paint.style = Paint.Style.FILL

@@ -178,12 +178,13 @@ object OcrEngine {
                 val text = iterator.getUTF8Text(TessBaseAPI.PageIteratorLevel.RIL_WORD)?.trim().orEmpty()
                 val confidence = iterator.confidence(TessBaseAPI.PageIteratorLevel.RIL_WORD)
                 val rect: Rect = iterator.getBoundingRect(TessBaseAPI.PageIteratorLevel.RIL_WORD)
-                if (text.isNotEmpty() && confidence >= 35f && !rect.isEmpty()) {
+                if (text.any { it.isLetterOrDigit() } && confidence >= 40f && !rect.isEmpty()) {
                     val box = Box(
                         (rect.left / scale).roundToInt(), (rect.top / scale).roundToInt(),
                         (rect.right / scale).roundToInt(), (rect.bottom / scale).roundToInt()
                     ).clip(source.width, source.height)
-                    if (!box.isEmpty()) words.add(OcrWord(text, box, confidence, max(line, 0), max(paragraph, 0)))
+                    // A face, a tree or a wall can get a word guessed out of it; writing has two clean colours
+                    if (!box.isEmpty() && looksLikeWriting(source, box)) words.add(OcrWord(text, box, confidence, max(line, 0), max(paragraph, 0)))
                 }
             } while (iterator.next(TessBaseAPI.PageIteratorLevel.RIL_WORD))
             iterator.delete()
@@ -192,6 +193,34 @@ object OcrEngine {
             if (small !== source) small.recycle()
             engine.clear()
         }
+    }
+
+    /**
+     * True when the box holds writing: most of its pixels are close to one of two clean brightnesses, the
+     * way ink on paper is. A photo is full of in-between tones and fails this.
+     */
+    fun looksLikeWriting(source: Bitmap, box: Box): Boolean {
+        val b = box.clip(source.width, source.height)
+        if (b.w < 4 || b.h < 6) return false
+        val data = IntArray(b.w * b.h)
+        source.getPixels(data, 0, b.w, b.l, b.t, b.w, b.h)
+        val luma = IntArray(data.size) { i ->
+            val c = data[i]
+            (0.299 * ((c shr 16) and 255) + 0.587 * ((c shr 8) and 255) + 0.114 * (c and 255)).toInt()
+        }
+        val sorted = luma.sorted()
+        val dark = sorted[sorted.size / 10]
+        val light = sorted[sorted.size * 9 / 10]
+        if (light - dark < 50) return false
+        val mid = (dark + light) / 2
+        var clean = 0
+        var inkish = 0
+        for (v in luma) {
+            if (kotlin.math.abs(v - dark) <= 24 || kotlin.math.abs(v - light) <= 24) clean++
+            if (v < mid) inkish++
+        }
+        val share = inkish.toFloat() / luma.size
+        return clean >= luma.size * 0.6f && share in 0.03f..0.75f
     }
 
     /** Reads one marked region (a word the full reading missed). */

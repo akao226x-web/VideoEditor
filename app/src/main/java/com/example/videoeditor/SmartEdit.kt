@@ -58,6 +58,17 @@ object SmartEdit {
                     l = min(l, wx); r = max(r, wx); t = min(t, wy); b = max(b, wy)
                 }
                 if (l == Int.MAX_VALUE) continue
+                // A calm background is rebuilt box by box: no soft edge or outline of the old letters can stay
+                val region = Box(l, t, r + 1, b + 1).clip(win.w, win.h)
+                val calm = SmartPixels.calmFill(win, region, SmartPixels.inkColor(win, glyphs), gap = 2)
+                if (calm != null) {
+                    for (y in 0 until region.h) for (x in 0 until region.w) win.data[(region.t + y) * win.w + region.l + x] = calm[y * region.w + x]
+                    methods.add("calm")
+                    val picture = Bitmap.createBitmap(region.w, region.h, Bitmap.Config.ARGB_8888)
+                    picture.setPixels(calm, 0, region.w, 0, 0, region.w, region.h)
+                    patches.add(Patch(area.l + region.l, area.t + region.t, picture))
+                    continue
+                }
                 val done = SmartPixels.remove(win, mask)
                 methods.add(done.method)
                 // Only the part that changed is kept, as a small patch
@@ -126,13 +137,18 @@ object SmartEdit {
      * A text layer for the photo editor: the new text in the font, colour, thickness, size, turn and place
      * of the old one. script is 0 Latin, 1 Persian or Arabic, 2 Japanese.
      */
-    fun textLayer(context: Context, id: Long, look: SmartPixels.Look, text: String, script: Int, lay: PhotoPainter.Lay, baseWidth: Int): PLayer? {
+    fun textLayer(
+        context: Context, id: Long, look: SmartPixels.Look, text: String, script: Int, lay: PhotoPainter.Lay, baseWidth: Int,
+        font: Pair<Int, Int>? = null
+    ): PLayer? {
         if (text.isBlank()) return null
-        val (font, weight) = SmartFonts.choose(look, script)
+        // The font that wrote the old letters best, or else one picked from the look
+        val (fontIndex, weight) = font ?: SmartFonts.choose(look, script)
         val lines = text.count { it == '\n' } + 1
         var layer = TextLayer(
-            text, id, 0, 1000, color = look.color, background = 0, size = 100f, font = font, weight = weight, align = look.align
+            text, id, 0, 1000, color = look.color, background = 0, size = 100f, font = fontIndex, weight = weight, align = look.align
         )
+        if (look.border != 0) layer = layer.copy(stroke = look.border, strokeWidth = 0.04f)
         var bitmap = TextRender.bitmap(context, layer, 3000)
         if (lines > 1 && look.lines > 1) {
             val current = linePitch(bitmap)
