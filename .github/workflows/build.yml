@@ -43,7 +43,9 @@ jobs:
           unzip -o -q "$AAR_MAT" classes.jar -d filamat
           unzip -o -q "$AAR_FIL" classes.jar -d filament
           echo "== filamat =="
-          javap -cp filamat/classes.jar -public 'com.google.android.filament.filamat.MaterialBuilder' 'com.google.android.filament.filamat.MaterialBuilder$MaterialPackage' 2>&1 | head -60
+          echo '== MaterialPackage =='
+          unzip -l filamat/classes.jar | grep -i 'MaterialPackage' | head -5
+          javap -cp filamat/classes.jar -p com.google.android.filament.filamat.MaterialPackage 2>&1 | head -40
           echo "== Box/Camera =="
           javap -cp filament/classes.jar -public com.google.android.filament.Box 2>&1 | head -12
           javap -cp filament/classes.jar -public com.google.android.filament.Camera 2>&1 | grep -E "lookAt|setProjection|Fov"
