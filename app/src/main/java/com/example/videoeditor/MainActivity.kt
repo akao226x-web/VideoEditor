@@ -1740,11 +1740,6 @@ class MainActivity : AppCompatActivity() {
         tool(R.drawable.ic_swap, "انتقال") { moveVideoLane() }
         tool(R.drawable.ic_camera, "دوربین") { cameraPanel() }
         tool(R.drawable.ic_speed, "سرعت", true) { speedPanel() }
-        menuTool(R.drawable.ic_expand, "بیشتر", true, listOf(
-            Triple(R.drawable.ic_freeze, "فریز") { freezeFrame() },
-            Triple(R.drawable.ic_rotate, "چرخش") { editClip { it.copy(rotation = (it.rotation + 90) % 360) } },
-            Triple(R.drawable.ic_reset, "اندازه اول") { editClip { it.copy(keyframes = emptyList(), base = Keyframe(0)) } }
-        ))
 
         // Group 1: effects, shapes and text
         group = 1
@@ -1759,6 +1754,9 @@ class MainActivity : AppCompatActivity() {
         tool(R.drawable.ic_cutout, "حذف پس‌زمینه") { cutoutTool() }
         tool(R.drawable.ic_chroma, "حذف رنگ") { chromaPanel() }
         tool(R.drawable.ic_follow, "تعقیب سوژه") { enterPick(1) }
+        tool(R.drawable.ic_freeze, "فریز") { freezeFrame() }
+        tool(R.drawable.ic_rotate, "چرخش") { editClip { it.copy(rotation = (it.rotation + 90) % 360) } }
+        tool(R.drawable.ic_reset, "اندازه اول") { editClip { it.copy(keyframes = emptyList(), base = Keyframe(0)) } }
 
         // Group 3: sound
         group = 3
