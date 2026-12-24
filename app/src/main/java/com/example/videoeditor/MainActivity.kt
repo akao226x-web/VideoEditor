@@ -1269,6 +1269,14 @@ class MainActivity : AppCompatActivity() {
             tooltipText = "تنظیمات نوار ابزار"
             setOnClickListener { toolLayoutPanel() }
         }, LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginStart = dp(8) })
+        // The tool strip can be switched from the list of projects too
+        header.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_settings_white)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            background = rounded(SURFACE, 16).apply { setStroke(dp(1), 0x44C9A6FF) }
+            contentDescription = "تنظیمات"
+            setOnClickListener { toolLayoutPanel() }
+        }, LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginStart = dp(8) })
         return header
     }
 
