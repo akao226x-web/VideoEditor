@@ -459,7 +459,7 @@ class MainActivity : AppCompatActivity() {
         }
         topBar = top
         exportButton = button("خروجی", primary = true) { export() }
-        menuButton = button("منو") { goHome() }
+        menuButton = button("منو") { showEditorMenu() }
         timeLabel = TextView(this).apply {
             setTextColor(Color.WHITE)
             textSize = 13f
@@ -740,7 +740,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun fillQuickBox() {
         quickBox.removeAllViews()
-        listOf(keyButton, cameraButton, audioButton, curveButton, layerButton, sizeButton).forEachIndexed { i, b ->
+        // With the gear, the camera, layer, sound and size tools are in its groups, so only keys and curves stay here
+        val shown = if (toolGearOn) listOf(keyButton, curveButton)
+        else listOf(keyButton, cameraButton, audioButton, curveButton, layerButton, sizeButton)
+        shown.forEachIndexed { i, b ->
             detach(b)
             quickBox.addView(b, LinearLayout.LayoutParams(dp(36), dp(36)).apply { if (i > 0) leftMargin = dp(6) })
         }
@@ -1273,7 +1276,7 @@ class MainActivity : AppCompatActivity() {
     private val toolGearOn: Boolean
         get() = try {
             getSharedPreferences("settings", MODE_PRIVATE).getBoolean("tool_gear", true)
-        } catch (e: Exception) { true }
+        } catch (e: Exception) { false }
 
     private fun toolLayoutPanel() {
         val names = arrayOf("چرخ‌دنده‌ی گروه‌ها (جدید)", "نوار ساده (قبلی)")
@@ -1293,6 +1296,7 @@ class MainActivity : AppCompatActivity() {
             getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("tool_gear", gear).apply()
         } catch (e: Exception) { }
         if (::toolGear.isInitialized) toolGear.visibility = if (gear) View.VISIBLE else View.GONE
+        if (::quickBox.isInitialized) fillQuickBox()
         if (::toolRow.isInitialized) {
             fillToolRow()
             toolScroll.scrollTo(0, 0)
@@ -1652,6 +1656,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** A small menu that opens right above a button of the tool row. */
+    /** The top-left menu: back to the project list, and the settings. */
+    private fun showEditorMenu() {
+        PopupMenu(this, menuButton).apply {
+            menu.add(0, 1, 0, "فهرست پروژه‌ها").setIcon(R.drawable.ic_home)
+            menu.add(0, 2, 1, "تنظیمات").setIcon(R.drawable.ic_settings)
+            setOnMenuItemClickListener { choice ->
+                when (choice.itemId) {
+                    1 -> goHome()
+                    2 -> toolLayoutPanel()
+                }
+                true
+            }
+            show()
+        }
+    }
+
     private fun showToolMenu(anchor: View, entries: List<Triple<Int, String, () -> Unit>>) {
         lateinit var window: PopupWindow
         val list = LinearLayout(this).apply {
@@ -2088,11 +2108,12 @@ class MainActivity : AppCompatActivity() {
     private fun openPanel(height: Int = WRAP_CONTENT, capFraction: Float = 0.30f) {
         panel.removeAllViews()
         panelCap = capFraction
-        val cap = (resources.displayMetrics.heightPixels * capFraction).toInt()
+        // A panel never takes more than a third of the screen, so the picture keeps its room; the panel scrolls
+        val cap = (resources.displayMetrics.heightPixels * minOf(capFraction, 0.34f)).toInt()
         panelScroll.layoutParams = panelScroll.layoutParams.also {
-            it.height = if (height == WRAP_CONTENT || landscape) WRAP_CONTENT else minOf(height, cap)
+            it.height = if (landscape) WRAP_CONTENT else minOf(if (height == WRAP_CONTENT) cap else height, cap)
         }
-        setTimelineHeight(if (landscape) idleTimelineHeight() else dp(128))
+        setTimelineHeight(if (landscape) idleTimelineHeight() else dp(112))
         panelScroll.scrollTo(0, 0)
         panelScroll.visibility = View.VISIBLE
         toolbar.visibility = View.GONE
