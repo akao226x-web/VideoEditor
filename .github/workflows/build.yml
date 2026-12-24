@@ -27,7 +27,9 @@ jobs:
             -storepass android -keypass android -alias androiddebugkey \
             -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
       - run: gradle assembleDebug
-      - uses: actions/upload-artifact@v4
-        with:
-          name: trial-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+      - name: Report APK contents
+        run: |
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          echo "APK_BYTES=$(stat -c %s $APK)"
+          unzip -l $APK | awk '/lib\//{print $4}' | sed 's#lib/\([^/]*\)/.*#\1#' | sort | uniq -c
+          unzip -l $APK | grep -i "libfilament" | awk '{print $1, $4}'
