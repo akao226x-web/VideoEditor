@@ -11,8 +11,8 @@ android {
         applicationId = "com.example.videoeditor"
         minSdk = 29
         targetSdk = 36
-        versionCode = 87
-        versionName = "87.0"
+        versionCode = 88
+        versionName = "88.0"
         // One universal APK: 32-bit ARM (older and Go phones) and 64-bit ARM (modern phones).
         // x86 chips are left out to keep the file small.
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
@@ -33,6 +33,7 @@ dependencies {
     implementation("androidx.media3:media3-common:$media3")
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("com.google.android.material:material:1.13.0")
+    implementation("com.google.android.filament:filament-android:1.80.0")
     // Cuts a person out of the picture, on the phone itself
     implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")
     implementation("com.google.android.gms:play-services-tasks:18.2.0")
