@@ -1116,6 +1116,10 @@ class MainActivity : AppCompatActivity() {
     private fun fillHome(rows: List<Triple<ProjectInfo, Project, Bitmap?>>) {
         homeList.removeAllViews()
         if (rows.isEmpty()) {
+            homeList.addView(LinearLayout(this).apply {
+                gravity = Gravity.END
+                addView(cgiButton(), LinearLayout.LayoutParams(dp(38), dp(38)))
+            })
             homeList.addView(TextView(this).apply {
                 text = "هنوز پروژه‌ای نداری"
                 setTextColor(0xFF9D93B5.toInt())
@@ -1203,6 +1207,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Sort button and the categories to filter by, above the list of projects. */
+    /** The door to the CGI studio, shown on the home screen whether or not there are projects. */
+    private fun cgiButton(): ImageView = ImageView(this).apply {
+        setImageResource(R.drawable.ic_cgi_cube)
+        setColorFilter(0xFFC9A6FF.toInt())
+        setPadding(dp(8), dp(6), dp(8), dp(6))
+        contentDescription = "استودیو سه‌بعدی"
+        tooltipText = "استودیو سه‌بعدی"
+        background = rounded(SURFACE, 16).apply { setStroke(dp(1), 0x44C9A6FF) }
+        setOnClickListener { startActivity(android.content.Intent(this@MainActivity, CgiActivity::class.java)) }
+    }
+
     private fun homeHeader(categories: List<String>): View {
         val sorts = listOf("جدیدترین", "قدیمی‌ترین", "نام", "طولانی‌ترین")
         val header = LinearLayout(this).apply {
@@ -1249,15 +1264,7 @@ class MainActivity : AppCompatActivity() {
                 addView(chips)
             }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         }
-        header.addView(ImageView(this).apply {
-            setImageResource(R.drawable.ic_cgi_cube)
-            setColorFilter(0xFFC9A6FF.toInt())
-            setPadding(dp(8), dp(6), dp(8), dp(6))
-            contentDescription = "استودیو سه‌بعدی"
-            tooltipText = "استودیو سه‌بعدی"
-            background = rounded(SURFACE, 16).apply { setStroke(dp(1), 0x44C9A6FF) }
-            setOnClickListener { startActivity(android.content.Intent(this@MainActivity, CgiActivity::class.java)) }
-        }, LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginStart = dp(8) })
+        header.addView(cgiButton(), LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginStart = dp(8) })
         return header
     }
 
