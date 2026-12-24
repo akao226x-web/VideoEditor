@@ -167,10 +167,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var pickBarView: View
     private lateinit var toolRow: LinearLayout
     private lateinit var toolScroll: HorizontalScrollView
-    private lateinit var toolGear: ToolGear
     /** The group of tools that the strip shows; the gear turns between them. */
-    private var toolGroup = 0
-    private val toolGroupIcons = listOf(R.drawable.ic_edit, R.drawable.ic_effect, R.drawable.ic_cutout, R.drawable.ic_music)
     private val toolItems = ArrayList<Pair<View, Boolean>>()
     private lateinit var curveButton: View
     private lateinit var audioButton: View
@@ -731,8 +728,6 @@ class MainActivity : AppCompatActivity() {
     private fun fillToolRow() {
         toolRow.removeAllViews()
         for ((item, _) in toolItems) {
-            // The plain strip shows every tool; the gear shows the group in use
-            if (toolGearOn && item.tag != toolGroup) continue
             detach(item)
             toolRow.addView(item, LinearLayout.LayoutParams(dp(54), WRAP_CONTENT))
         }
@@ -740,9 +735,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun fillQuickBox() {
         quickBox.removeAllViews()
-        // With the gear, the camera, layer, sound and size tools are in its groups, so only keys and curves stay here
-        val shown = if (toolGearOn) listOf(keyButton, curveButton)
-        else listOf(keyButton, cameraButton, audioButton, curveButton, layerButton, sizeButton)
+        val shown = listOf(keyButton, cameraButton, audioButton, curveButton, layerButton, sizeButton)
         shown.forEachIndexed { i, b ->
             detach(b)
             quickBox.addView(b, LinearLayout.LayoutParams(dp(36), dp(36)).apply { if (i > 0) leftMargin = dp(6) })
@@ -1259,57 +1252,9 @@ class MainActivity : AppCompatActivity() {
                 addView(chips)
             }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         }
-        // Settings: the tool strip can be the gear of groups or the plain strip
-        header.addView(ImageView(this).apply {
-            setImageResource(R.drawable.ic_settings)
-            setColorFilter(0xFFC9A6FF.toInt())
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-            background = rounded(SURFACE, 16).apply { setStroke(dp(1), 0x44C9A6FF) }
-            contentDescription = "تنظیمات نوار ابزار"
-            tooltipText = "تنظیمات نوار ابزار"
-            setOnClickListener { toolLayoutPanel() }
-        }, LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginStart = dp(8) })
-        // The tool strip can be switched from the list of projects too
-        header.addView(ImageView(this).apply {
-            setImageResource(R.drawable.ic_settings_white)
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-            background = rounded(SURFACE, 16).apply { setStroke(dp(1), 0x44C9A6FF) }
-            contentDescription = "تنظیمات"
-            setOnClickListener { toolLayoutPanel() }
-        }, LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginStart = dp(8) })
         return header
     }
 
-    /** True when the tools are shown by the gear of groups; false for the plain strip of all tools. */
-    private val toolGearOn: Boolean
-        get() = try {
-            getSharedPreferences("settings", MODE_PRIVATE).getBoolean("tool_gear", true)
-        } catch (e: Exception) { false }
-
-    private fun toolLayoutPanel() {
-        val names = arrayOf("چرخ‌دنده‌ی گروه‌ها (جدید)", "نوار ساده (قبلی)")
-        androidx.appcompat.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
-            .setTitle("نوار ابزار ویرایش")
-            .setSingleChoiceItems(names, if (toolGearOn) 0 else 1) { dialog, which ->
-                setToolLayout(which == 0)
-                dialog.dismiss()
-            }
-            .setNegativeButton("بستن", null)
-            .show()
-    }
-
-    /** Switches between the gear of groups and the plain strip, and keeps the choice. */
-    private fun setToolLayout(gear: Boolean) {
-        try {
-            getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("tool_gear", gear).apply()
-        } catch (e: Exception) { }
-        if (::toolGear.isInitialized) toolGear.visibility = if (gear) View.VISIBLE else View.GONE
-        if (::quickBox.isInitialized) fillQuickBox()
-        if (::toolRow.isInitialized) {
-            fillToolRow()
-            toolScroll.scrollTo(0, 0)
-        }
-    }
 
     private fun chooseCategory(info: ProjectInfo) {
         val existing = homeRows.map { it.first.category }.filter { it.isNotEmpty() }.distinct().sorted()
@@ -1668,13 +1613,9 @@ class MainActivity : AppCompatActivity() {
     private fun showEditorMenu() {
         PopupMenu(this, menuButton).apply {
             menu.add(0, 1, 0, "فهرست پروژه‌ها").setIcon(R.drawable.ic_home)
-            // The tool strip can always be switched back, from here, between the gear and the plain strip
-            menu.add(0, 2, 1, "نوار ابزار: چرخ‌دنده یا ساده").setIcon(R.drawable.ic_settings_white)
-            menu.add(0, 3, 2, "تنظیمات").setIcon(R.drawable.ic_settings_white)
             setOnMenuItemClickListener { choice ->
                 when (choice.itemId) {
                     1 -> goHome()
-                    2, 3 -> toolLayoutPanel()
                 }
                 true
             }
@@ -1810,8 +1751,6 @@ class MainActivity : AppCompatActivity() {
                 cornerRadius = dp(18).toFloat()
             }
         }
-        toolGear = ToolGear(this, toolGroupIcons) { setToolGroup(it) }
-        toolGear.visibility = if (toolGearOn) View.VISIBLE else View.GONE
         // The strip is short and sits at the bottom; the gear stands at its right end and rises above it
         return FrameLayout(this).apply {
             layoutDirection = View.LAYOUT_DIRECTION_LTR
@@ -1819,18 +1758,9 @@ class MainActivity : AppCompatActivity() {
             clipToPadding = false
             addView(toolScroll, FrameLayout.LayoutParams(MATCH_PARENT, dp(58), Gravity.BOTTOM).apply {
                 marginStart = dp(6)
-                marginEnd = dp(74)
+                marginEnd = dp(6)
             })
-            addView(toolGear, FrameLayout.LayoutParams(dp(96), dp(96), Gravity.END or Gravity.BOTTOM))
         }
-    }
-
-    /** Shows the tools of one group in the strip, and scrolls it back to the first. */
-    private fun setToolGroup(group: Int) {
-        if (pickMode != 0) exitPick()
-        toolGroup = group
-        fillToolRow()
-        toolScroll.scrollTo(0, 0)
     }
 
     private fun buildEffectsSheet() {
