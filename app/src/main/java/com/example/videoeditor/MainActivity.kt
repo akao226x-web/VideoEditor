@@ -734,7 +734,8 @@ class MainActivity : AppCompatActivity() {
     private fun fillToolRow() {
         toolRow.removeAllViews()
         for ((item, _) in toolItems) {
-            if (item.tag != toolGroup) continue
+            // The plain strip shows every tool; the gear shows the group in use
+            if (toolGearOn && item.tag != toolGroup) continue
             detach(item)
             toolRow.addView(item, LinearLayout.LayoutParams(dp(54), WRAP_CONTENT))
         }
@@ -1258,7 +1259,47 @@ class MainActivity : AppCompatActivity() {
                 addView(chips)
             })
         }
+        // Settings: the tool strip can be the gear of groups or the plain strip
+        header.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ic_settings)
+            setColorFilter(0xFFC9A6FF.toInt())
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            background = rounded(SURFACE, 16).apply { setStroke(dp(1), 0x44C9A6FF) }
+            contentDescription = "تنظیمات نوار ابزار"
+            tooltipText = "تنظیمات نوار ابزار"
+            setOnClickListener { toolLayoutPanel() }
+        }, LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginStart = dp(8) })
         return header
+    }
+
+    /** True when the tools are shown by the gear of groups; false for the plain strip of all tools. */
+    private val toolGearOn: Boolean
+        get() = try {
+            getSharedPreferences("settings", MODE_PRIVATE).getBoolean("tool_gear", true)
+        } catch (e: Exception) { true }
+
+    private fun toolLayoutPanel() {
+        val names = arrayOf("چرخ‌دنده‌ی گروه‌ها (جدید)", "نوار ساده (قبلی)")
+        androidx.appcompat.app.AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setTitle("نوار ابزار ویرایش")
+            .setSingleChoiceItems(names, if (toolGearOn) 0 else 1) { dialog, which ->
+                setToolLayout(which == 0)
+                dialog.dismiss()
+            }
+            .setNegativeButton("بستن", null)
+            .show()
+    }
+
+    /** Switches between the gear of groups and the plain strip, and keeps the choice. */
+    private fun setToolLayout(gear: Boolean) {
+        try {
+            getSharedPreferences("settings", MODE_PRIVATE).edit().putBoolean("tool_gear", gear).apply()
+        } catch (e: Exception) { }
+        if (::toolGear.isInitialized) toolGear.visibility = if (gear) View.VISIBLE else View.GONE
+        if (::toolRow.isInitialized) {
+            fillToolRow()
+            toolScroll.scrollTo(0, 0)
+        }
     }
 
     private fun chooseCategory(info: ProjectInfo) {
@@ -1736,6 +1777,7 @@ class MainActivity : AppCompatActivity() {
             addView(row)
         }
         toolGear = ToolGear(this, toolGroupIcons) { setToolGroup(it) }
+        toolGear.visibility = if (toolGearOn) View.VISIBLE else View.GONE
         // The strip on the left, the gear in the bottom-right corner
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
