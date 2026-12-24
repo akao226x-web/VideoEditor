@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.GradientDrawable
+import android.graphics.drawable.GradientDrawable
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PointF
@@ -1036,7 +1036,7 @@ class CgiActivity : AppCompatActivity() {
         val items = listOf(
             Triple(R.drawable.ic_cgi_select, "انتخاب", Tool.SELECT),
             Triple(R.drawable.ic_cgi_move, "جابه‌جایی", Tool.MOVE),
-            Triple(R.drawable.rotate, "چرخش", Tool.ROTATE),
+            Triple(R.drawable.ic_rotate, "چرخش", Tool.ROTATE),
             Triple(R.drawable.ic_cgi_scale, "مقیاس", Tool.SCALE),
             Triple(R.drawable.ic_cgi_material, "متریال", Tool.MATERIAL),
             Triple(R.drawable.ic_cgi_light, "نور", Tool.LIGHT)
@@ -1186,7 +1186,7 @@ class CgiActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(16), dp(14), dp(16), dp(14))
         }
-        val groups = listOf(Pair(R.drawable.ic_cgi_move, 0), Pair(R.drawable.rotate, 1), Pair(R.drawable.ic_cgi_scale, 2))
+        val groups = listOf(Pair(R.drawable.ic_cgi_move, 0), Pair(R.drawable.ic_rotate, 1), Pair(R.drawable.ic_cgi_scale, 2))
         for ((icon, kind) in groups) {
             val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
             row.addView(
