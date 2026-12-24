@@ -166,6 +166,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var underRight: LinearLayout
     private lateinit var pickBarView: View
     private lateinit var toolRow: LinearLayout
+    private lateinit var toolScroll: HorizontalScrollView
+    private lateinit var toolGear: ToolGear
+    /** The group of tools that the strip shows; the gear turns between them. */
+    private var toolGroup = 0
+    private val toolGroupIcons = listOf(
+        R.drawable.ic_edit, R.drawable.ic_effect, R.drawable.ic_text, R.drawable.ic_shapes,
+        R.drawable.ic_track, R.drawable.ic_volume, R.drawable.ic_resize
+    )
     private val toolItems = ArrayList<Pair<View, Boolean>>()
     private lateinit var curveButton: View
     private lateinit var audioButton: View
@@ -726,6 +734,7 @@ class MainActivity : AppCompatActivity() {
     private fun fillToolRow() {
         toolRow.removeAllViews()
         for ((item, _) in toolItems) {
+            if (item.tag != toolGroup) continue
             detach(item)
             toolRow.addView(item, LinearLayout.LayoutParams(dp(54), WRAP_CONTENT))
         }
@@ -1644,12 +1653,15 @@ class MainActivity : AppCompatActivity() {
         val row = LinearLayout(this).apply { setPadding(dp(8), dp(6), dp(8), dp(8)) }
         toolRow = row
         toolItems.clear()
+        // The group of tools the next items belong to; the gear shows one group at a time
+        var group = 0
         // A flat tool: the icon with its name under it, no box around it. In the wide layout the
         // ones marked right go to the settings column on the right.
         fun tool(icon: Int, label: String, right: Boolean = false, action: () -> Unit) {
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
+                tag = group
                 setOnClickListener {
                     pause()
                     if (pickMode != 0) exitPick()
@@ -1674,14 +1686,16 @@ class MainActivity : AppCompatActivity() {
             toolItems.add(item to right)
         }
         tool(R.drawable.ic_add, "افزودن") { openGallery() }
-        tool(R.drawable.ic_effect, "افکت") { openEffects() }
         tool(R.drawable.ic_cut, "برش") { split() }
         tool(R.drawable.ic_delete, "حذف") { delete() }
         tool(R.drawable.ic_copy, "کپی") { copyItem() }
         tool(R.drawable.ic_layers, "لایه") { layerPanel() }
         tool(R.drawable.ic_swap, "انتقال") { moveVideoLane() }
+        group = 2
         tool(R.drawable.ic_text, "متن") { if (currentIndex() != null) textDialog(null) }
+        group = 3
         tool(R.drawable.ic_shapes, "شکل") { if (currentIndex() != null) voiceTools.shapeDialog { addShape(it) } }
+        group = 5
         tool(R.drawable.ic_mic, "ضبط") {
             if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) voiceTools.recordDialog()
             else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
@@ -1689,34 +1703,61 @@ class MainActivity : AppCompatActivity() {
         tool(R.drawable.ic_voice, "گوینده") { if (currentIndex() != null) voiceTools.speakDialog() }
         tool(R.drawable.ic_music, "آهنگ") { if (currentIndex() != null) musicPicker.launch(arrayOf("audio/*")) }
         tool(R.drawable.ic_volume, "صدا", true) { volumePanel() }
+        tool(R.drawable.ic_extract_audio, "ویدیو به صدا") { videoToSound() }
+        group = 0
         tool(R.drawable.ic_speed, "سرعت", true) { speedPanel() }
         // Two buttons that open a small menu above the row
         fun menuTool(icon: Int, label: String, right: Boolean, entries: List<Triple<Int, String, () -> Unit>>) {
             val position = toolItems.size
             tool(icon, label, right) { showToolMenu(toolItems[position].first, entries) }
         }
+        group = 1
+        tool(R.drawable.ic_effect, "افکت") { openEffects() }
         menuTool(R.drawable.ic_cutout, "حذف زمینه", true, listOf(
             Triple(R.drawable.ic_chroma, "حذف رنگ") { chromaPanel() },
             Triple(R.drawable.ic_cutout, "حذف بک‌گراند") { cutoutTool() }
         ))
         tool(R.drawable.ic_adjust, "تنظیم رنگ", true) { adjustPanel() }
+        group = 4
         tool(R.drawable.ic_track, "افکت ردیابی", true) { maskPanel() }
+        tool(R.drawable.ic_follow, "تعقیب سوژه") { enterPick(1) }
+        group = 0
         menuTool(R.drawable.ic_expand, "بیشتر", true, listOf(
             Triple(R.drawable.ic_freeze, "فریز") { freezeFrame() },
             Triple(R.drawable.ic_rotate, "چرخش") { editClip { it.copy(rotation = (it.rotation + 90) % 360) } },
-            Triple(R.drawable.ic_reset, "اندازه اول") { editClip { it.copy(keyframes = emptyList(), base = Keyframe(0)) } },
-            Triple(R.drawable.ic_follow, "تعقیب سوژه") { enterPick(1) }
+            Triple(R.drawable.ic_reset, "اندازه اول") { editClip { it.copy(keyframes = emptyList(), base = Keyframe(0)) } }
         ))
+        group = 6
+        tool(R.drawable.ic_resize, "اندازه صفحه") { aspectPanel() }
         fillToolRow()
-        return HorizontalScrollView(this).apply {
+        toolScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
+            isFillViewport = true
+            addView(row)
+        }
+        toolGear = ToolGear(this, toolGroupIcons) { setToolGroup(it) }
+        // The strip on the left, the gear in the bottom-right corner
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            setPadding(dp(4), 0, dp(8), dp(4))
             background = GradientDrawable().apply {
                 setColor(0xFF120F1D.toInt())
                 setStroke(dp(1), 0x2E8E5CFF)
                 cornerRadii = floatArrayOf(dp(22).toFloat(), dp(22).toFloat(), dp(22).toFloat(), dp(22).toFloat(), 0f, 0f, 0f, 0f)
             }
-            addView(row)
+            addView(toolScroll, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(toolGear, LinearLayout.LayoutParams(dp(60), dp(60)).apply { marginStart = dp(4) })
         }
+    }
+
+    /** Shows the tools of one group in the strip, and scrolls it back to the first. */
+    private fun setToolGroup(group: Int) {
+        if (pickMode != 0) exitPick()
+        toolGroup = group
+        fillToolRow()
+        toolScroll.scrollTo(0, 0)
     }
 
     private fun buildEffectsSheet() {
