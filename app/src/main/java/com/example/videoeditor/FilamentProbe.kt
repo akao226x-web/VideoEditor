@@ -149,7 +149,10 @@ class FilamentProbeActivity : AppCompatActivity() {
         if (time - lastReport > 1_000_000_000L && frameCount > 0) {
             val avg = frameTimeSum / frameCount
             val native = Debug.getNativeHeapAllocatedSize() / (1024.0 * 1024.0)
-            stats.text = String.format("%.1f ms  %.0f fps\nnative %.1f MB", avg, 1000.0 / avg, native)
+            stats.text = String.format(
+                "آزمایشی · Filament 1.56.0\nABI: %s\n%.1f ms  %.0f fps\nnative %.1f MB",
+                android.os.Build.SUPPORTED_ABIS.joinToString(", "), avg, 1000.0 / avg, native
+            )
             frameTimeSum = 0.0
             frameCount = 0
             lastReport = time
