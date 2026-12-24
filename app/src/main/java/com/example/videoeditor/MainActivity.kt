@@ -729,6 +729,20 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(timeLabel)
         topBar.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         topBar.addSpaced(menuButton)
+        topBar.addSpaced(editSettingsButton)
+    }
+
+    /** Settings in the editor: the same choice as in the project list. */
+    private val editSettingsButton by lazy {
+        ImageView(this).apply {
+            setImageResource(R.drawable.ic_settings)
+            setColorFilter(0xFFC9A6FF.toInt())
+            setPadding(dp(9), dp(9), dp(9), dp(9))
+            background = rounded(SURFACE, 16).apply { setStroke(dp(1), 0x44C9A6FF) }
+            contentDescription = "تنظیمات"
+            tooltipText = "تنظیمات"
+            setOnClickListener { toolLayoutPanel() }
+        }
     }
 
     private fun fillToolRow() {
@@ -1770,6 +1784,7 @@ class MainActivity : AppCompatActivity() {
         ))
         group = 6
         tool(R.drawable.ic_resize, "اندازه صفحه") { aspectPanel() }
+        tool(R.drawable.ic_camera, "دوربین") { cameraPanel() }
         fillToolRow()
         toolScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
@@ -1790,7 +1805,7 @@ class MainActivity : AppCompatActivity() {
                 cornerRadii = floatArrayOf(dp(22).toFloat(), dp(22).toFloat(), dp(22).toFloat(), dp(22).toFloat(), 0f, 0f, 0f, 0f)
             }
             addView(toolScroll, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            addView(toolGear, LinearLayout.LayoutParams(dp(60), dp(60)).apply { marginStart = dp(4) })
+            addView(toolGear, LinearLayout.LayoutParams(dp(180), dp(180)).apply { marginStart = dp(4) })
         }
     }
 

@@ -11,8 +11,9 @@ import android.view.animation.OvershootInterpolator
 import kotlin.math.*
 
 /**
- * A gear at the corner of the tool strip. Each tooth stands for one group of tools; turning the gear
- * (a tap or a drag) brings the next group to the top mark, and the group's icon shows in the hollow centre.
+ * A gear at the corner of the tool strip. Each tooth carries one group of tools, and each group's icon
+ * sits on the ring. Turning the gear (a tap or a drag) brings the next group under the top mark; the group
+ * in use shows large in the hollow centre, and its tools fill the strip beside the gear.
  */
 @SuppressLint("ViewConstructor")
 class ToolGear(context: Context, private val icons: List<Int>, private val onChange: (Int) -> Unit) : View(context) {
@@ -28,6 +29,8 @@ class ToolGear(context: Context, private val icons: List<Int>, private val onCha
     private var travelled = 0f
     private var spinner: ValueAnimator? = null
     private val pictures = HashMap<Int, Drawable>()
+    private var ring: RadialGradient? = null
+    private var ringSize = 0
 
     init {
         contentDescription = "گروه ابزارها"
@@ -109,56 +112,76 @@ class ToolGear(context: Context, private val icons: List<Int>, private val onCha
 
     private fun picture(id: Int): Drawable = pictures.getOrPut(id) { context.getDrawable(id)!!.mutate() }
 
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        ringSize = 0
+    }
+
     override fun onDraw(canvas: Canvas) {
         val cx = width / 2f
         val cy = height / 2f
-        val outer = min(width, height) / 2f - 5 * dp
-        val body = outer * 0.8f
-        val hole = outer * 0.42f
+        val outer = min(width, height) / 2f - 9 * dp
+        val body = outer * 0.84f
+        val hole = outer * 0.5f
+        val ringRadius = (body + hole) / 2
 
         // Fixed mark at the top: the group under it is the one in use
         paint.style = Paint.Style.FILL
         paint.color = 0xFFFF3B5C.toInt()
         path.reset()
-        path.moveTo(cx, cy - outer - 1 * dp)
-        path.lineTo(cx - 3 * dp, cy - outer - 6 * dp)
-        path.lineTo(cx + 3 * dp, cy - outer - 6 * dp)
+        path.moveTo(cx, cy - outer - 2 * dp)
+        path.lineTo(cx - 5 * dp, cy - outer - 11 * dp)
+        path.lineTo(cx + 5 * dp, cy - outer - 11 * dp)
         path.close()
         canvas.drawPath(path, paint)
 
+        // The body: a violet disc with a red edge, turning as one piece with the teeth
         canvas.save()
         canvas.rotate(turned, cx, cy)
-        // The teeth: one for each group
         paint.color = 0xFF8E5CFF.toInt()
         for (i in icons.indices) {
             canvas.save()
             canvas.rotate(i * step, cx, cy)
-            canvas.drawRoundRect(cx - 4.5f * dp, cy - outer, cx + 4.5f * dp, cy - body + 3 * dp, 2.5f * dp, 2.5f * dp, paint)
+            canvas.drawRoundRect(cx - 7f * dp, cy - outer, cx + 7f * dp, cy - body + 4 * dp, 4f * dp, 4f * dp, paint)
             canvas.restore()
         }
-        paint.color = 0xFF2A1F45.toInt()
+        if (ringSize != width || ring == null) {
+            ringSize = width
+            ring = RadialGradient(cx, cy, body, intArrayOf(0xFF3A2A5C.toInt(), 0xFF1C1428.toInt(), 0xFF120F1D.toInt()),
+                floatArrayOf(0f, 0.7f, 1f), Shader.TileMode.CLAMP)
+        }
+        paint.shader = ring
         canvas.drawCircle(cx, cy, body, paint)
-        // Each group as a dot on the wheel, the one in use lit
-        for (i in icons.indices) {
-            canvas.save()
-            canvas.rotate(i * step, cx, cy)
-            paint.color = if (i == index) 0xFFFF3B5C.toInt() else 0xFFC9A6FF.toInt()
-            canvas.drawCircle(cx, cy - (body + hole) / 2, if (i == index) 3.4f * dp else 2.4f * dp, paint)
-            canvas.restore()
-        }
+        paint.shader = null
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = 2.5f * dp
+        paint.color = 0xFFFF3B5C.toInt()
+        canvas.drawCircle(cx, cy, body - 1.5f * dp, paint)
+        paint.style = Paint.Style.FILL
         canvas.restore()
 
-        // The hollow centre shows the group that is in use
-        paint.color = 0xFF120F1D.toInt()
+        // Each group's icon on the ring; the one in use is red and upright
+        val icon = 22f * dp
+        for (i in icons.indices) {
+            val angle = Math.toRadians((i * step + turned).toDouble())
+            val x = cx + ringRadius * sin(angle).toFloat()
+            val y = cy - ringRadius * cos(angle).toFloat()
+            val picture = picture(icons[i])
+            picture.setTint(if (i == index) 0xFFFF3B5C.toInt() else 0xFFC9A6FF.toInt())
+            picture.setBounds((x - icon / 2).toInt(), (y - icon / 2).toInt(), (x + icon / 2).toInt(), (y + icon / 2).toInt())
+            picture.draw(canvas)
+        }
+
+        // The hollow centre shows the group that is in use, large
+        paint.color = 0xFF07050B.toInt()
         canvas.drawCircle(cx, cy, hole, paint)
         paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 1.2f * dp
-        paint.color = 0x558E5CFF
+        paint.strokeWidth = 2f * dp
+        paint.color = 0xFF8E5CFF.toInt()
         canvas.drawCircle(cx, cy, hole, paint)
         paint.style = Paint.Style.FILL
-        val size = hole * 1.15f
+        val size = hole * 1.2f
         val picture = picture(icons[index])
-        picture.setTint(0xFFC9A6FF.toInt())
+        picture.setTint(0xFFFFFFFF.toInt())
         picture.setBounds((cx - size / 2).toInt(), (cy - size / 2).toInt(), (cx + size / 2).toInt(), (cy + size / 2).toInt())
         picture.draw(canvas)
     }
