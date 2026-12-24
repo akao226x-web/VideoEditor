@@ -735,7 +735,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun fillQuickBox() {
         quickBox.removeAllViews()
-        val shown = listOf(keyButton, cameraButton, audioButton, curveButton, layerButton, sizeButton)
+        val shown = listOf(keyButton, audioButton, curveButton, layerButton, sizeButton, cameraButton)
         shown.forEachIndexed { i, b ->
             detach(b)
             quickBox.addView(b, LinearLayout.LayoutParams(dp(36), dp(36)).apply { if (i > 0) leftMargin = dp(6) })
@@ -1662,15 +1662,12 @@ class MainActivity : AppCompatActivity() {
         val row = LinearLayout(this).apply { setPadding(dp(6), dp(4), dp(6), dp(4)) }
         toolRow = row
         toolItems.clear()
-        // The group of tools the next items belong to; the gear shows one group at a time
-        var group = 0
         // A flat tool: the icon with its name under it, no box around it. In the wide layout the
         // ones marked right go to the settings column on the right.
         fun tool(icon: Int, label: String, right: Boolean = false, action: () -> Unit) {
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
-                tag = group
                 setOnClickListener {
                     pause()
                     if (pickMode != 0) exitPick()
@@ -1694,51 +1691,31 @@ class MainActivity : AppCompatActivity() {
             }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
             toolItems.add(item to right)
         }
-        // Two buttons that open a small menu above the row
-        fun menuTool(icon: Int, label: String, right: Boolean, entries: List<Triple<Int, String, () -> Unit>>) {
-            val position = toolItems.size
-            tool(icon, label, right) { showToolMenu(toolItems[position].first, entries) }
-        }
 
-        // Group 0: editing
-        group = 0
+        tool(R.drawable.ic_add, "افزودن") { openGallery() }
+        tool(R.drawable.ic_effect, "افکت") { openEffects() }
         tool(R.drawable.ic_cut, "برش") { split() }
         tool(R.drawable.ic_delete, "حذف") { delete() }
         tool(R.drawable.ic_copy, "کپی") { copyItem() }
-        tool(R.drawable.ic_add, "افزودن") { openGallery() }
-        tool(R.drawable.ic_resize, "اندازه صفحه") { aspectPanel() }
-        tool(R.drawable.ic_layers, "لایه") { layerPanel() }
         tool(R.drawable.ic_swap, "انتقال") { moveVideoLane() }
-        tool(R.drawable.ic_camera, "دوربین") { cameraPanel() }
-        tool(R.drawable.ic_speed, "سرعت", true) { speedPanel() }
-
-        // Group 1: effects, shapes and text
-        group = 1
-        tool(R.drawable.ic_effect, "افکت") { openEffects() }
-        tool(R.drawable.ic_shapes, "شکل") { if (currentIndex() != null) voiceTools.shapeDialog { addShape(it) } }
         tool(R.drawable.ic_text, "متن") { if (currentIndex() != null) textDialog(null) }
-        tool(R.drawable.ic_track, "افکت ردیابی") { maskPanel() }
-        tool(R.drawable.ic_adjust, "تنظیم رنگ") { adjustPanel() }
-
-        // Group 2: cutting out and following
-        group = 2
-        tool(R.drawable.ic_cutout, "حذف پس‌زمینه") { cutoutTool() }
-        tool(R.drawable.ic_chroma, "حذف رنگ") { chromaPanel() }
-        tool(R.drawable.ic_follow, "تعقیب سوژه") { enterPick(1) }
-        tool(R.drawable.ic_freeze, "فریز") { freezeFrame() }
-        tool(R.drawable.ic_rotate, "چرخش") { editClip { it.copy(rotation = (it.rotation + 90) % 360) } }
-        tool(R.drawable.ic_reset, "اندازه اول") { editClip { it.copy(keyframes = emptyList(), base = Keyframe(0)) } }
-
-        // Group 3: sound
-        group = 3
-        tool(R.drawable.ic_music, "آهنگ") { if (currentIndex() != null) musicPicker.launch(arrayOf("audio/*")) }
+        tool(R.drawable.ic_shapes, "شکل") { if (currentIndex() != null) voiceTools.shapeDialog { addShape(it) } }
         tool(R.drawable.ic_mic, "ضبط") {
             if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) voiceTools.recordDialog()
             else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
         }
         tool(R.drawable.ic_voice, "گوینده") { if (currentIndex() != null) voiceTools.speakDialog() }
-        tool(R.drawable.ic_extract_audio, "ویدیو به صدا") { videoToSound() }
+        tool(R.drawable.ic_music, "آهنگ") { if (currentIndex() != null) musicPicker.launch(arrayOf("audio/*")) }
         tool(R.drawable.ic_volume, "صدا", true) { volumePanel() }
+        tool(R.drawable.ic_speed, "سرعت", true) { speedPanel() }
+        tool(R.drawable.ic_cutout, "حذف پس‌زمینه") { cutoutTool() }
+        tool(R.drawable.ic_chroma, "حذف رنگ") { chromaPanel() }
+        tool(R.drawable.ic_adjust, "تنظیم رنگ", true) { adjustPanel() }
+        tool(R.drawable.ic_track, "افکت ردیابی", true) { maskPanel() }
+        tool(R.drawable.ic_follow, "تعقیب سوژه") { enterPick(1) }
+        tool(R.drawable.ic_freeze, "فریز") { freezeFrame() }
+        tool(R.drawable.ic_rotate, "چرخش") { editClip { it.copy(rotation = (it.rotation + 90) % 360) } }
+        tool(R.drawable.ic_reset, "اندازه اول") { editClip { it.copy(keyframes = emptyList(), base = Keyframe(0)) } }
 
         fillToolRow()
         toolScroll = HorizontalScrollView(this).apply {
