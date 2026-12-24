@@ -116,7 +116,6 @@ class FilamentProbeActivity : AppCompatActivity() {
         renderer?.let { e.destroyRenderer(it) }
         view?.let { e.destroyView(it) }
         scene?.let { e.destroyScene(it) }
-        camera?.let { e.destroyCamera(it) }
         e.destroy()
         engine = null
     }
@@ -138,7 +137,7 @@ class FilamentProbeActivity : AppCompatActivity() {
                 )
             }
             if (r.beginFrame(sc, time)) {
-                r.render(view)
+                view?.let { r.render(it) }
                 r.endFrame()
             }
         }
