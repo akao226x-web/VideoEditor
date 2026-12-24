@@ -1693,12 +1693,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         tool(R.drawable.ic_add, "افزودن") { openGallery() }
-        tool(R.drawable.ic_effect, "افکت") { openEffects() }
         tool(R.drawable.ic_cut, "برش") { split() }
         tool(R.drawable.ic_delete, "حذف") { delete() }
+        tool(R.drawable.ic_effect, "افکت") { openEffects() }
         tool(R.drawable.ic_copy, "کپی") { copyItem() }
-        tool(R.drawable.ic_swap, "انتقال") { moveVideoLane() }
         tool(R.drawable.ic_text, "متن") { if (currentIndex() != null) textDialog(null) }
+        tool(R.drawable.ic_swap, "انتقال") { moveVideoLane() }
         tool(R.drawable.ic_shapes, "شکل") { if (currentIndex() != null) voiceTools.shapeDialog { addShape(it) } }
         tool(R.drawable.ic_mic, "ضبط") {
             if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) voiceTools.recordDialog()
