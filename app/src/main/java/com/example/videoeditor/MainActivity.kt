@@ -1660,11 +1660,13 @@ class MainActivity : AppCompatActivity() {
     private fun showEditorMenu() {
         PopupMenu(this, menuButton).apply {
             menu.add(0, 1, 0, "فهرست پروژه‌ها").setIcon(R.drawable.ic_home)
-            menu.add(0, 2, 1, "تنظیمات").setIcon(R.drawable.ic_settings)
+            // The tool strip can always be switched back, from here, between the gear and the plain strip
+            menu.add(0, 2, 1, "نوار ابزار: چرخ‌دنده یا ساده").setIcon(R.drawable.ic_settings_white)
+            menu.add(0, 3, 2, "تنظیمات").setIcon(R.drawable.ic_settings_white)
             setOnMenuItemClickListener { choice ->
                 when (choice.itemId) {
                     1 -> goHome()
-                    2 -> toolLayoutPanel()
+                    2, 3 -> toolLayoutPanel()
                 }
                 true
             }
