@@ -14,6 +14,7 @@ import kotlin.math.*
  * A gear at the corner of the tool strip. Each tooth carries one group of tools, and each group's icon
  * sits on the ring. Turning the gear (a tap or a drag) brings the next group under the top mark; the group
  * in use shows large in the hollow centre, and its tools fill the strip beside the gear.
+ * Sizes are drawn for a gear of 180 dp and scaled to the view.
  */
 @SuppressLint("ViewConstructor")
 class ToolGear(context: Context, private val icons: List<Int>, private val onChange: (Int) -> Unit) : View(context) {
@@ -30,12 +31,15 @@ class ToolGear(context: Context, private val icons: List<Int>, private val onCha
     private var spinner: ValueAnimator? = null
     private val pictures = HashMap<Int, Drawable>()
     private var ring: RadialGradient? = null
-    private var ringSize = 0
+    private var ringWidth = -1
 
     init {
         contentDescription = "گروه ابزارها"
         isClickable = true
     }
+
+    /** One unit of the 180 dp design, in pixels. */
+    private fun s(v: Float): Float = v * dp * min(width, height) / (180f * dp)
 
     private fun groupAt(turn: Float): Int {
         val n = icons.size
@@ -112,14 +116,10 @@ class ToolGear(context: Context, private val icons: List<Int>, private val onCha
 
     private fun picture(id: Int): Drawable = pictures.getOrPut(id) { context.getDrawable(id)!!.mutate() }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        ringSize = 0
-    }
-
     override fun onDraw(canvas: Canvas) {
         val cx = width / 2f
         val cy = height / 2f
-        val outer = min(width, height) / 2f - 9 * dp
+        val outer = min(width, height) / 2f - s(14f)
         val body = outer * 0.84f
         val hole = outer * 0.5f
         val ringRadius = (body + hole) / 2
@@ -128,24 +128,24 @@ class ToolGear(context: Context, private val icons: List<Int>, private val onCha
         paint.style = Paint.Style.FILL
         paint.color = 0xFFFF3B5C.toInt()
         path.reset()
-        path.moveTo(cx, cy - outer - 2 * dp)
-        path.lineTo(cx - 5 * dp, cy - outer - 11 * dp)
-        path.lineTo(cx + 5 * dp, cy - outer - 11 * dp)
+        path.moveTo(cx, cy - outer - s(2f))
+        path.lineTo(cx - s(5f), cy - outer - s(11f))
+        path.lineTo(cx + s(5f), cy - outer - s(11f))
         path.close()
         canvas.drawPath(path, paint)
 
-        // The body: a violet disc with a red edge, turning as one piece with the teeth
+        // The body: a dark disc with a violet edge, turning as one piece with the teeth
         canvas.save()
         canvas.rotate(turned, cx, cy)
         paint.color = 0xFF8E5CFF.toInt()
         for (i in icons.indices) {
             canvas.save()
             canvas.rotate(i * step, cx, cy)
-            canvas.drawRoundRect(cx - 7f * dp, cy - outer, cx + 7f * dp, cy - body + 4 * dp, 4f * dp, 4f * dp, paint)
+            canvas.drawRoundRect(cx - s(7f), cy - outer, cx + s(7f), cy - body + s(4f), s(4f), s(4f), paint)
             canvas.restore()
         }
-        if (ringSize != width || ring == null) {
-            ringSize = width
+        if (ringWidth != width || ring == null) {
+            ringWidth = width
             ring = RadialGradient(cx, cy, body, intArrayOf(0xFF3A2A5C.toInt(), 0xFF1C1428.toInt(), 0xFF120F1D.toInt()),
                 floatArrayOf(0f, 0.7f, 1f), Shader.TileMode.CLAMP)
         }
@@ -153,14 +153,14 @@ class ToolGear(context: Context, private val icons: List<Int>, private val onCha
         canvas.drawCircle(cx, cy, body, paint)
         paint.shader = null
         paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 2.5f * dp
-        paint.color = 0xFFFF3B5C.toInt()
-        canvas.drawCircle(cx, cy, body - 1.5f * dp, paint)
+        paint.strokeWidth = s(2.5f)
+        paint.color = 0xFF8E5CFF.toInt()
+        canvas.drawCircle(cx, cy, body - s(1.5f), paint)
         paint.style = Paint.Style.FILL
         canvas.restore()
 
         // Each group's icon on the ring; the one in use is red and upright
-        val icon = 22f * dp
+        val icon = s(22f)
         for (i in icons.indices) {
             val angle = Math.toRadians((i * step + turned).toDouble())
             val x = cx + ringRadius * sin(angle).toFloat()
@@ -175,7 +175,7 @@ class ToolGear(context: Context, private val icons: List<Int>, private val onCha
         paint.color = 0xFF07050B.toInt()
         canvas.drawCircle(cx, cy, hole, paint)
         paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 2f * dp
+        paint.strokeWidth = s(2f)
         paint.color = 0xFF8E5CFF.toInt()
         canvas.drawCircle(cx, cy, hole, paint)
         paint.style = Paint.Style.FILL
