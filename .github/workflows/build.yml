@@ -33,31 +33,13 @@ jobs:
           echo "APK_BYTES=$(stat -c %s $APK)"
           unzip -l $APK | awk '/lib\//{print $4}' | sed 's#lib/\([^/]*\)/.*#\1#' | sort | uniq -c
           unzip -l $APK | grep -i "libfilament" | awk '{print $1, $4}'
-      - name: Dump Filament 1.56.0 API (diagnostics)
-        if: always()
+      - name: Publish experimental pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          AAR_MAT=$(find ~/.gradle/caches/modules-2 -name 'filamat-android-1.56.0.aar' | head -1)
-          AAR_FIL=$(find ~/.gradle/caches/modules-2 -name 'filament-android-1.56.0.aar' | head -1)
-          echo "AAR_MAT=$AAR_MAT"; echo "AAR_FIL=$AAR_FIL"
-          mkdir -p /tmp/fl && cd /tmp/fl
-          unzip -o -q "$AAR_MAT" classes.jar -d filamat
-          unzip -o -q "$AAR_FIL" classes.jar -d filament
-          echo "== filamat =="
-          echo '== MaterialPackage =='
-          unzip -l filamat/classes.jar | grep -i 'MaterialPackage' | head -5
-          javap -cp filamat/classes.jar -p com.google.android.filament.filamat.MaterialPackage 2>&1 | head -40
-          echo "== Box/Camera =="
-          javap -cp filament/classes.jar -public com.google.android.filament.Box 2>&1 | head -12
-          javap -cp filament/classes.jar -public com.google.android.filament.Camera 2>&1 | grep -E "lookAt|setProjection|Fov"
-          echo "== IndexBuffer.Builder =="
-          javap -cp filament/classes.jar -public 'com.google.android.filament.IndexBuffer$Builder' 'com.google.android.filament.IndexBuffer$Builder$IndexType' 2>&1 | head -30
-          echo "== VertexBuffer.Builder =="
-          javap -cp filament/classes.jar -public 'com.google.android.filament.VertexBuffer$Builder' 2>&1 | grep -E "attribute|bufferCount|vertexCount|build"
-          echo "== RenderableManager.Builder geometry/material =="
-          javap -cp filament/classes.jar -public 'com.google.android.filament.RenderableManager$Builder' 2>&1 | grep -E "geometry|material|boundingBox|castShadows|receiveShadows|build"
-          echo "== LightManager.Builder =="
-          javap -cp filament/classes.jar -public 'com.google.android.filament.LightManager$Builder' 2>&1 | grep -E "Builder\(|color|intensity|direction|castShadows|build"
-          echo "== MaterialInstance / Material.Builder =="
-          javap -cp filament/classes.jar -public com.google.android.filament.MaterialInstance 2>&1 | grep -E "setParameter"
-          javap -cp filament/classes.jar -public 'com.google.android.filament.Material$Builder' 2>&1 | grep -E "payload|build"
-
+          TAG=filament-stage1-${{ github.run_number }}
+          cp app/build/outputs/apk/debug/app-debug.apk VideoEditor-filament-stage1.apk
+          gh release create "$TAG" VideoEditor-filament-stage1.apk \
+            --prerelease --latest=false --target "$GITHUB_SHA" \
+            --title "EXPERIMENTAL Filament Stage 1 (build ${{ github.run_number }})" \
+            --notes "Experimental Filament 1.56.0 Stage 1 build. Not production-ready and not yet tested on a device. Long-press the CGI tile on the start screen to open the Filament probe. Install over the previous version. The stable build is the latest release."
