@@ -2011,8 +2011,7 @@ class MainActivity : AppCompatActivity() {
         progressBar.progressTintList = ColorStateList.valueOf(ACCENT)
         busy.addView(progressBar, MATCH_PARENT, WRAP_CONTENT)
         busy.addSpaced(button("لغو") {
-            transformer?.cancel()
-            finishExport()
+            cancelExport()
         })
     }
 
@@ -4802,19 +4801,30 @@ class MainActivity : AppCompatActivity() {
         maskFrame.setShape(path, cut.color)
     }
 
+    // One background thread reads the sound of every source, one after another. A source that cannot be read
+    // is remembered for this session and is not read again, instead of being retried on every change.
+    private val waveformLoader = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val waveformFailed = HashSet<Uri>()
+
     private fun loadWaveforms() {
         val sources = project.sounds.map { it.uri } + project.clips.filter { !it.photo }.map { it.uri } +
             project.overlays.filter { it.isVideo && it.hasSound }.map { it.uri }
         for (uri in sources.distinct()) {
-            if (uri in waveforms || !wavesLoading.add(uri)) continue
-            thread {
-                val peaks = runCatching { Media.waveform(this, uri) }.getOrDefault(FloatArray(1))
-                runOnUiThread {
-                    waveforms[uri] = peaks
-                    wavesLoading.remove(uri)
-                    timeline.waveforms = waveforms.toMap()
+            if (uri in waveforms || uri in waveformFailed || !wavesLoading.add(uri)) continue
+            runCatching {
+                waveformLoader.execute {
+                    val peaks = runCatching { Media.waveform(this, uri) }.getOrNull()
+                    runOnUiThread {
+                        wavesLoading.remove(uri)
+                        if (peaks != null) {
+                            waveforms[uri] = peaks
+                            timeline.waveforms = waveforms.toMap()
+                        } else {
+                            waveformFailed += uri
+                        }
+                    }
                 }
-            }
+            }.onFailure { wavesLoading.remove(uri) }
         }
     }
 
@@ -5422,6 +5432,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun runExport(shortSide: Int, quality: Int, fps: Int) {
         val output = File(cacheDir, "export_${System.currentTimeMillis()}.mp4")
+        exportCancelled = false
+        exportFile = output
         // Free the phone's decoders for the export
         player.stop()
         audioPlayers.values.forEach { it.stop() }
@@ -5444,6 +5456,8 @@ class MainActivity : AppCompatActivity() {
                 override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                     transformer = null
                     job.release()
+                    // A cancel that arrived too late to stop the export: the file is not kept
+                    if (exportCancelled) { output.delete(); return }
                     saveToGallery(output)
                 }
 
@@ -5454,6 +5468,8 @@ class MainActivity : AppCompatActivity() {
                 ) {
                     output.delete()
                     finishExport()
+                    // A cancelled export reports back late, sometimes after the screen has closed: neither is an error to show
+                    if (exportCancelled || isFinishing || isDestroyed) return
                     val reason = generateSequence<Throwable>(exportException) { it.cause }
                         .mapNotNull { it.message }.distinct().joinToString("\n")
                     AlertDialog.Builder(this@MainActivity)
@@ -5465,12 +5481,40 @@ class MainActivity : AppCompatActivity() {
             })
             .build()
         transformer = running
-        runCatching { running.start(job.composition(), output.absolutePath) }.onFailure {
-            finishExport()
-            fail("خروجی شروع نشد: ${it.message}")
-            return
+        // Building the composition decodes transition frames and writes pictures, so it runs off the UI thread
+        thread(name = "export-compose") {
+            val composition = runCatching { job.composition() }
+            runOnUiThread {
+                if (exporter !== job || transformer !== running) {
+                    // The export was cancelled while it was being built
+                    job.release()
+                    return@runOnUiThread
+                }
+                composition.fold({ built ->
+                    runCatching { running.start(built, output.absolutePath) }.onFailure {
+                        finishExport()
+                        fail("خروجی شروع نشد: ${it.message}")
+                        return@runOnUiThread
+                    }
+                    trackProgress()
+                }, {
+                    finishExport()
+                    fail("خروجی شروع نشد: ${it.message}")
+                })
+            }
         }
-        trackProgress()
+    }
+
+    /** Set by the cancel button: the export that ends after this is not an error. */
+    private var exportCancelled = false
+    private var exportFile: File? = null
+
+    private fun cancelExport() {
+        exportCancelled = true
+        // cancel() may be called before the export has started (while it is being built), so it is guarded
+        runCatching { transformer?.cancel() }
+        exportFile?.delete()
+        finishExport()
     }
 
     private fun finishExport() {
@@ -5554,10 +5598,14 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
         Choreographer.getInstance().removeFrameCallback(ticker)
-        transformer?.cancel()
+        exportCancelled = true
+        runCatching { transformer?.cancel() }
+        transformer = null
         exporter?.release()
+        exporter = null
         timeline.release()
         frameLoader.shutdownNow()
+        waveformLoader.shutdownNow()
         player.release()
         audioPlayers.values.forEach { it.release() }
         super.onDestroy()

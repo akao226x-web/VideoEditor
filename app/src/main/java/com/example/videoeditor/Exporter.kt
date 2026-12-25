@@ -10,6 +10,7 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.Color
 import android.graphics.Matrix
 import android.media.MediaMetadataRetriever
+import kotlin.concurrent.thread
 import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -66,9 +67,20 @@ class Exporter(private val context: Context, private val project: Project, short
     private val stillPictures = HashMap<Long, Bitmap>()
     private val empty = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)
 
+    // Media3 reads overlays on its own thread while the activity may be closing. The retrievers are only
+    // touched under this lock, and release() runs on a worker thread so the UI thread never waits for it.
+    private val lock = Any()
+    private var closed = false
+    private val brokenOverlays = HashSet<Long>()
+
     fun release() {
-        retrievers.values.forEach { runCatching { it.release() } }
-        retrievers.clear()
+        thread(isDaemon = true, name = "export-release") {
+            synchronized(lock) {
+                closed = true
+                retrievers.values.forEach { runCatching { it.release() } }
+                retrievers.clear()
+            }
+        }
     }
 
     fun composition(): Composition {
@@ -130,13 +142,24 @@ class Exporter(private val context: Context, private val project: Project, short
     private fun clipGain(clip: Clip): List<AudioProcessor> {
         if (clip.volumeKeys.isEmpty()) return gain(clip.volume)
         // Time here counts from the start of the piece, after any speed change
-        return listOf(GainProcessor(gainFollowing { clip.volumeAt(clip.startMs + (it * clip.speed).toLong()) }))
+        return listOf(GainProcessor(gainFollowing { clip.volumeAt(clip.startMs + clip.srcFromLocal(it)) }))
     }
 
     /** volume gets the milliseconds since the start of the audio. */
     private fun gainFollowing(volume: (Long) -> Float) = object : GainProcessor.GainProvider {
-        override fun getGainFactorAtSamplePosition(samplePosition: Long, sampleRate: Int): Float =
-            volume(samplePosition * 1000 / sampleRate).coerceIn(0f, 1f)
+        // The curve is read once per 10 ms: the processor asks for every sample, and building a keyframe each time was costly
+        private var step = Long.MIN_VALUE
+        private var gain = 1f
+
+        override fun getGainFactorAtSamplePosition(samplePosition: Long, sampleRate: Int): Float {
+            val ms = samplePosition * 1000 / sampleRate
+            val current = ms / 10
+            if (current != step) {
+                step = current
+                gain = volume(current * 10).coerceIn(0f, 1f)
+            }
+            return gain
+        }
 
         override fun isUnityUntil(samplePosition: Long, sampleRate: Int): Long =
             if (getGainFactorAtSamplePosition(samplePosition, sampleRate) == 1f) samplePosition + 1
@@ -500,10 +523,24 @@ class Exporter(private val context: Context, private val project: Project, short
         // Reading single frames is slow, so the small video runs at 15 pictures a second
         val step = overlay.localTime(time) / 66
         videoFrames[overlay.id]?.let { if (it.first == step) return it.second }
-        val retriever = retrievers.getOrPut(overlay.id) {
-            MediaMetadataRetriever().apply { setDataSource(context, overlay.uri) }
+        val decoded = synchronized(lock) {
+            if (closed || overlay.id in brokenOverlays) return@synchronized null
+            val retriever = retrievers[overlay.id] ?: run {
+                // An unreadable or deleted overlay keeps its last picture instead of failing the whole export
+                val opened = MediaMetadataRetriever()
+                try {
+                    opened.setDataSource(context, overlay.uri)
+                    retrievers[overlay.id] = opened
+                    opened
+                } catch (e: Exception) {
+                    runCatching { opened.release() }
+                    brokenOverlays += overlay.id
+                    null
+                }
+            } ?: return@synchronized null
+            Media.frame(retriever, step * 66, w, h)
         }
-        val frame = Media.frame(retriever, step * 66, w, h) ?: videoFrames[overlay.id]?.second ?: empty
+        val frame = decoded ?: videoFrames[overlay.id]?.second ?: empty
         val keyed = overlay.chroma?.takeIf { frame !== empty }?.let {
             val back = chromaBacks.getOrPut(overlay.id) { ChromaKey.load(context, it.background, maxOf(w, h)) ?: empty }
             ChromaKey.apply(frame, it, back.takeIf { b -> b !== empty })
