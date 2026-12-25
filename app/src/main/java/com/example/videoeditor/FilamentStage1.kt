@@ -25,23 +25,16 @@ import kotlin.math.sqrt
  */
 object FilamentStage1 {
 
-    private const val MATERIAL_SOURCE = """
-material {
-    name : "CreativePbr",
-    parameters : [
-        { type : float4, name : baseColor },
-        { type : float, name : roughness },
-        { type : float, name : metallic }
-    ],
-    shadingModel : lit
-}
-fragment {
-    void material(inout MaterialInputs material) {
-        prepareMaterial(material);
-        material.baseColor = materialParams.baseColor;
-        material.roughness = materialParams.roughness;
-        material.metallic = materialParams.metallic;
-    }
+    /**
+     * Surface function for MaterialBuilder.material(). The builder API takes only this function;
+     * the parameters are declared separately with uniformParameter() (see compileMaterial).
+     */
+    private const val FRAGMENT_SOURCE = """
+void material(inout MaterialInputs material) {
+    prepareMaterial(material);
+    material.baseColor = materialParams.baseColor;
+    material.roughness = materialParams.roughness;
+    material.metallic = materialParams.metallic;
 }
 """
 
@@ -134,33 +127,26 @@ fragment {
     }
 
     /**
-     * Compiles the Stage 1 material. filamat does not report why a source is rejected, so several
-     * build settings are tried in turn; each result is written to [trace], and the first valid one is used.
+     * Compiles the Stage 1 material with the builder API, as the official Filament sample does:
+     * parameters are declared with uniformParameter(), and material() receives only the surface function.
+     * Throws if filamat returns an invalid package; the compiler's own messages are in logcat (tag "Filament").
      */
     private fun compileMaterial(engine: Engine, trace: (String) -> Unit): Material {
         MaterialBuilder.init()
         try {
-            val attempts: List<Pair<String, (MaterialBuilder) -> MaterialBuilder>> = listOf(
-                "defaults" to { b -> b },
-                "mobile-opengl" to { b ->
-                    b.platform(MaterialBuilder.Platform.MOBILE).targetApi(MaterialBuilder.TargetApi.OPENGL)
-                },
-                "mobile-all-apis" to { b ->
-                    b.platform(MaterialBuilder.Platform.MOBILE).targetApi(MaterialBuilder.TargetApi.ALL)
-                },
-                "desktop-opengl" to { b ->
-                    b.platform(MaterialBuilder.Platform.DESKTOP).targetApi(MaterialBuilder.TargetApi.OPENGL)
-                }
-            )
-            for ((name, configure) in attempts) {
-                val pkg = configure(MaterialBuilder()).material(MATERIAL_SOURCE).build()
-                trace("filamat attempt $name: valid=${pkg.isValid}")
-                if (pkg.isValid) {
-                    val buf = pkg.buffer
-                    return Material.Builder().payload(buf, buf.remaining()).build(engine)
-                }
-            }
-            throw IllegalStateException("filamat rejected the Stage 1 material with every setting tried")
+            val pkg = MaterialBuilder()
+                .name("CreativePbr")
+                .platform(MaterialBuilder.Platform.MOBILE)
+                .shading(MaterialBuilder.Shading.LIT)
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT4, "baseColor")
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT, "roughness")
+                .uniformParameter(MaterialBuilder.UniformType.FLOAT, "metallic")
+                .material(FRAGMENT_SOURCE)
+                .build()
+            trace("filamat MOBILE/LIT/3 params: valid=${pkg.isValid}")
+            check(pkg.isValid) { "filamat rejected the Stage 1 material (see native log)" }
+            val buf = pkg.buffer
+            return Material.Builder().payload(buf, buf.remaining()).build(engine)
         } finally {
             MaterialBuilder.shutdown()
         }

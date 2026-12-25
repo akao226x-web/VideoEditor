@@ -279,11 +279,13 @@ class FilamentProbeActivity : AppCompatActivity() {
 
     /** Last log lines of this process (native filamat/Filament messages are printed here). */
     private fun recentLog(): String = runCatching {
-        val p = ProcessBuilder("logcat", "-d", "-t", "300", "--pid=${android.os.Process.myPid()}")
+        // Only the native "Filament" tag (filamat/Filament compiler messages), not this app's own stack traces.
+        val p = ProcessBuilder("logcat", "-d", "-t", "500", "--pid=${android.os.Process.myPid()}", "-s", "Filament:V")
             .redirectErrorStream(true).start()
         val out = p.inputStream.bufferedReader().readText()
         p.waitFor()
-        out.lines().filter { it.isNotBlank() && !it.startsWith("---------") }.takeLast(18).joinToString("\n")
+        val lines = out.lines().filter { it.isNotBlank() && !it.startsWith("---------") }
+        if (lines.isEmpty()) "no Filament-tag lines in logcat" else lines.takeLast(40).joinToString("\n")
     }.getOrElse { "logcat unavailable: ${it.message}" }
 
     private fun mark(line: String) {
