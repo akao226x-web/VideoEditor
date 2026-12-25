@@ -54,6 +54,11 @@ class Exporter(private val context: Context, private val project: Project, short
     private val size = project.canvasSize(shortSide)
     private val width = size.first
     private val height = size.second
+
+    // One black and one white sheet per export, shared by every transition. Creating them per clip used
+    // about 7 MB per transition at 720p and was never freed until the export ended.
+    private val blackSheet: Bitmap by lazy { Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { it.eraseColor(android.graphics.Color.BLACK) } }
+    private val whiteSheet: Bitmap by lazy { Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { it.eraseColor(android.graphics.Color.WHITE) } }
     val frameSize: Pair<Int, Int> get() = size
     private val retrievers = HashMap<Long, MediaMetadataRetriever>()
     private val textPictures = HashMap<Pair<Long, String>, Bitmap>()
@@ -145,6 +150,7 @@ class Exporter(private val context: Context, private val project: Project, short
         val file = File(context.cacheDir, "black.png")
         val black = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLACK) }
         file.outputStream().use { black.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        black.recycle()
         val item = MediaItem.Builder().setUri(Uri.fromFile(file)).setImageDurationMs(length).build()
         val effects = mutableListOf<Effect>(
             Presentation.createForWidthAndHeight(width, height, Presentation.LAYOUT_SCALE_TO_FIT)
@@ -276,8 +282,6 @@ class Exporter(private val context: Context, private val project: Project, short
     /** The black or white sheet of the cuts that dip to a colour. */
     private fun lookCover(clip: Clip): BitmapOverlay {
         val hidden = StaticOverlaySettings.Builder().setAlphaScale(0f).build()
-        val black = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { it.eraseColor(android.graphics.Color.BLACK) }
-        val white = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { it.eraseColor(android.graphics.Color.WHITE) }
         return object : BitmapOverlay() {
             private var firstUs = C.TIME_UNSET
 
@@ -288,7 +292,7 @@ class Exporter(private val context: Context, private val project: Project, short
             }
 
             override fun getBitmap(presentationTimeUs: Long): Bitmap =
-                if (look(presentationTimeUs)?.coverWhite == true) white else black
+                if (look(presentationTimeUs)?.coverWhite == true) whiteSheet else blackSheet
 
             override fun getOverlaySettings(presentationTimeUs: Long): OverlaySettings {
                 val look = look(presentationTimeUs) ?: return hidden

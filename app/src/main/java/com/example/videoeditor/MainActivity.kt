@@ -3746,11 +3746,19 @@ class MainActivity : AppCompatActivity() {
                 }
                 val file = java.io.File(filesDir, "freeze_${newId()}.jpg")
                 file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it) }
-                Triple(Uri.fromFile(file), bitmap.width, bitmap.height)
+                val w = bitmap.width
+                val h = bitmap.height
+                bitmap.recycle()
+                Triple(Uri.fromFile(file), w, h)
             }
             runOnUiThread {
                 loading.visibility = View.GONE
                 result.fold({ (uri, w, h) ->
+                    // The frame was taken in the background: the clip must still be the same piece, or the cut is dropped
+                    val live = project.clips.indexOfFirst { it.uri == clip.uri && it.startMs == clip.startMs && it.endMs == clip.endMs }
+                    if (live < 0) return@fold warn("کلیپ در این مدت تغییر کرد؛ دوباره فریم را بگیر")
+                    val index = live
+                    val clip = project.clips[live]
                     val still = Clip(
                         uri, 600_000, w, h, 0, 2000, rotation = clip.rotation, photo = true,
                         adjust = clip.adjust, base = clip.base.copy(timeMs = 0)
