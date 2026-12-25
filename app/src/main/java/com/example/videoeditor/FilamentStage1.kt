@@ -56,7 +56,7 @@ fragment {
     /** Builds the Stage 1 scene into [scene] and returns the handles to keep. [trace] receives progress markers. */
     fun build(engine: Engine, scene: Scene, trace: (String) -> Unit = {}): Stage1Scene {
         trace("START Stage1: material")
-        val material = compileMaterial(engine)
+        val material = compileMaterial(engine, trace)
 
         trace("START Stage1: geometry and instances")
         val floor = Piece(
@@ -133,17 +133,34 @@ fragment {
         mi.setParameter("metallic", metallic)
     }
 
-    private fun compileMaterial(engine: Engine): Material {
+    /**
+     * Compiles the Stage 1 material. filamat does not report why a source is rejected, so several
+     * build settings are tried in turn; each result is written to [trace], and the first valid one is used.
+     */
+    private fun compileMaterial(engine: Engine, trace: (String) -> Unit): Material {
         MaterialBuilder.init()
         try {
-            val pkg = MaterialBuilder()
-                .platform(MaterialBuilder.Platform.MOBILE)
-                .targetApi(MaterialBuilder.TargetApi.OPENGL)
-                .material(MATERIAL_SOURCE)
-                .build()
-            check(pkg.isValid) { "material did not compile" }
-            val buf = pkg.buffer
-            return Material.Builder().payload(buf, buf.remaining()).build(engine)
+            val attempts: List<Pair<String, (MaterialBuilder) -> MaterialBuilder>> = listOf(
+                "defaults" to { b -> b },
+                "mobile-opengl" to { b ->
+                    b.platform(MaterialBuilder.Platform.MOBILE).targetApi(MaterialBuilder.TargetApi.OPENGL)
+                },
+                "mobile-all-apis" to { b ->
+                    b.platform(MaterialBuilder.Platform.MOBILE).targetApi(MaterialBuilder.TargetApi.ALL)
+                },
+                "desktop-opengl" to { b ->
+                    b.platform(MaterialBuilder.Platform.DESKTOP).targetApi(MaterialBuilder.TargetApi.OPENGL)
+                }
+            )
+            for ((name, configure) in attempts) {
+                val pkg = configure(MaterialBuilder()).material(MATERIAL_SOURCE).build()
+                trace("filamat attempt $name: valid=${pkg.isValid}")
+                if (pkg.isValid) {
+                    val buf = pkg.buffer
+                    return Material.Builder().payload(buf, buf.remaining()).build(engine)
+                }
+            }
+            throw IllegalStateException("filamat rejected the Stage 1 material with every setting tried")
         } finally {
             MaterialBuilder.shutdown()
         }
