@@ -14,6 +14,7 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import com.google.android.filament.Camera
 import com.google.android.filament.Engine
+import com.google.android.filament.Filament
 import com.google.android.filament.Renderer
 import com.google.android.filament.Scene
 import com.google.android.filament.SwapChain
@@ -155,6 +156,9 @@ class FilamentProbeActivity : AppCompatActivity() {
 
     /** Creates the engine and the Stage 1 scene. Each native call is a traced step; a failure is rethrown. */
     private fun initFilament() {
+        // Filament.init() loads libfilament-jni. Engine does not do this itself, so without it
+        // Engine.create() fails with UnsatisfiedLinkError (nCreateBuilder not found).
+        step("Filament.init") { Filament.init() }
         val e = step("Engine.create") { Engine.create() }
         engine = e
         val r = step("Engine.createRenderer") { e.createRenderer() }
