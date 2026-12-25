@@ -1561,7 +1561,7 @@ class PhotoEditorActivity : AppCompatActivity() {
     private val modelPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null && modelCode.isNotEmpty()) {
             val ok = OcrLanguages.importFile(this, modelCode, uri)
-            Notice.show(this, if (ok) "زبان نصب شد" else "فایل زبان درست نبود", error = !ok)
+            Notice.show(this, if (ok) "زبان نصب شد" else "فایل زبان درست نبود", if (ok) Notice.Kind.SUCCESS else Notice.Kind.ERROR)
             modelDone?.invoke()
         }
     }
@@ -1878,7 +1878,7 @@ class PhotoEditorActivity : AppCompatActivity() {
                             }, { cancelled || !dialog.isShowing })
                             runOnUiThread {
                                 downloading = ""
-                                if (!ok && !cancelled) Notice.show(this, "دانلود انجام نشد؛ اینترنت رو بررسی کن یا فایل رو وارد کن.", error = true)
+                                if (!ok && !cancelled) Notice.show(this, "دانلود انجام نشد؛ اینترنت رو بررسی کن یا فایل رو وارد کن.", Notice.Kind.ERROR)
                                 OcrEngine.releaseInBackground()
                                 if (dialog.isShowing) fill()
                                 changed()

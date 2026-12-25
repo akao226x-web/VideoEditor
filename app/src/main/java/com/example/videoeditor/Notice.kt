@@ -14,16 +14,18 @@ import android.widget.TextView
 /**
  * A short message drawn inside the app's own screen, under the top edge. It fades in and out by itself,
  * never blocks touches, shows at most one at a time, and skips a repeat of the same text within 3 seconds.
- * Errors use the app's red; other messages use its dark surface colour.
+ * Success uses violet, a warning uses the dark surface with a lilac border, and an error uses red.
  */
 object Notice {
+    enum class Kind { SUCCESS, WARNING, ERROR }
+
     private const val TAG = "creative_notice"
     private var lastText = ""
     private var lastAt = 0L
 
-    fun show(activity: Activity, text: String, error: Boolean = false) {
+    fun show(activity: Activity, text: String, kind: Kind = Kind.WARNING) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            activity.runOnUiThread { show(activity, text, error) }
+            activity.runOnUiThread { show(activity, text, kind) }
             return
         }
         if (activity.isFinishing || activity.isDestroyed) return
@@ -46,7 +48,12 @@ object Notice {
             setPadding(dp(18), dp(10), dp(18), dp(10))
             background = GradientDrawable().apply {
                 cornerRadius = dp(18).toFloat()
-                setColor(if (error) 0xF0FF3B5C.toInt() else 0xF01C1428.toInt())
+                setColor(when (kind) {
+                    Kind.SUCCESS -> 0xF08E5CFF.toInt()   // violet: done
+                    Kind.WARNING -> 0xF01C1428.toInt()   // dark surface: blocked or needs a step
+                    Kind.ERROR -> 0xF0FF3B5C.toInt()     // red: failed
+                })
+                if (kind == Kind.WARNING) setStroke(dp(1), 0xFFC9A6FF.toInt())
             }
             isClickable = false
             isFocusable = false
@@ -59,6 +66,6 @@ object Notice {
         view.animate().alpha(1f).setDuration(150).start()
         view.postDelayed({
             view.animate().alpha(0f).setDuration(200).withEndAction { (view.parent as? ViewGroup)?.removeView(view) }.start()
-        }, if (error) 4200L else 2400L)
+        }, if (kind == Kind.ERROR) 4200L else 2400L)
     }
 }

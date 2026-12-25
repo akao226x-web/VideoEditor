@@ -260,7 +260,7 @@ class MainActivity : AppCompatActivity() {
         registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
             if (uri != null) {
                 val copy = Media.import(this, uri)
-                if (copy == null) toast("عکس خوانده نشد")
+                if (copy == null) fail("عکس خوانده نشد")
                 else {
                     editChroma { (it ?: Chroma()).copy(background = copy) }
                     chromaPanel(false)
@@ -363,7 +363,7 @@ class MainActivity : AppCompatActivity() {
         player.setPreloadConfiguration(ExoPlayer.PreloadConfiguration(4_000_000L))
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                toast("پخش این ویدیو ممکن نیست: ${error.errorCodeName}")
+                fail("پخش این ویدیو ممکن نیست: ${error.errorCodeName}")
             }
         })
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -645,7 +645,6 @@ class MainActivity : AppCompatActivity() {
                 project = project.copy(clips = moved)
                 refresh()
                 seek(project.startOf(place))
-                toast("جای تکه عوض شد")
             }
 
             override fun onEditEnd() = refresh()
@@ -927,7 +926,7 @@ class MainActivity : AppCompatActivity() {
             setShadowLayer(dp(14).toFloat(), 0f, 0f, 0xAA8E5CFF.toInt())
             setPadding(0, dp(4), 0, dp(14))
         })
-        val soon = { toast("این بخش به زودی اضافه می‌شود") }
+        val soon = { warn("این بخش به زودی اضافه می‌شود") }
         // Top: a wide video button (two buttons wide) and the photo button beside it
         val top = LinearLayout(this)
         val video = LinearLayout(this).apply {
@@ -1329,7 +1328,7 @@ class MainActivity : AppCompatActivity() {
     private fun openProject(id: String, wide: Boolean = false) {
         val loaded = Store.loadById(this, id)
         if (loaded == null) {
-            Notice.show(this, "این پروژه باز نشد؛ اطلاعات ذخیره‌شده‌اش خوانده نمی‌شود.", error = true)
+            Notice.show(this, "این پروژه باز نشد؛ اطلاعات ذخیره‌شده‌اش خوانده نمی‌شود.", Notice.Kind.ERROR)
             return
         }
         Store.open(this, id)
@@ -1854,7 +1853,7 @@ class MainActivity : AppCompatActivity() {
     private fun layerPanel(fresh: Boolean = true) {
         if (fresh) {
             pause()
-            if (targets().isEmpty()) return toast("اول یک لایه را انتخاب کن")
+            if (targets().isEmpty()) return warn("اول یک لایه را انتخاب کن")
             closePanel()
             remember()
         }
@@ -1922,10 +1921,10 @@ class MainActivity : AppCompatActivity() {
             )
             line(
                 button("🔗 گروه کردن") {
-                    if (items.size < 2) return@button toast("برای گروه، اول چند لایه را با «انتخاب چندتایی» انتخاب کن")
+                    if (items.size < 2) return@button warn("برای گروه، اول چند لایه را با «انتخاب چندتایی» انتخاب کن")
                     val group = newId()
                     editMeta { it.copy(group = group) }
-                    toast("گروه ساخته شد، با هم جابه‌جا می‌شوند")
+                    ok("گروه ساخته شد، با هم جابه‌جا می‌شوند")
                     layerPanel(false)
                 },
                 button("جدا کردن گروه") {
@@ -1975,7 +1974,6 @@ class MainActivity : AppCompatActivity() {
         val added = now.add(kind)
         if (!added) now.remove(kind)
         getSharedPreferences("favorites", MODE_PRIVATE).edit().putStringSet("fx", now.map { it.toString() }.toSet()).apply()
-        toast(if (added) "به علاقه‌مندی‌ها اضافه شد" else "از علاقه‌مندی‌ها برداشته شد")
     }
 
     /** A one-line box for typing a search; change gets the text every time it changes. */
@@ -2048,7 +2046,6 @@ class MainActivity : AppCompatActivity() {
     private fun toggleTimelineSize() {
         timelineExpanded = !timelineExpanded
         if (panelScroll.visibility != View.VISIBLE) setTimelineHeight(idleTimelineHeight())
-        toast(if (timelineExpanded) "تایم‌لاین باز شد" else "تایم‌لاین جمع شد")
     }
 
     /** The timeline is shorter while a panel is open, which leaves more room for the video. */
@@ -2221,7 +2218,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun fxPanel(id: Long) {
         val fx = project.find(id) as? Fx ?: return
-        if (fx.meta.locked) return toast("این لایه قفل است")
+        if (fx.meta.locked) return warn("این لایه قفل است")
         pause()
         closePanel()
         if (!fx.visibleAt(positionMs)) seek(fx.atMs)
@@ -2360,7 +2357,7 @@ class MainActivity : AppCompatActivity() {
     /** Volume of whatever is selected: a song, an overlay video, or else the current video piece. */
     private fun lockedItem(item: Timed?): Boolean {
         if (item?.meta?.locked != true) return false
-        toast("این لایه قفل است")
+        warn("این لایه قفل است")
         return true
     }
 
@@ -2440,19 +2437,19 @@ class MainActivity : AppCompatActivity() {
 
     private fun detectBeats(id: Long) {
         val sound = project.find(id) as? Sound ?: return
-        toast("در حال تحلیل ضرب‌آهنگ…")
+        warn("در حال تحلیل ضرب‌آهنگ…")
         Thread {
             val found = runCatching { Beats.detect(Media.envelope(this, sound.uri, 20), 20) }.getOrNull()
             runOnUiThread {
                 val now = project.find(id) as? Sound
                 if (found == null || now == null) {
-                    toast("آهنگ تحلیل نشد")
+                    fail("آهنگ تحلیل نشد")
                 } else {
                     remember()
                     project = project.replace(now.copy(beats = found))
                     timeline.project = project
                     Store.save(this, project)
-                    toast(if (found.isEmpty()) "ضربی پیدا نشد" else "${found.size} ضرب پیدا شد")
+                    ok(if (found.isEmpty()) "ضربی پیدا نشد" else "${found.size} ضرب پیدا شد")
                     volumePanel()
                 }
             }
@@ -2464,7 +2461,7 @@ class MainActivity : AppCompatActivity() {
         val sound = project.find(id) as? Sound ?: return
         val times = sound.beats.map { sound.atMs + it - sound.fromMs }.filter { it in sound.atMs..sound.endMs }
         val target = if (forward) times.firstOrNull { it > positionMs + 20 } else times.lastOrNull { it < positionMs - 20 }
-        if (target == null) toast("ضرب دیگری نیست") else seek(target)
+        if (target == null) warn("ضرب دیگری نیست") else seek(target)
     }
 
     private fun speedPanel() {
@@ -2483,7 +2480,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun toggleItemKeyframe(item: Timed) {
         if (lockedItem(item)) return
-        if (!item.visibleAt(positionMs)) return toast("خط سفید باید روی نوار انتخاب‌شده باشد")
+        if (!item.visibleAt(positionMs)) return warn("خط سفید باید روی نوار انتخاب‌شده باشد")
         val local = item.localTime(positionMs)
         val existing = item.keys.firstOrNull { abs(it.timeMs - local) <= 150 }
         if (existing != null) {
@@ -2504,7 +2501,6 @@ class MainActivity : AppCompatActivity() {
             (project.find(item.id) as? Overlay)?.takeIf { it.hasSound }?.let {
                 project = project.replace(it.withVolumeKey(it.volumeAt(positionMs), positionMs))
             }
-            toast("کی‌فریم اضافه شد")
         }
         updatePreview()
         Store.save(this, project)
@@ -2588,7 +2584,6 @@ class MainActivity : AppCompatActivity() {
         closePanel()
         updatePreview()
         Store.save(this, project)
-        toast("کی‌فریم حذف شد")
     }
 
     private fun savedCurves(): List<Pair<String, Ease>> = runCatching {
@@ -2688,11 +2683,11 @@ class MainActivity : AppCompatActivity() {
         if (item != null) {
             keys = item.keys
             time = item.localTime(positionMs)
-            if (!item.visibleAt(positionMs)) return toast("خط سفید باید روی نوار انتخاب‌شده باشد")
+            if (!item.visibleAt(positionMs)) return warn("خط سفید باید روی نوار انتخاب‌شده باشد")
             keyOwner = item.id
             keyIndex = 0
         } else {
-            if (project.clips.isEmpty() || positionMs >= project.videoMs) return toast("خط سفید باید روی ویدیو باشد")
+            if (project.clips.isEmpty() || positionMs >= project.videoMs) return warn("خط سفید باید روی ویدیو باشد")
             val index = project.indexAt(positionMs)
             keys = project.clips[index].keyframes
             time = sourceTime(index)
@@ -2700,7 +2695,7 @@ class MainActivity : AppCompatActivity() {
             keyIndex = index
         }
         val start = keys.indexOfLast { it.timeMs <= time + 20 }
-        if (start < 0 || start >= keys.size - 1) return toast("خط سفید باید بین دو کی‌فریم باشد")
+        if (start < 0 || start >= keys.size - 1) return warn("خط سفید باید بین دو کی‌فریم باشد")
         val from = keys[start]
         val to = keys[start + 1]
         keyTime = from.timeMs
@@ -2768,7 +2763,7 @@ class MainActivity : AppCompatActivity() {
     private fun toggleKeyframe() {
         selected?.let { project.find(it) }?.let { return toggleItemKeyframe(it) }
         val index = currentIndex() ?: return
-        if (positionMs >= project.videoMs) return toast("خط سفید باید روی ویدیو باشد")
+        if (positionMs >= project.videoMs) return warn("خط سفید باید روی ویدیو باشد")
         val clip = project.clips[index]
         val time = sourceTime(index)
         val existing = clip.keyframes.firstOrNull { abs(it.timeMs - time) <= 150 }
@@ -2786,7 +2781,6 @@ class MainActivity : AppCompatActivity() {
                 index,
                 clip.copy(keyframes = clip.keyframes.withKey(new)).withVolumeKey(clip.volumeAt(time), time)
             )
-            toast("کی‌فریم اضافه شد")
         }
         timeline.project = project
         updatePreview()
@@ -3055,7 +3049,6 @@ class MainActivity : AppCompatActivity() {
                 }
                 if (ids[i] != 0) card.setOnLongClickListener {
                     toggleFavoriteCut(ids[i])
-                    toast(if (ids[i] in favoriteCuts()) "به علاقه‌مندی‌ها اضافه شد" else "از علاقه‌مندی‌ها برداشته شد")
                     if (cutCategory == "⭐") showTransitions()
                     true
                 }
@@ -3091,7 +3084,7 @@ class MainActivity : AppCompatActivity() {
     /** With no id a new text is added. */
     private fun textDialog(id: Long?) {
         val old = project.texts.find { it.id == id }
-        if (old?.meta?.locked == true) return toast("این لایه قفل است")
+        if (old?.meta?.locked == true) return warn("این لایه قفل است")
         val input = EditText(this).apply {
             setText(old?.content.orEmpty())
             hint = "متن را اینجا بنویس"
@@ -3186,7 +3179,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun textPanel(id: Long) {
         val layer = project.texts.find { it.id == id } ?: return
-        if (layer.meta.locked) return toast("این لایه قفل است")
+        if (layer.meta.locked) return warn("این لایه قفل است")
         pause()
         // The text must be on screen while it is edited
         if (!layer.visibleAt(positionMs)) seek(layer.atMs)
@@ -3587,7 +3580,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun currentIndex(): Int? {
         if (project.clips.isEmpty()) {
-            toast("اول یک ویدیو اضافه کن")
+            warn("اول یک ویدیو اضافه کن")
             return null
         }
         return project.indexAt(positionMs)
@@ -3629,7 +3622,7 @@ class MainActivity : AppCompatActivity() {
     private fun moveVideoLane() {
         val item = selected?.let { project.find(it) }
         if (item is Overlay) {
-            if (!item.isVideo) return toast("فقط ویدیو به نوار اصلی می‌رود، عکس نمی‌رود")
+            if (!item.isVideo) return warn("فقط ویدیو به نوار اصلی می‌رود، عکس نمی‌رود")
             if (lockedItem(item)) return
             return overlayToMain(item)
         }
@@ -3639,7 +3632,7 @@ class MainActivity : AppCompatActivity() {
     private fun clipToOverlay() {
         val index = currentIndex() ?: return
         val clip = project.clips[index]
-        if (project.clips.size < 2) return toast("حداقل یک ویدیو باید روی نوار اصلی بماند")
+        if (project.clips.size < 2) return warn("حداقل یک ویدیو باید روی نوار اصلی بماند")
         val turned = clip.rotation % 180 != 0
         val width = if (turned) clip.height else clip.width
         val height = if (turned) clip.width else clip.height
@@ -3657,7 +3650,7 @@ class MainActivity : AppCompatActivity() {
         )
         change(project.copy(clips = project.clips.filterIndexed { i, _ -> i != index }, overlays = project.overlays + overlay))
         select(overlay.id, jump = false)
-        toast("به لایه‌ی پایین رفت؛ برای برگرداندن، انتخابش کن و دوباره «انتقال» را بزن")
+        ok("به لایه‌ی پایین رفت؛ برای برگرداندن، انتخابش کن و دوباره «انتقال» را بزن")
     }
 
     private fun overlayToMain(overlay: Overlay) {
@@ -3692,15 +3685,14 @@ class MainActivity : AppCompatActivity() {
         select(null)
         change(project.remove(overlay.id).copy(clips = project.clips.toMutableList().also { it.add(at, clip) }))
         seek(project.startOf(at))
-        toast("به نوار اصلی برگشت")
     }
 
     private fun split() {
         val item = selected?.let { project.find(it) }
         if (item != null) {
-            if (item.meta.locked) return toast("این لایه قفل است")
+            if (item.meta.locked) return warn("این لایه قفل است")
             if (positionMs - item.atMs < 200 || item.endMs - positionMs < 200) {
-                return toast("خط سفید را به وسط نوار انتخاب‌شده ببر")
+                return warn("خط سفید را به وسط نوار انتخاب‌شده ببر")
             }
             val first = item.retimed(item.atMs, positionMs, item.fromMs)
             val second = item.retimed(positionMs, item.endMs, item.localTime(positionMs), newId())
@@ -3712,7 +3704,7 @@ class MainActivity : AppCompatActivity() {
         val clip = project.clips[index]
         val at = sourceTime(index)
         if (positionMs >= project.videoMs || at - clip.startMs < 200 || clip.endMs - at < 200) {
-            return toast("خط سفید را به وسط تکه ببر، یا آهنگ را انتخاب کن")
+            return warn("خط سفید را به وسط تکه ببر، یا آهنگ را انتخاب کن")
         }
         val clips = project.clips.toMutableList()
         clips[index] = clip.copy(endMs = at)
@@ -3722,24 +3714,24 @@ class MainActivity : AppCompatActivity() {
 
     /** The sound of the video piece under the white line becomes a song bar; the piece itself goes quiet. */
     private fun videoToSound() {
-        val index = currentIndex() ?: return toast("اول یک ویدیو اضافه کن")
+        val index = currentIndex() ?: return warn("اول یک ویدیو اضافه کن")
         val clip = project.clips[index]
-        if (clip.photo) return toast("عکس صدا ندارد")
-        if (clip.volume <= 0f && clip.volumeKeys.isEmpty()) return toast("صدای این تکه قبلاً جدا شده")
+        if (clip.photo) return warn("عکس صدا ندارد")
+        if (clip.volume <= 0f && clip.volumeKeys.isEmpty()) return warn("صدای این تکه قبلاً جدا شده")
         val at = project.startOf(index)
         val sound = Sound(newId(), clip.uri, clip.sourceDurationMs, at, at + clip.lengthMs, clip.startMs, clip.volume)
         val clips = project.clips.toMutableList()
         clips[index] = clip.copy(volume = 0f, volumeKeys = emptyList())
         change(project.copy(clips = clips).add(sound))
         select(sound.id)
-        toast(if (clip.speed != 1f) "صدا جدا شد (با سرعت عادی پخش می‌شود)" else "صدا جدا شد و روی نوار آهنگ آمد")
+        ok(if (clip.speed != 1f) "صدا جدا شد (با سرعت عادی پخش می‌شود)" else "صدا جدا شد و روی نوار آهنگ آمد")
     }
 
     /** Stops the picture of the video piece for 2 seconds: the frame under the white line becomes a picture in between. */
     private fun freezeFrame() {
-        val index = currentIndex() ?: return toast("اول یک ویدیو اضافه کن")
+        val index = currentIndex() ?: return warn("اول یک ویدیو اضافه کن")
         val clip = project.clips[index]
-        if (clip.photo || positionMs >= project.videoMs) return toast("خط سفید را روی یک ویدیو ببر")
+        if (clip.photo || positionMs >= project.videoMs) return warn("خط سفید را روی یک ویدیو ببر")
         val at = sourceTime(index)
         pause()
         loading.visibility = View.VISIBLE
@@ -3778,8 +3770,8 @@ class MainActivity : AppCompatActivity() {
                         start + clips.take(place).sumOf { it.lengthMs } - clips.take(index).sumOf { it.lengthMs }
                     }
                     change(project.copy(clips = clips))
-                    toast("فریم ثابت شد. لبه‌ها را بکش تا مدتش تغییر کند")
-                }, { toast("فریم گرفته نشد") })
+                    ok("فریم ثابت شد. لبه‌ها را بکش تا مدتش تغییر کند")
+                }, { fail("فریم گرفته نشد") })
             }
         }
     }
@@ -3787,7 +3779,7 @@ class MainActivity : AppCompatActivity() {
     /** Copies the chosen text, picture, video, song or effect to the white line. */
     private fun copyItem() {
         val items = targets()
-        if (items.isEmpty()) return toast("اول یک متن، آهنگ، افکت، عکس یا ویدیو را انتخاب کن")
+        if (items.isEmpty()) return warn("اول یک متن، آهنگ، افکت، عکس یا ویدیو را انتخاب کن")
         val first = items.minOf { it.atMs }
         val groups = HashMap<Long, Long>()
         var next = project
@@ -3803,18 +3795,18 @@ class MainActivity : AppCompatActivity() {
         change(next)
         clearMulti()
         select(last?.id, jump = false)
-        toast(if (items.size == 1) "کپی شد، روی خط سفید گذاشته شد" else "${items.size} لایه کپی شد")
+        ok(if (items.size == 1) "کپی شد، روی خط سفید گذاشته شد" else "${items.size} لایه کپی شد")
     }
 
     private fun delete() {
         val items = targets()
         if (items.isNotEmpty()) {
             val removable = items.filter { !it.meta.locked }
-            if (removable.isEmpty()) return toast("این لایه قفل است")
+            if (removable.isEmpty()) return warn("این لایه قفل است")
             select(null)
             clearMulti()
             change(removable.fold(project) { p, item -> p.remove(item.id) })
-            if (removable.size < items.size) toast("لایه‌های قفل‌شده حذف نشدند")
+            if (removable.size < items.size) warn("لایه‌های قفل‌شده حذف نشدند")
             return
         }
         val index = currentIndex() ?: return
@@ -3822,7 +3814,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun undo() {
-        val previous = history.removeLastOrNull() ?: return toast("چیزی برای برگشت نیست")
+        val previous = history.removeLastOrNull() ?: return warn("چیزی برای برگشت نیست")
         future.addLast(project)
         project = previous
         select(null)
@@ -3830,7 +3822,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun redo() {
-        val next = future.removeLastOrNull() ?: return toast("چیزی برای جلو رفتن نیست")
+        val next = future.removeLastOrNull() ?: return warn("چیزی برای جلو رفتن نیست")
         history.addLast(project)
         project = next
         select(null)
@@ -3860,7 +3852,7 @@ class MainActivity : AppCompatActivity() {
             runCatching { retriever.release() }
             runOnUiThread {
                 loading.visibility = View.GONE
-                result.fold(add) { toast("وارد نشد. نوع فایل و حافظه‌ی گوشی را بررسی کن") }
+                result.fold(add) { fail("وارد نشد. نوع فایل و حافظه‌ی گوشی را بررسی کن") }
             }
         }
     }
@@ -3943,10 +3935,10 @@ class MainActivity : AppCompatActivity() {
     private fun adjustPanel(first: Boolean = true) {
         if (first) {
             val picked = selected?.let { project.find(it) }
-            if (picked != null && picked !is Overlay) return toast("یک ویدیو یا عکس را انتخاب کن")
+            if (picked != null && picked !is Overlay) return warn("یک ویدیو یا عکس را انتخاب کن")
             if (lockedItem(picked)) return
             adjustTarget = (picked as? Overlay)?.id
-            if (adjustTarget == null && currentIndex() == null) return toast("اول یک ویدیو اضافه کن")
+            if (adjustTarget == null && currentIndex() == null) return warn("اول یک ویدیو اضافه کن")
             remember()
         }
         val now = currentAdjust()
@@ -4049,10 +4041,10 @@ class MainActivity : AppCompatActivity() {
     private fun chromaPanel(first: Boolean = true) {
         if (first) {
             val picked = selected?.let { project.find(it) }
-            if (picked != null && picked !is Overlay) return toast("یک ویدیو یا عکس را انتخاب کن")
+            if (picked != null && picked !is Overlay) return warn("یک ویدیو یا عکس را انتخاب کن")
             if (lockedItem(picked)) return
             chromaTarget = (picked as? Overlay)?.id
-            if (chromaTarget == null && currentIndex() == null) return toast("اول یک ویدیو اضافه کن")
+            if (chromaTarget == null && currentIndex() == null) return warn("اول یک ویدیو اضافه کن")
             remember()
             if (currentChroma() == null) editChroma { Chroma() }
         }
@@ -4602,7 +4594,7 @@ class MainActivity : AppCompatActivity() {
     /** mode 1: tap a subject. mode 2: draw a line round the subject that stays. */
     private fun enterPick(mode: Int) {
         if (currentIndex() == null) return
-        if (positionMs >= project.videoMs) return toast("خط سفید باید روی ویدیو باشد")
+        if (positionMs >= project.videoMs) return warn("خط سفید باید روی ویدیو باشد")
         pause()
         closePanel()
         select(null)
@@ -4634,7 +4626,7 @@ class MainActivity : AppCompatActivity() {
         val index = currentIndex() ?: return
         val clip = project.clips[index]
         val src = sourceTime(index)
-        if (clip.endMs - src < 300 && pickMode == 1) return toast("تا آخر این تکه جا نمانده")
+        if (clip.endMs - src < 300 && pickMode == 1) return warn("تا آخر این تکه جا نمانده")
         val key = clip.transformAt(src)
         val (w, h) = project.canvasSize()
         if (pickMode == 1) {
@@ -4672,9 +4664,9 @@ class MainActivity : AppCompatActivity() {
                             cutout = Cutout(outline.flatMap { p -> listOf(p.first, p.second) }, colour0, emptyList(), id, range.first, range.second)
                         )
                     }))
-                    toast("پس‌زمینه حذف شد")
+                    ok("پس‌زمینه حذف شد")
                 } else {
-                    toast("آدمی داخل خط پیدا نشد؛ همان خط دنبال می‌شود")
+                    warn("آدمی داخل خط پیدا نشد؛ همان خط دنبال می‌شود")
                     followLine(clip, index, src, key, w, h, outline)
                 }
             }
@@ -4699,7 +4691,7 @@ class MainActivity : AppCompatActivity() {
                 exitPick()
                 Segmenter.remove(this, clip.cutout?.maskId)
                 change(project.copy(clips = project.clips.toMutableList().also { it[index] = clip.copy(cutout = shape) }))
-                toast("پس‌زمینه حذف شد")
+                ok("پس‌زمینه حذف شد")
             }
         }
     }
@@ -4760,7 +4752,7 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 dialog.dismiss()
                 if (cancelled) return@runOnUiThread
-                if (points.size < 2) toast("سوژه پیدا نشد") else done(points)
+                if (points.size < 2) warn("سوژه پیدا نشد") else done(points)
             }
         }
     }
@@ -4884,7 +4876,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun togglePlay() {
         if (playing) return pause()
-        if (project.clips.isEmpty()) return toast("اول یک ویدیو اضافه کن")
+        if (project.clips.isEmpty()) return warn("اول یک ویدیو اضافه کن")
         if (!cameraEditing) {
             closePanel()
             select(null)
@@ -5344,7 +5336,7 @@ class MainActivity : AppCompatActivity() {
         pause()
         closePanel()
         select(null)
-        if (project.clips.isEmpty()) return toast("اول یک ویدیو اضافه کن")
+        if (project.clips.isEmpty()) return warn("اول یک ویدیو اضافه کن")
         qualityDialog { shortSide, quality, fps -> runExport(shortSide, quality, fps) }
     }
 
@@ -5467,7 +5459,7 @@ class MainActivity : AppCompatActivity() {
         transformer = running
         runCatching { running.start(job.composition(), output.absolutePath) }.onFailure {
             finishExport()
-            toast("خروجی شروع نشد: ${it.message}")
+            fail("خروجی شروع نشد: ${it.message}")
             return
         }
         trackProgress()
@@ -5515,7 +5507,7 @@ class MainActivity : AppCompatActivity() {
             file.delete()
             runOnUiThread {
                 finishExport()
-                toast(if (saved) "ذخیره شد: Movies/VideoEditor" else "ذخیره ناموفق بود")
+                if (saved) ok("ذخیره شد: Movies/VideoEditor") else fail("ذخیره ناموفق بود")
             }
         }
     }
@@ -5532,7 +5524,10 @@ class MainActivity : AppCompatActivity() {
 
     /** Nothing is written over the screen any more. */
     @Suppress("UNUSED_PARAMETER")
-    private fun toast(message: String) {}
+    // In-app notices (see Notice.kt): success, warning and error use their own look. Not Toasts.
+    private fun ok(message: String) = Notice.show(this, message, Notice.Kind.SUCCESS)
+    private fun warn(message: String) = Notice.show(this, message, Notice.Kind.WARNING)
+    private fun fail(message: String) = Notice.show(this, message, Notice.Kind.ERROR)
 
     override fun onStart() {
         super.onStart()

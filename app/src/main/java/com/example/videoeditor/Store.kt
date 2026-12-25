@@ -34,10 +34,19 @@ object Store {
 
     fun list(context: Context): List<ProjectInfo> {
         migrate(context)
-        val array = runCatching { JSONArray(prefs(context).getString("index", "[]")) }.getOrDefault(JSONArray())
-        return (0 until array.length()).map {
-            val o = array.getJSONObject(it)
-            ProjectInfo(o.getString("id"), o.getString("name"), o.getLong("modified"), o.optString("category", ""))
+        val p = prefs(context)
+        val raw = p.getString("index", "[]") ?: "[]"
+        val array = runCatching { JSONArray(raw) }.getOrNull()
+        if (array == null) {
+            // A damaged list is kept, so the next save of the list cannot erase the way back to the projects
+            if (!p.contains("index_unreadable_backup")) p.edit().putString("index_unreadable_backup", raw).apply()
+            return emptyList()
+        }
+        return (0 until array.length()).mapNotNull {
+            runCatching {
+                val o = array.getJSONObject(it)
+                ProjectInfo(o.getString("id"), o.getString("name"), o.getLong("modified"), o.optString("category", ""))
+            }.getOrNull()
         }.sortedByDescending { it.modified }
     }
 
@@ -240,8 +249,6 @@ object Store {
         Chroma(it.getInt("color"), it.optDouble("tol", 0.4).toFloat(), it.optDouble("soft", 0.3).toFloat(),
             it.optString("bg").takeIf { s -> s.isNotEmpty() }?.let { s -> Uri.parse(s) })
     }
-
-    private fun parse(text: String): Project = parseOrNull(text) ?: Project()
 
     /** Null when the text is not a readable project, so callers can tell corruption from an empty project. */
     private fun parseOrNull(text: String): Project? = runCatching {

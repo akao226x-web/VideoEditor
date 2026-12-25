@@ -107,6 +107,13 @@ object OcrEngine {
     private var apiLanguages = ""
     private var onProgress: ((Int) -> Unit)? = null
 
+    // Guards only stop() and recycle(). cancel() runs on the UI thread while recognition holds the object lock,
+    // so it must not touch a native handle that release() may be freeing at the same moment.
+    private val stopLock = Any()
+
+    /** The engine that is reading right now; set only while the object lock is held by the reading. */
+    @Volatile private var running: TessBaseAPI? = null
+
     /** How big a picture may be for recognition: smaller on phones with little memory, so they do not stall. */
     fun maxSide(context: Context): Int {
         val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
@@ -119,7 +126,7 @@ object OcrEngine {
 
     /** Stops the reading that is going on; the call that is waiting for it ends early. */
     fun cancel() {
-        api?.stop()
+        synchronized(stopLock) { running?.stop() }
     }
 
     /** Frees the native memory on a worker thread, because release waits for a running recognition. */
@@ -130,8 +137,15 @@ object OcrEngine {
     /** Frees the native memory; called only from a worker thread. */
     @Synchronized
     fun release() {
-        api?.recycle()
-        api = null
+        disposeApi()
+        onProgress = null
+    }
+
+    private fun disposeApi() {
+        synchronized(stopLock) {
+            api?.recycle()
+            api = null
+        }
         apiLanguages = ""
     }
 
@@ -139,8 +153,7 @@ object OcrEngine {
     private fun engine(context: Context, languages: List<String>): TessBaseAPI? {
         val key = languages.sorted().joinToString("+")
         if (api != null && apiLanguages == key) return api
-        api?.recycle()
-        api = null
+        disposeApi()
         val created = TessBaseAPI { values -> onProgress?.invoke(values.percent) }
         val ok = created.init(OcrLanguages.dataPath(context), key, TessBaseAPI.OEM_LSTM_ONLY)
         if (!ok) {
@@ -166,6 +179,7 @@ object OcrEngine {
         onProgress = progress
         val engine = engine(context, languages) ?: return null
         engine.setPageSegMode(TessBaseAPI.PageSegMode.PSM_SPARSE_TEXT)
+        synchronized(stopLock) { running = engine }
         val limit = maxSide(context)
         val scale = min(1f, limit.toFloat() / max(source.width, source.height))
         val small = if (scale < 1f) Bitmap.createScaledBitmap(source, (source.width * scale).roundToInt().coerceAtLeast(1), (source.height * scale).roundToInt().coerceAtLeast(1), true) else source
@@ -195,6 +209,7 @@ object OcrEngine {
             iterator.delete()
             return OcrResult(source.width, source.height, words)
         } finally {
+            synchronized(stopLock) { running = null }
             if (small !== source) small.recycle()
             engine.clear()
         }
@@ -237,6 +252,7 @@ object OcrEngine {
         val engine = engine(context, languages) ?: return ""
         val b = box.clip(source.width, source.height)
         if (b.isEmpty()) return ""
+        synchronized(stopLock) { running = engine }
         return try {
             engine.setPageSegMode(if (b.w > b.h * 2) TessBaseAPI.PageSegMode.PSM_SINGLE_LINE else TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK)
             val crop = Bitmap.createBitmap(source, b.l, b.t, b.w, b.h)
@@ -247,6 +263,7 @@ object OcrEngine {
         } catch (e: Exception) {
             ""
         } finally {
+            synchronized(stopLock) { running = null }
             engine.clear()
         }
     }
