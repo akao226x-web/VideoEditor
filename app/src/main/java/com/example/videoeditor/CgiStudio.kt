@@ -1,8 +1,10 @@
 package com.example.videoeditor
 
 import android.app.AlertDialog
+import android.content.ContentValues
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -12,6 +14,7 @@ import android.graphics.PointF
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -23,6 +26,8 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
@@ -296,6 +301,8 @@ class CgiActivity : AppCompatActivity() {
     override fun onPause() {
         super.onPause()
         pause()
+        // An opened project is kept up to date when the user leaves; a new, unsaved scene is only saved by the button
+        if (projectId != null) saveProject()
     }
 
     // ---- scene helpers ------------------------------------------------------------------------
@@ -987,6 +994,9 @@ class CgiActivity : AppCompatActivity() {
         top.addView(undoBtn)
         top.addView(redoBtn)
         top.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        top.addView(iconButton(R.drawable.ic_save, "ذخیره پروژه") { saveProject() })
+        top.addView(iconButton(R.drawable.ic_download, "بازکردن پروژه") { showOpenProjects() })
+        top.addView(iconButton(R.drawable.ic_export, "خروجی تصویر") { exportPng() })
         top.addView(iconButton(R.drawable.ic_cgi_hierarchy, "سلسله‌مراتب") { showHierarchy() })
         top.addView(iconButton(R.drawable.ic_settings, "ویژگی‌ها") { showProps() })
         root.addView(top, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)))
@@ -1258,6 +1268,183 @@ class CgiActivity : AppCompatActivity() {
         setOnClickListener { action() }
     }
 
+    // ---- saving, opening, exporting, duplicating ------------------------------------------
+
+    private var projectId: String? = null
+    private var projectTitle = "پروژه سه‌بعدی"
+
+    private fun projectsDir(): java.io.File = java.io.File(filesDir, "cgi").apply { mkdirs() }
+
+    /** Writes a temporary file first and then renames it, so a failed save never leaves a half-written project. */
+    private fun saveProject() {
+        val id = projectId ?: ("p" + System.currentTimeMillis()).also { projectId = it }
+        val target = java.io.File(projectsDir(), "$id.json")
+        val temp = java.io.File(projectsDir(), "$id.json.tmp")
+        try {
+            temp.writeText(sceneJson(scene, projectTitle).toString())
+            if (!temp.renameTo(target)) {
+                target.delete()
+                check(temp.renameTo(target)) { "rename failed" }
+            }
+        } catch (e: Exception) {
+            temp.delete()
+            Notice.show(this, "پروژه ذخیره نشد: ${e.message ?: "خطای نامشخص"}", Notice.Kind.ERROR)
+        }
+    }
+
+    private fun showOpenProjects() {
+        val files = projectsDir().listFiles { f -> f.name.endsWith(".json") }
+            ?.sortedByDescending { it.lastModified() } ?: emptyList()
+        if (files.isEmpty()) {
+            Notice.show(this, "هنوز پروژه‌ای ذخیره نشده است", Notice.Kind.WARNING)
+            return
+        }
+        val names = files.map { f ->
+            runCatching { JSONObject(f.readText()).optString("title", f.nameWithoutExtension) }
+                .getOrDefault(f.nameWithoutExtension)
+        }.toTypedArray()
+        val dlg = AlertDialog.Builder(this).setTitle("بازکردن پروژه").setItems(names) { _, i ->
+            openProject(files[i])
+        }.create()
+        styleDialog(dlg)
+        dlg.show()
+    }
+
+    private fun openProject(file: java.io.File) {
+        pause()
+        val parsed = try {
+            parseProject(file.readText())
+        } catch (e: Exception) {
+            // The file is left as it is, so a damaged project can be recovered by hand
+            Notice.show(this, "این پروژه خوانده نشد؛ فایل دست‌نخورده ماند", Notice.Kind.ERROR)
+            return
+        }
+        snap()
+        scene = parsed.first
+        projectTitle = parsed.second
+        projectId = file.nameWithoutExtension
+        selId = -1
+        refresh()
+    }
+
+    /** Saves the frame as it looks now, at full quality, into Pictures/Creative. */
+    private fun exportPng() {
+        if (viewport.width <= 0 || viewport.height <= 0) return
+        val wasLow = lowQuality
+        lowQuality = false
+        val bitmap = try {
+            Bitmap.createBitmap(viewport.width, viewport.height, Bitmap.Config.ARGB_8888).also { viewport.draw(Canvas(it)) }
+        } catch (e: Exception) {
+            Notice.show(this, "تصویر ساخته نشد: ${e.message ?: "خطای نامشخص"}", Notice.Kind.ERROR)
+            return
+        } finally {
+            lowQuality = wasLow
+        }
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "Creative_CGI_${System.currentTimeMillis()}.png")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Creative")
+        }
+        val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+        val wrote = uri != null && runCatching {
+            contentResolver.openOutputStream(uri)?.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } ?: false
+        }.getOrDefault(false)
+        bitmap.recycle()
+        if (wrote && uri != null) {
+            Notice.show(this, "تصویر در Pictures/Creative ذخیره شد", Notice.Kind.SUCCESS)
+        } else {
+            uri?.let { contentResolver.delete(it, null, null) }
+            Notice.show(this, "تصویر ذخیره نشد", Notice.Kind.ERROR)
+        }
+    }
+
+    /** A copy of the object, moved a little to the right; keyframes move with it. */
+    private fun duplicate(o: Obj) {
+        snap()
+        val offset = Vec(0.8f, 0f, 0f)
+        val copy = Obj(
+            scene.nextId++,
+            "${o.name} کپی",
+            o.kind,
+            o.color,
+            o.base.copy(pos = o.base.pos + offset),
+            o.keys.map { Key(it.frame, it.pose.copy(pos = it.pose.pos + offset)) }
+        )
+        copy.visible = o.visible
+        copy.locked = false
+        scene.objects.add(copy)
+        selId = copy.id
+    }
+
+    private fun sceneJson(s: Scene, title: String): JSONObject = JSONObject()
+        .put("version", 1)
+        .put("title", title)
+        .put("objects", JSONArray().apply {
+            for (o in s.objects) put(
+                JSONObject()
+                    .put("id", o.id)
+                    .put("name", o.name)
+                    .put("kind", o.kind.name)
+                    .put("color", o.color)
+                    .put("base", poseJson(o.base))
+                    .put("keys", keysJson(o.keys))
+                    .put("visible", o.visible)
+                    .put("locked", o.locked)
+            )
+        })
+        .put("camBase", poseJson(s.camBase))
+        .put("camKeys", keysJson(s.camKeys))
+        .put("lightYaw", s.lightYaw.toDouble())
+        .put("lightPitch", s.lightPitch.toDouble())
+        .put("nextId", s.nextId)
+
+    private fun keysJson(keys: List<Key>): JSONArray = JSONArray().apply {
+        for (k in keys) put(JSONObject().put("frame", k.frame).put("pose", poseJson(k.pose)))
+    }
+
+    private fun vecJson(v: Vec): JSONArray = JSONArray().put(v.x.toDouble()).put(v.y.toDouble()).put(v.z.toDouble())
+
+    private fun poseJson(p: Pose): JSONObject = JSONObject()
+        .put("pos", vecJson(p.pos)).put("rot", vecJson(p.rot)).put("scl", vecJson(p.scl))
+
+    private fun vecFrom(a: JSONArray): Vec = Vec(a.getDouble(0).toFloat(), a.getDouble(1).toFloat(), a.getDouble(2).toFloat())
+
+    private fun poseFrom(o: JSONObject): Pose =
+        Pose(vecFrom(o.getJSONArray("pos")), vecFrom(o.getJSONArray("rot")), vecFrom(o.getJSONArray("scl")))
+
+    private fun keysFrom(a: JSONArray): List<Key> = (0 until a.length()).map { i ->
+        val o = a.getJSONObject(i)
+        Key(o.getInt("frame"), poseFrom(o.getJSONObject("pose")))
+    }
+
+    /** Throws when the text is not a project, so the caller can keep the file untouched. */
+    private fun parseProject(text: String): Pair<Scene, String> {
+        val j = JSONObject(text)
+        val s = Scene()
+        val objs = j.getJSONArray("objects")
+        for (i in 0 until objs.length()) {
+            val o = objs.getJSONObject(i)
+            val obj = Obj(
+                o.getInt("id"),
+                o.getString("name"),
+                Kind.valueOf(o.getString("kind")),
+                o.getInt("color"),
+                poseFrom(o.getJSONObject("base")),
+                keysFrom(o.getJSONArray("keys"))
+            )
+            obj.visible = o.optBoolean("visible", true)
+            obj.locked = o.optBoolean("locked", false)
+            s.objects.add(obj)
+        }
+        s.camBase = poseFrom(j.getJSONObject("camBase"))
+        s.camKeys = keysFrom(j.getJSONArray("camKeys"))
+        s.lightYaw = j.getDouble("lightYaw").toFloat()
+        s.lightPitch = j.getDouble("lightPitch").toFloat()
+        // A new object must never reuse an id that is already in the file
+        s.nextId = maxOf(j.getInt("nextId"), (s.objects.maxOfOrNull { it.id } ?: 0) + 1)
+        return s to j.optString("title", "پروژه سه‌بعدی")
+    }
+
     private fun showHierarchy() {
         val list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1286,6 +1473,11 @@ class CgiActivity : AppCompatActivity() {
                 })
                 row.addView(rowIcon(if (o.locked) R.drawable.ic_lock else R.drawable.ic_unlock) {
                     o.locked = !o.locked
+                    refresh()
+                    rebuild()
+                })
+                row.addView(rowIcon(R.drawable.ic_copy) {
+                    duplicate(o)
                     refresh()
                     rebuild()
                 })
