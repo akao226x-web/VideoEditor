@@ -273,8 +273,18 @@ class FilamentProbeActivity : AppCompatActivity() {
         Log.e(PROBE_TAG, "FAIL in $where", t)
         mark("FAIL in $where: ${t.javaClass.name}: ${t.message}")
         val frames = t.stackTrace.take(4).joinToString("\n") { "  at $it" }
-        report.text = "FAIL in $where\n${t.javaClass.name}: ${t.message}\n$frames\n\n${report.text}"
+        val native = if (where == "initialisation") "\nnative log:\n" + recentLog() else ""
+        report.text = "FAIL in $where\n${t.javaClass.name}: ${t.message}\n$frames$native\n\n${report.text}"
     }
+
+    /** Last log lines of this process (native filamat/Filament messages are printed here). */
+    private fun recentLog(): String = runCatching {
+        val p = ProcessBuilder("logcat", "-d", "-t", "300", "--pid=${android.os.Process.myPid()}")
+            .redirectErrorStream(true).start()
+        val out = p.inputStream.bufferedReader().readText()
+        p.waitFor()
+        out.lines().filter { it.isNotBlank() && !it.startsWith("---------") }.takeLast(18).joinToString("\n")
+    }.getOrElse { "logcat unavailable: ${it.message}" }
 
     private fun mark(line: String) {
         Log.i(PROBE_TAG, line)
