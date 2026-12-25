@@ -69,142 +69,68 @@ class CgiActivity : AppCompatActivity() {
 
     // ---- maths -------------------------------------------------------------------------------
 
-    private data class Vec(val x: Float, val y: Float, val z: Float) {
-        operator fun plus(o: Vec) = Vec(x + o.x, y + o.y, z + o.z)
-        operator fun minus(o: Vec) = Vec(x - o.x, y - o.y, z - o.z)
-        operator fun times(k: Float) = Vec(x * k, y * k, z * k)
-        fun dot(o: Vec): Float = x * o.x + y * o.y + z * o.z
-        fun cross(o: Vec) = Vec(y * o.z - z * o.y, z * o.x - x * o.z, x * o.y - y * o.x)
-        fun norm(): Vec {
-            val l = sqrt(dot(this))
-            return if (l < 1e-6f) this else this * (1f / l)
-        }
-        fun at(a: Int): Float = when (a) {
-            0 -> x
-            1 -> y
-            else -> z
-        }
-        fun setAt(a: Int, v: Float): Vec = when (a) {
-            0 -> copy(x = v)
-            1 -> copy(y = v)
-            else -> copy(z = v)
-        }
-        fun mix(o: Vec, t: Float): Vec = this + (o - this) * t
-        fun floorAt(m: Float) = Vec(max(m, x), max(m, y), max(m, z))
 
-        companion object {
-            val ZERO = Vec(0f, 0f, 0f)
-            val ONE = Vec(1f, 1f, 1f)
-        }
-    }
 
-    /** A position, Euler rotation in degrees, and scale. A camera pose is (yaw, pitch, distance) and a target. */
-    private data class Pose(val pos: Vec, val rot: Vec, val scl: Vec) {
-        fun lerp(o: Pose, t: Float) = Pose(pos.mix(o.pos, t), rot.mix(o.rot, t), scl.mix(o.scl, t))
 
-        companion object {
-            /** Value at frame f: held before the first key and after the last, eased in between. */
-            fun sample(keys: List<Key>, base: Pose, f: Int): Pose {
-                if (keys.isEmpty()) return base
-                if (f <= keys.first().frame) return keys.first().pose
-                if (f >= keys.last().frame) return keys.last().pose
-                for (i in 0 until keys.size - 1) {
-                    val a = keys[i]
-                    val b = keys[i + 1]
-                    if (f in a.frame..b.frame) {
-                        val t = (f - a.frame).toFloat() / max(1, b.frame - a.frame)
-                        val e = t * t * (3f - 2f * t)
-                        return a.pose.lerp(b.pose, e)
-                    }
-                }
-                return keys.last().pose
-            }
-        }
-    }
-
-    private data class Key(val frame: Int, val pose: Pose)
-
-    private enum class Kind { CUBE, SPHERE, PYRAMID, PLANE }
 
     private enum class Tool { SELECT, MOVE, ROTATE, SCALE, MATERIAL, LIGHT }
 
-    private class Obj(
         val id: Int,
         var name: String,
-        val kind: Kind,
+        val kind: CgiKind,
         var color: Int,
-        var base: Pose,
-        var keys: List<Key>
+        var base: CgiPose,
+        var keys: List<CgiKey>
     ) {
         var visible = true
         var locked = false
-        fun pose(f: Int): Pose = Pose.sample(keys, base, f)
-        fun copy(): Obj = Obj(id, name, kind, color, base, keys).also {
+        fun pose(f: Int): CgiPose = CgiPose.sample(keys, base, f)
+        fun copy(): CgiObj = CgiObj(id, name, kind, color, base, keys).also {
             it.visible = visible
             it.locked = locked
         }
     }
 
-    /** The whole scene. Lists are replaced, never edited in place, so a copy is cheap and safe. */
-    private class Scene {
-        val objects = ArrayList<Obj>()
-        var camBase = Pose(Vec(0.6f, 0.45f, 9f), Vec(0f, 0.5f, 0f), Vec.ONE)
-        var camKeys: List<Key> = emptyList()
-        var lightYaw = 0.8f
-        var lightPitch = 0.9f
-        var nextId = 1
 
-        fun copy(): Scene {
-            val s = Scene()
-            objects.forEach { s.objects.add(it.copy()) }
-            s.camBase = camBase
-            s.camKeys = camKeys
-            s.lightYaw = lightYaw
-            s.lightPitch = lightPitch
-            s.nextId = nextId
-            return s
-        }
-    }
-
-    private class Mesh(val verts: List<Vec>, val faces: List<IntArray>)
+    private class Mesh(val verts: List<CgiVec>, val faces: List<IntArray>)
 
     /** Meshes are built the first time they are needed and then kept. */
     private object Meshes {
         private val cache = HashMap<String, Mesh>()
 
-        fun get(kind: Kind, seg: Int): Mesh = cache.getOrPut("${kind.name}$seg") { build(kind, seg) }
+        fun get(kind: CgiKind, seg: Int): Mesh = cache.getOrPut("${kind.name}$seg") { build(kind, seg) }
 
-        private fun build(kind: Kind, seg: Int): Mesh {
+        private fun build(kind: CgiKind, seg: Int): Mesh {
             val h = 0.5f
             return when (kind) {
-                Kind.CUBE -> Mesh(
+                CgiKind.CUBE -> Mesh(
                     listOf(
-                        Vec(-h, -h, -h), Vec(h, -h, -h), Vec(h, h, -h), Vec(-h, h, -h),
-                        Vec(-h, -h, h), Vec(h, -h, h), Vec(h, h, h), Vec(-h, h, h)
+                        CgiVec(-h, -h, -h), CgiVec(h, -h, -h), CgiVec(h, h, -h), CgiVec(-h, h, -h),
+                        CgiVec(-h, -h, h), CgiVec(h, -h, h), CgiVec(h, h, h), CgiVec(-h, h, h)
                     ),
                     listOf(
                         intArrayOf(0, 3, 2, 1), intArrayOf(4, 5, 6, 7), intArrayOf(0, 4, 7, 3),
                         intArrayOf(1, 2, 6, 5), intArrayOf(0, 1, 5, 4), intArrayOf(3, 7, 6, 2)
                     )
                 )
-                Kind.PYRAMID -> Mesh(
-                    listOf(Vec(-h, -h, -h), Vec(h, -h, -h), Vec(h, -h, h), Vec(-h, -h, h), Vec(0f, h, 0f)),
+                CgiKind.PYRAMID -> Mesh(
+                    listOf(CgiVec(-h, -h, -h), CgiVec(h, -h, -h), CgiVec(h, -h, h), CgiVec(-h, -h, h), CgiVec(0f, h, 0f)),
                     listOf(
                         intArrayOf(0, 1, 2, 3), intArrayOf(0, 1, 4), intArrayOf(1, 2, 4),
                         intArrayOf(2, 3, 4), intArrayOf(3, 0, 4)
                     )
                 )
-                Kind.PLANE -> Mesh(
-                    listOf(Vec(-h, 0f, -h), Vec(h, 0f, -h), Vec(h, 0f, h), Vec(-h, 0f, h)),
+                CgiKind.PLANE -> Mesh(
+                    listOf(CgiVec(-h, 0f, -h), CgiVec(h, 0f, -h), CgiVec(h, 0f, h), CgiVec(-h, 0f, h)),
                     listOf(intArrayOf(0, 1, 2, 3))
                 )
-                Kind.SPHERE -> {
+                CgiKind.SPHERE -> {
                     val lat = max(3, seg * 3 / 4)
-                    val verts = ArrayList<Vec>()
+                    val verts = ArrayList<CgiVec>()
                     for (i in 0..lat) for (j in 0 until seg) {
                         val th = PI_F * i / lat
                         val ph = 2f * PI_F * j / seg
-                        verts.add(Vec(h * sin(th) * cos(ph), h * cos(th), h * sin(th) * sin(ph)))
+                        verts.add(CgiVec(h * sin(th) * cos(ph), h * cos(th), h * sin(th) * sin(ph)))
                     }
                     val faces = ArrayList<IntArray>()
                     for (i in 0 until lat) for (j in 0 until seg) {
@@ -223,12 +149,12 @@ class CgiActivity : AppCompatActivity() {
     private class Poly(val x: FloatArray, val y: FloatArray, val depth: Float, val color: Int, val obj: Int)
 
     private class Cam(
-        val eye: Vec, val f: Vec, val r: Vec, val u: Vec,
+        val eye: CgiVec, val f: CgiVec, val r: CgiVec, val u: CgiVec,
         val focal: Float, val cx: Float, val cy: Float
     ) {
-        fun depth(p: Vec): Float = (p - eye).dot(f)
+        fun depth(p: CgiVec): Float = (p - eye).dot(f)
 
-        fun project(p: Vec): PointF? {
+        fun project(p: CgiVec): PointF? {
             val d = p - eye
             val z = d.dot(f)
             if (z < 0.05f) return null
@@ -238,9 +164,9 @@ class CgiActivity : AppCompatActivity() {
 
     // ---- state -------------------------------------------------------------------------------
 
-    private var scene = Scene()
-    private val undo = ArrayList<Scene>()
-    private val redo = ArrayList<Scene>()
+    private var scene = CgiScene()
+    private val undo = ArrayList<CgiScene>()
+    private val redo = ArrayList<CgiScene>()
     private var pendingSnap = false
     private var frameNo = 0
     private var fps = 30
@@ -292,7 +218,7 @@ class CgiActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        scene.objects.add(Obj(scene.nextId++, "مکعب 1", Kind.CUBE, VIOLET, Pose(Vec(0f, 0.5f, 0f), Vec.ZERO, Vec.ONE), emptyList()))
+        scene.objects.add(CgiObj(scene.nextId++, "مکعب 1", CgiKind.CUBE, VIOLET, CgiPose(CgiVec(0f, 0.5f, 0f), CgiVec.ZERO, CgiVec.ONE), emptyList()))
         selId = scene.objects[0].id
         setContentView(buildUi())
         refresh()
@@ -307,24 +233,24 @@ class CgiActivity : AppCompatActivity() {
 
     // ---- scene helpers ------------------------------------------------------------------------
 
-    private fun selObj(): Obj? = scene.objects.firstOrNull { it.id == selId }
+    private fun selObj(): CgiObj? = scene.objects.firstOrNull { it.id == selId }
 
-    private fun camPoseAt(f: Int): Pose = Pose.sample(scene.camKeys, scene.camBase, f)
+    private fun camPoseAt(f: Int): CgiPose = CgiPose.sample(scene.camKeys, scene.camBase, f)
 
-    private fun setObjPose(o: Obj, p: Pose) {
-        if (o.keys.isEmpty()) o.base = p else o.keys = upsert(o.keys, Key(frameNo, p))
+    private fun setObjPose(o: CgiObj, p: CgiPose) {
+        if (o.keys.isEmpty()) o.base = p else o.keys = upsert(o.keys, CgiKey(frameNo, p))
     }
 
-    private fun setCamPose(p: Pose) {
-        if (scene.camKeys.isEmpty()) scene.camBase = p else scene.camKeys = upsert(scene.camKeys, Key(frameNo, p))
+    private fun setCamPose(p: CgiPose) {
+        if (scene.camKeys.isEmpty()) scene.camBase = p else scene.camKeys = upsert(scene.camKeys, CgiKey(frameNo, p))
     }
 
-    private fun upsert(keys: List<Key>, k: Key): List<Key> = (keys.filter { it.frame != k.frame } + k).sortedBy { it.frame }
+    private fun upsert(keys: List<CgiKey>, k: CgiKey): List<CgiKey> = (keys.filter { it.frame != k.frame } + k).sortedBy { it.frame }
 
     /** The first key also keeps the old resting pose at frame 0, so the object does not jump. */
-    private fun addKey(keys: List<Key>, base: Pose, p: Pose): List<Key> {
-        val start = if (keys.isEmpty() && frameNo != 0) listOf(Key(0, base)) else keys
-        return upsert(start, Key(frameNo, p))
+    private fun addKey(keys: List<CgiKey>, base: CgiPose, p: CgiPose): List<CgiKey> {
+        val start = if (keys.isEmpty() && frameNo != 0) listOf(CgiKey(0, base)) else keys
+        return upsert(start, CgiKey(frameNo, p))
     }
 
     private fun selectedHasKey(): Boolean {
@@ -360,13 +286,13 @@ class CgiActivity : AppCompatActivity() {
         pause()
     }
 
-    private fun addObject(kind: Kind) {
+    private fun addObject(kind: CgiKind) {
         snap()
         val n = scene.objects.count { it.kind == kind } + 1
         val slot = scene.objects.size % 4 - 1.5f
-        val y = if (kind == Kind.PLANE) 0f else 0.5f
-        val scl = if (kind == Kind.PLANE) Vec(3f, 1f, 3f) else Vec.ONE
-        val o = Obj(scene.nextId++, "${kindName(kind)} $n", kind, VIOLET, Pose(Vec(slot * 1.6f, y, 0f), Vec.ZERO, scl), emptyList())
+        val y = if (kind == CgiKind.PLANE) 0f else 0.5f
+        val scl = if (kind == CgiKind.PLANE) CgiVec(3f, 1f, 3f) else CgiVec.ONE
+        val o = CgiObj(scene.nextId++, "${kindName(kind)} $n", kind, VIOLET, CgiPose(CgiVec(slot * 1.6f, y, 0f), CgiVec.ZERO, scl), emptyList())
         scene.objects.add(o)
         selId = o.id
         refresh()
@@ -383,7 +309,7 @@ class CgiActivity : AppCompatActivity() {
     private fun presetCam(yaw: Float, pitch: Float) {
         snap()
         val p = camPoseAt(frameNo)
-        setCamPose(p.copy(pos = Vec(yaw, pitch, p.pos.z)))
+        setCamPose(p.copy(pos = CgiVec(yaw, pitch, p.pos.z)))
         refresh()
     }
 
@@ -449,12 +375,12 @@ class CgiActivity : AppCompatActivity() {
 
     // ---- geometry -----------------------------------------------------------------------------
 
-    private fun toWorld(v: Vec, p: Pose): Vec {
-        val s = Vec(v.x * p.scl.x, v.y * p.scl.y, v.z * p.scl.z)
+    private fun toWorld(v: CgiVec, p: CgiPose): CgiVec {
+        val s = CgiVec(v.x * p.scl.x, v.y * p.scl.y, v.z * p.scl.z)
         return rotateEuler(s, p.rot) + p.pos
     }
 
-    private fun rotateEuler(v: Vec, r: Vec): Vec {
+    private fun rotateEuler(v: CgiVec, r: CgiVec): CgiVec {
         val ax = Math.toRadians(r.x.toDouble()).toFloat()
         val ay = Math.toRadians(r.y.toDouble()).toFloat()
         val az = Math.toRadians(r.z.toDouble()).toFloat()
@@ -469,30 +395,30 @@ class CgiActivity : AppCompatActivity() {
         val z2 = -x1 * sy + z1 * cy
         val cz = cos(az)
         val sz = sin(az)
-        return Vec(x2 * cz - y1 * sz, x2 * sz + y1 * cz, z2)
+        return CgiVec(x2 * cz - y1 * sz, x2 * sz + y1 * cz, z2)
     }
 
-    private fun makeCam(p: Pose, w: Float, h: Float): Cam {
+    private fun makeCam(p: CgiPose, w: Float, h: Float): Cam {
         val yaw = p.pos.x
         val pitch = p.pos.y
         val dist = p.pos.z
-        val eye = p.rot + Vec(cos(pitch) * sin(yaw), sin(pitch), cos(pitch) * cos(yaw)) * dist
+        val eye = p.rot + CgiVec(cos(pitch) * sin(yaw), sin(pitch), cos(pitch) * cos(yaw)) * dist
         val f = (p.rot - eye).norm()
-        val r = f.cross(Vec(0f, 1f, 0f)).norm()
+        val r = f.cross(CgiVec(0f, 1f, 0f)).norm()
         val u = r.cross(f)
         return Cam(eye, f, r, u, min(w, h) * 1.1f, w / 2f, h / 2f)
     }
 
-    private fun lightDir(): Vec = Vec(
+    private fun lightDir(): CgiVec = CgiVec(
         cos(scene.lightPitch) * sin(scene.lightYaw),
         sin(scene.lightPitch),
         cos(scene.lightPitch) * cos(scene.lightYaw)
     ).norm()
 
-    private fun axisVec(i: Int): Vec = when (i) {
-        0 -> Vec(1f, 0f, 0f)
-        1 -> Vec(0f, 1f, 0f)
-        else -> Vec(0f, 0f, 1f)
+    private fun axisVec(i: Int): CgiVec = when (i) {
+        0 -> CgiVec(1f, 0f, 0f)
+        1 -> CgiVec(0f, 1f, 0f)
+        else -> CgiVec(0f, 0f, 1f)
     }
 
     private fun shade(c: Int, k: Float): Int = Color.argb(
@@ -502,10 +428,10 @@ class CgiActivity : AppCompatActivity() {
         (Color.blue(c) * k).toInt().coerceIn(0, 255)
     )
 
-    private fun polysOf(o: Obj, cam: Cam, ld: Vec): List<Poly> {
+    private fun polysOf(o: CgiObj, cam: Cam, ld: CgiVec): List<Poly> {
         val mesh = Meshes.get(o.kind, if (lowQuality) 8 else 16)
         val pose = o.pose(frameNo)
-        val w = ArrayList<Vec>(mesh.verts.size)
+        val w = ArrayList<CgiVec>(mesh.verts.size)
         for (v in mesh.verts) w.add(toWorld(v, pose))
         val out = ArrayList<Poly>(mesh.faces.size)
         for (f in mesh.faces) {
@@ -513,7 +439,7 @@ class CgiActivity : AppCompatActivity() {
             val ys = FloatArray(f.size)
             var ok = true
             var depth = 0f
-            var cen = Vec.ZERO
+            var cen = CgiVec.ZERO
             for (k in f.indices) {
                 val p = w[f[k]]
                 cen = cen + p
@@ -566,18 +492,18 @@ class CgiActivity : AppCompatActivity() {
         return sqrt(dx * dx + dy * dy)
     }
 
-    private fun kindIcon(k: Kind): Int = when (k) {
-        Kind.CUBE -> R.drawable.ic_cgi_cube
-        Kind.SPHERE -> R.drawable.ic_cgi_sphere
-        Kind.PYRAMID -> R.drawable.ic_cgi_pyramid
-        Kind.PLANE -> R.drawable.ic_cgi_plane
+    private fun kindIcon(k: CgiKind): Int = when (k) {
+        CgiKind.CUBE -> R.drawable.ic_cgi_cube
+        CgiKind.SPHERE -> R.drawable.ic_cgi_sphere
+        CgiKind.PYRAMID -> R.drawable.ic_cgi_pyramid
+        CgiKind.PLANE -> R.drawable.ic_cgi_plane
     }
 
-    private fun kindName(k: Kind): String = when (k) {
-        Kind.CUBE -> "مکعب"
-        Kind.SPHERE -> "کره"
-        Kind.PYRAMID -> "هرم"
-        Kind.PLANE -> "صفحه"
+    private fun kindName(k: CgiKind): String = when (k) {
+        CgiKind.CUBE -> "مکعب"
+        CgiKind.SPHERE -> "کره"
+        CgiKind.PYRAMID -> "هرم"
+        CgiKind.PLANE -> "صفحه"
     }
 
     private fun diamond(cx: Float, cy: Float, r: Float): Path = Path().apply {
@@ -631,16 +557,16 @@ class CgiActivity : AppCompatActivity() {
         private fun drawGrid(cv: Canvas, cam: Cam) {
             for (i in -6..6) {
                 val k = i.toFloat()
-                line(cv, cam, Vec(k, 0f, -6f), Vec(k, 0f, 6f), GRID, dpf(1f))
-                line(cv, cam, Vec(-6f, 0f, k), Vec(6f, 0f, k), GRID, dpf(1f))
+                line(cv, cam, CgiVec(k, 0f, -6f), CgiVec(k, 0f, 6f), GRID, dpf(1f))
+                line(cv, cam, CgiVec(-6f, 0f, k), CgiVec(6f, 0f, k), GRID, dpf(1f))
             }
         }
 
-        private fun drawAxes(cv: Canvas, cam: Cam, ld: Vec) {
-            for (i in 0..2) line(cv, cam, Vec.ZERO, axisVec(i) * 3f, AXIS[i], dpf(2f))
+        private fun drawAxes(cv: Canvas, cam: Cam, ld: CgiVec) {
+            for (i in 0..2) line(cv, cam, CgiVec.ZERO, axisVec(i) * 3f, AXIS[i], dpf(2f))
             if (tool == Tool.LIGHT) {
                 val tip = ld * 3f
-                line(cv, cam, Vec.ZERO, tip, Color.WHITE, dpf(1.5f))
+                line(cv, cam, CgiVec.ZERO, tip, Color.WHITE, dpf(1.5f))
                 cam.project(tip)?.let { drawDot(cv, it, dpf(6f), Color.WHITE) }
             }
         }
@@ -656,7 +582,7 @@ class CgiActivity : AppCompatActivity() {
             }
         }
 
-        private fun line(cv: Canvas, cam: Cam, a: Vec, b: Vec, color: Int, w: Float) {
+        private fun line(cv: Canvas, cam: Cam, a: CgiVec, b: CgiVec, color: Int, w: Float) {
             val p = cam.project(a) ?: return
             val q = cam.project(b) ?: return
             paint.style = Paint.Style.STROKE
@@ -733,7 +659,7 @@ class CgiActivity : AppCompatActivity() {
         private fun orbit(dx: Float, dy: Float) {
             val p = camPoseAt(frameNo)
             val pitch = (p.pos.y + dy * 0.006f).coerceIn(-1.45f, 1.45f)
-            setCamPose(p.copy(pos = Vec(p.pos.x - dx * 0.008f, pitch, p.pos.z)))
+            setCamPose(p.copy(pos = CgiVec(p.pos.x - dx * 0.008f, pitch, p.pos.z)))
         }
 
         private fun zoomBy(ratio: Float) {
@@ -770,7 +696,7 @@ class CgiActivity : AppCompatActivity() {
             val o = selObj() ?: return
             if (o.locked) return
             val cur = o.pose(frameNo)
-            setObjPose(o, cur.copy(rot = Vec(cur.rot.x + dy * 0.6f, cur.rot.y + dx * 0.6f, cur.rot.z)))
+            setObjPose(o, cur.copy(rot = CgiVec(cur.rot.x + dy * 0.6f, cur.rot.y + dx * 0.6f, cur.rot.z)))
         }
 
         private fun scaleSel(dy: Float) {
@@ -867,7 +793,7 @@ class CgiActivity : AppCompatActivity() {
 
         private fun targetOf(row: Int): Int = if (row == 0) -2 else scene.objects[row - 1].id
 
-        private fun keysOf(target: Int): List<Key> =
+        private fun keysOf(target: Int): List<CgiKey> =
             if (target == -2) scene.camKeys
             else (scene.objects.firstOrNull { it.id == target }?.keys ?: emptyList())
 
@@ -1152,13 +1078,13 @@ class CgiActivity : AppCompatActivity() {
         else -> Pair(0.1f, 4f)
     }
 
-    private fun propValue(p: Pose, kind: Int, axis: Int): Float = when (kind) {
+    private fun propValue(p: CgiPose, kind: Int, axis: Int): Float = when (kind) {
         0 -> p.pos.at(axis)
         1 -> p.rot.at(axis)
         else -> p.scl.at(axis)
     }
 
-    private fun applyProp(p: Pose, kind: Int, axis: Int, v: Float): Pose = when (kind) {
+    private fun applyProp(p: CgiPose, kind: Int, axis: Int, v: Float): CgiPose = when (kind) {
         0 -> p.copy(pos = p.pos.setAt(axis, v))
         1 -> p.copy(rot = p.rot.setAt(axis, v))
         else -> p.copy(scl = p.scl.setAt(axis, v))
@@ -1224,7 +1150,7 @@ class CgiActivity : AppCompatActivity() {
         }
         val dlg = AlertDialog.Builder(this).setView(row).create()
         styleDialog(dlg)
-        for (k in Kind.values()) {
+        for (k in CgiKind.values()) {
             row.addView(
                 iconButton(kindIcon(k), kindName(k)) {
                     addObject(k)
@@ -1281,7 +1207,7 @@ class CgiActivity : AppCompatActivity() {
         val target = java.io.File(projectsDir(), "$id.json")
         val temp = java.io.File(projectsDir(), "$id.json.tmp")
         try {
-            temp.writeText(sceneJson(scene, projectTitle).toString())
+            temp.writeText(CgiFormat.sceneJson(scene, projectTitle).toString())
             if (!temp.renameTo(target)) {
                 target.delete()
                 check(temp.renameTo(target)) { "rename failed" }
@@ -1313,7 +1239,7 @@ class CgiActivity : AppCompatActivity() {
     private fun openProject(file: java.io.File) {
         pause()
         val parsed = try {
-            parseProject(file.readText())
+            CgiFormat.parseProject(file.readText())
         } catch (e: Exception) {
             // The file is left as it is, so a damaged project can be recovered by hand
             Notice.show(this, "این پروژه خوانده نشد؛ فایل دست‌نخورده ماند", Notice.Kind.ERROR)
@@ -1359,90 +1285,21 @@ class CgiActivity : AppCompatActivity() {
     }
 
     /** A copy of the object, moved a little to the right; keyframes move with it. */
-    private fun duplicate(o: Obj) {
+    private fun duplicate(o: CgiObj) {
         snap()
-        val offset = Vec(0.8f, 0f, 0f)
-        val copy = Obj(
+        val offset = CgiVec(0.8f, 0f, 0f)
+        val copy = CgiObj(
             scene.nextId++,
             "${o.name} کپی",
             o.kind,
             o.color,
             o.base.copy(pos = o.base.pos + offset),
-            o.keys.map { Key(it.frame, it.pose.copy(pos = it.pose.pos + offset)) }
+            o.keys.map { CgiKey(it.frame, it.pose.copy(pos = it.pose.pos + offset)) }
         )
         copy.visible = o.visible
         copy.locked = false
         scene.objects.add(copy)
         selId = copy.id
-    }
-
-    private fun sceneJson(s: Scene, title: String): JSONObject = JSONObject()
-        .put("version", 1)
-        .put("title", title)
-        .put("objects", JSONArray().apply {
-            for (o in s.objects) put(
-                JSONObject()
-                    .put("id", o.id)
-                    .put("name", o.name)
-                    .put("kind", o.kind.name)
-                    .put("color", o.color)
-                    .put("base", poseJson(o.base))
-                    .put("keys", keysJson(o.keys))
-                    .put("visible", o.visible)
-                    .put("locked", o.locked)
-            )
-        })
-        .put("camBase", poseJson(s.camBase))
-        .put("camKeys", keysJson(s.camKeys))
-        .put("lightYaw", s.lightYaw.toDouble())
-        .put("lightPitch", s.lightPitch.toDouble())
-        .put("nextId", s.nextId)
-
-    private fun keysJson(keys: List<Key>): JSONArray = JSONArray().apply {
-        for (k in keys) put(JSONObject().put("frame", k.frame).put("pose", poseJson(k.pose)))
-    }
-
-    private fun vecJson(v: Vec): JSONArray = JSONArray().put(v.x.toDouble()).put(v.y.toDouble()).put(v.z.toDouble())
-
-    private fun poseJson(p: Pose): JSONObject = JSONObject()
-        .put("pos", vecJson(p.pos)).put("rot", vecJson(p.rot)).put("scl", vecJson(p.scl))
-
-    private fun vecFrom(a: JSONArray): Vec = Vec(a.getDouble(0).toFloat(), a.getDouble(1).toFloat(), a.getDouble(2).toFloat())
-
-    private fun poseFrom(o: JSONObject): Pose =
-        Pose(vecFrom(o.getJSONArray("pos")), vecFrom(o.getJSONArray("rot")), vecFrom(o.getJSONArray("scl")))
-
-    private fun keysFrom(a: JSONArray): List<Key> = (0 until a.length()).map { i ->
-        val o = a.getJSONObject(i)
-        Key(o.getInt("frame"), poseFrom(o.getJSONObject("pose")))
-    }
-
-    /** Throws when the text is not a project, so the caller can keep the file untouched. */
-    private fun parseProject(text: String): Pair<Scene, String> {
-        val j = JSONObject(text)
-        val s = Scene()
-        val objs = j.getJSONArray("objects")
-        for (i in 0 until objs.length()) {
-            val o = objs.getJSONObject(i)
-            val obj = Obj(
-                o.getInt("id"),
-                o.getString("name"),
-                Kind.valueOf(o.getString("kind")),
-                o.getInt("color"),
-                poseFrom(o.getJSONObject("base")),
-                keysFrom(o.getJSONArray("keys"))
-            )
-            obj.visible = o.optBoolean("visible", true)
-            obj.locked = o.optBoolean("locked", false)
-            s.objects.add(obj)
-        }
-        s.camBase = poseFrom(j.getJSONObject("camBase"))
-        s.camKeys = keysFrom(j.getJSONArray("camKeys"))
-        s.lightYaw = j.getDouble("lightYaw").toFloat()
-        s.lightPitch = j.getDouble("lightPitch").toFloat()
-        // A new object must never reuse an id that is already in the file
-        s.nextId = maxOf(j.getInt("nextId"), (s.objects.maxOfOrNull { it.id } ?: 0) + 1)
-        return s to j.optString("title", "پروژه سه‌بعدی")
     }
 
     private fun showHierarchy() {

@@ -37,4 +37,7 @@ dependencies {
     implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")
     implementation("com.google.android.gms:play-services-tasks:18.2.0")
     implementation("com.github.adaptech-cz.Tesseract4Android:tesseract4android:4.7.0")
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20231013")
 }
+
