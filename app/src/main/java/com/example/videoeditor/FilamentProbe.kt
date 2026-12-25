@@ -150,7 +150,8 @@ class FilamentProbeActivity : AppCompatActivity() {
         super.onDestroy()
         running = false
         Choreographer.getInstance().removeFrameCallback(frameCallback)
-        mark("CLOSE onDestroy")
+        if (::uiHelper.isInitialized) uiHelper.detach()
+        mark("CLOSE onDestroy thread=${Thread.currentThread().name}")
         teardown()
     }
 
@@ -175,25 +176,35 @@ class FilamentProbeActivity : AppCompatActivity() {
         stage1 = step("FilamentStage1.build") { FilamentStage1.build(e, sc, ::mark) }
     }
 
-    /** Releases everything in reverse order of creation. Safe after a partial initialisation. */
+    /**
+     * Releases everything in reverse order of creation. The UI thread only detaches the handles; the
+     * native calls, including Engine.destroy() which waits for the GPU, run on a worker thread so the
+     * screen cannot freeze. Each step is traced with its thread name.
+     */
     private fun teardown() {
         val e = engine ?: return
-        mark("TEARDOWN")
-        swapChain?.let { e.destroySwapChain(it) }
-        swapChain = null
-        stage1?.let { FilamentStage1.destroy(e, it) }
-        stage1 = null
-        renderer?.let { e.destroyRenderer(it) }
-        renderer = null
-        view?.let { e.destroyView(it) }
-        view = null
-        scene?.let { e.destroyScene(it) }
-        scene = null
-        if (cameraEntity != 0) e.destroyEntity(cameraEntity)
-        cameraEntity = 0
-        camera = null
-        engine = null
-        e.destroy()
+        val sc = swapChain
+        val r = renderer
+        val v = view
+        val sn = scene
+        val st = stage1
+        val ce = cameraEntity
+        engine = null; swapChain = null; renderer = null; view = null; scene = null
+        stage1 = null; camera = null; cameraEntity = 0
+        Thread({
+            fun done(name: String, block: () -> Unit) {
+                mark("TEARDOWN START $name thread=${Thread.currentThread().name}")
+                try { block(); mark("TEARDOWN DONE $name") }
+                catch (t: Throwable) { mark("TEARDOWN FAIL $name: ${t.javaClass.name}: ${t.message}") }
+            }
+            sc?.let { done("swapchain") { e.destroySwapChain(it) } }
+            st?.let { done("stage1") { FilamentStage1.destroy(e, it) } }
+            r?.let { done("renderer") { e.destroyRenderer(it) } }
+            v?.let { done("view") { e.destroyView(it) } }
+            sn?.let { done("scene") { e.destroyScene(it) } }
+            if (ce != 0) done("camera entity") { e.destroyEntity(ce) }
+            done("engine") { e.destroy() }
+        }, "filament-release").apply { isDaemon = true }.start()
     }
 
     private fun onFrame(time: Long) {
