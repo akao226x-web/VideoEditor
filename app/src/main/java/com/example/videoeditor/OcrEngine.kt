@@ -122,7 +122,12 @@ object OcrEngine {
         api?.stop()
     }
 
-    /** Frees the native memory; called when the screen closes. */
+    /** Frees the native memory on a worker thread, because release waits for a running recognition. */
+    fun releaseInBackground() {
+        Thread({ release() }, "ocr-release").apply { isDaemon = true }.start()
+    }
+
+    /** Frees the native memory; called only from a worker thread. */
     @Synchronized
     fun release() {
         api?.recycle()

@@ -79,10 +79,11 @@ object Store {
 
     fun currentId(context: Context): String? = prefs(context).getString("current", null)
 
-    fun loadById(context: Context, id: String): Project =
-        prefs(context).getString("json_$id", null)?.let { parse(it) } ?: Project()
+    /** Null when the project is missing or its stored data cannot be read; never an empty project in that case. */
+    fun loadById(context: Context, id: String): Project? =
+        prefs(context).getString("json_$id", null)?.let { parseOrNull(it) }
 
-    fun loadAll(context: Context): List<Project> = list(context).map { loadById(context, it.id) }
+    fun loadAll(context: Context): List<Project> = list(context).mapNotNull { loadById(context, it.id) }
 
     fun savePosition(context: Context, position: Long) {
         val id = currentId(context) ?: return
@@ -196,7 +197,12 @@ object Store {
         val json = JSONObject().put("effects", effects).put("aspect", project.aspect).put("fill", project.fill).put("clips", clips).put("sounds", sounds)
             .put("texts", texts).put("overlays", overlays).put("masks", MaskStore.toJson(project.masks)).put("camera", keys(project.camera))
         val id = currentId(context) ?: return
-        prefs(context).edit().putString("json_$id", json.toString()).apply()
+        val p = prefs(context)
+        // Unreadable data already stored under this id is kept as a backup before it is replaced
+        p.getString("json_$id", null)?.let { old ->
+            if (parseOrNull(old) == null) p.edit().putString("json_${id}_unreadable_backup", old).apply()
+        }
+        p.edit().putString("json_$id", json.toString()).apply()
         writeIndex(context, list(context).map { if (it.id == id) it.copy(modified = System.currentTimeMillis()) else it })
     }
 

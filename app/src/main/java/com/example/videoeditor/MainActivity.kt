@@ -1103,8 +1103,8 @@ class MainActivity : AppCompatActivity() {
     /** Fills the list under the big buttons with every saved project, finished or not. */
     private fun refreshHome() {
         thread {
-            val rows = Store.list(this).map { info ->
-                val saved = Store.loadById(this, info.id)
+            val rows = Store.list(this).mapNotNull { info ->
+                val saved = Store.loadById(this, info.id) ?: return@mapNotNull null
                 val key = "${info.id}@${info.modified}"
                 if (!homeThumbs.containsKey(key)) firstFrame(saved)?.let { homeThumbs[key] = it }
                 Triple(info, saved, homeThumbs[key])
@@ -1327,8 +1327,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openProject(id: String, wide: Boolean = false) {
+        val loaded = Store.loadById(this, id)
+        if (loaded == null) {
+            Notice.show(this, "این پروژه باز نشد؛ اطلاعات ذخیره‌شده‌اش خوانده نمی‌شود.", error = true)
+            return
+        }
         Store.open(this, id)
-        project = Store.loadById(this, id)
+        project = loaded
         positionMs = Store.loadPosition(this).coerceIn(0, project.lengthMs)
         nextWide = wide
         openEditor()

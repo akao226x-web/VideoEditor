@@ -744,7 +744,7 @@ class PhotoEditorActivity : AppCompatActivity() {
         worker.shutdownNow()
         // release() waits for a running recognition to finish, so it must not run on the UI thread
         OcrEngine.cancel()
-        Thread { OcrEngine.release() }.apply { name = "ocr-release"; isDaemon = true }.start()
+        OcrEngine.releaseInBackground()
         super.onDestroy()
     }
 
@@ -1561,7 +1561,7 @@ class PhotoEditorActivity : AppCompatActivity() {
     private val modelPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null && modelCode.isNotEmpty()) {
             val ok = OcrLanguages.importFile(this, modelCode, uri)
-            Toast.makeText(this, if (ok) "زبان نصب شد" else "فایل زبان درست نبود", Toast.LENGTH_SHORT).show()
+            Notice.show(this, if (ok) "زبان نصب شد" else "فایل زبان درست نبود", error = !ok)
             modelDone?.invoke()
         }
     }
@@ -1878,8 +1878,8 @@ class PhotoEditorActivity : AppCompatActivity() {
                             }, { cancelled || !dialog.isShowing })
                             runOnUiThread {
                                 downloading = ""
-                                if (!ok && !cancelled) Toast.makeText(this, "دانلود انجام نشد؛ اینترنت رو بررسی کن یا فایل رو وارد کن.", Toast.LENGTH_LONG).show()
-                                OcrEngine.release()
+                                if (!ok && !cancelled) Notice.show(this, "دانلود انجام نشد؛ اینترنت رو بررسی کن یا فایل رو وارد کن.", error = true)
+                                OcrEngine.releaseInBackground()
                                 if (dialog.isShowing) fill()
                                 changed()
                             }
@@ -1888,7 +1888,7 @@ class PhotoEditorActivity : AppCompatActivity() {
                     row.addView(chip("وارد کردن فایل", false) {
                         modelCode = lang.code
                         modelDone = {
-                            OcrEngine.release()
+                            OcrEngine.releaseInBackground()
                             if (dialog.isShowing) fill()
                             changed()
                         }
@@ -1897,7 +1897,7 @@ class PhotoEditorActivity : AppCompatActivity() {
                 } else if (installed && !lang.bundled) {
                     row.addView(chip("حذف", false) {
                         OcrLanguages.remove(this, lang.code)
-                        OcrEngine.release()
+                        OcrEngine.releaseInBackground()
                         fill()
                         changed()
                     })
