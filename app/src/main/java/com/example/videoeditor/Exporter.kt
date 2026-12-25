@@ -62,7 +62,7 @@ class Exporter(private val context: Context, private val project: Project, short
     private val whiteSheet: Bitmap by lazy { Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also { it.eraseColor(android.graphics.Color.WHITE) } }
     val frameSize: Pair<Int, Int> get() = size
     private val retrievers = HashMap<Long, MediaMetadataRetriever>()
-    private val textPictures = HashMap<Pair<Long, String>, Bitmap>()
+    private val textPictures = BoundedCache<Pair<Long, String>, Bitmap>(96)
     private val livePictures = HashMap<Long, Pair<Long, Bitmap>>()
     private val stillPictures = HashMap<Long, Bitmap>()
     private val empty = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888)

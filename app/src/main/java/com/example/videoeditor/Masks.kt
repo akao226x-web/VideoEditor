@@ -118,10 +118,11 @@ object MaskMath {
 
     const val TEX = 288
     private const val UNIT = 96f
-    private val baked = HashMap<List<Any>, Bitmap>()
+    private val baked = BoundedCache<List<Any>, Bitmap>(24)
 
     /** The shape on its own square: it fills the middle two thirds, so a soft edge has room outside. */
-    fun bake(m: TrackedMask): Bitmap = baked.getOrPut(listOf(m.kind, m.points, (m.feather * 20).toInt())) {
+    // The exact feather is part of the key: two feathers that differ slightly must not share a bake
+    fun bake(m: TrackedMask): Bitmap = baked.getOrPut(listOf(m.kind, m.points, m.feather)) {
         val bmp = Bitmap.createBitmap(TEX, TEX, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val c = TEX / 2f

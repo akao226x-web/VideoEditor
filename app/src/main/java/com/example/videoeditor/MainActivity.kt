@@ -111,7 +111,7 @@ class MainActivity : AppCompatActivity() {
     /** Small copy of the video picture, used to preview glow and glitch. */
     private var fxPicture: Bitmap? = null
     /** Last pictures of clips, prepared ahead so a swipe starts without a pause. */
-    private val swipePictures = HashMap<List<Any>, Bitmap?>()
+    private val swipePictures = BoundedCache<List<Any>, Bitmap?>(12)
     private var gradeKey: List<Float>? = null
     private var grayFilter: ColorMatrixColorFilter? = null
     private val editBorder by lazy { GradientDrawable().apply { setStroke(dp(1), ACCENT) } }
@@ -5319,8 +5319,16 @@ class MainActivity : AppCompatActivity() {
         frameLoader.execute {
             val picture = runCatching {
                 if (overlay.isVideo) {
-                    val retriever = retrievers.getOrPut(overlay.id) {
-                        MediaMetadataRetriever().apply { setDataSource(this@MainActivity, overlay.uri) }
+                    val retriever = retrievers[overlay.id] ?: MediaMetadataRetriever().let { opened ->
+                        // A video that cannot be opened must not leave its native reader behind
+                        try {
+                            opened.setDataSource(this@MainActivity, overlay.uri)
+                        } catch (e: Exception) {
+                            runCatching { opened.release() }
+                            throw e
+                        }
+                        retrievers[overlay.id] = opened
+                        opened
                     }
                     Media.frame(retriever, step.first * 200, 360, 360)
                 } else Media.picture(this, overlay.uri, 720)
@@ -5433,6 +5441,16 @@ class MainActivity : AppCompatActivity() {
 
     private fun runExport(shortSide: Int, quality: Int, fps: Int) {
         if (exporter != null) return warn("خروجی در حال ساخته شدن است")
+        try {
+            startExport(shortSide, quality, fps)
+        } catch (t: Throwable) {
+            // Whatever went wrong, the busy screen goes away and the half-built export is released
+            finishExport()
+            fail("خروجی شروع نشد: ${t.message ?: t.javaClass.simpleName}")
+        }
+    }
+
+    private fun startExport(shortSide: Int, quality: Int, fps: Int) {
         // Exports that were left behind (the app was closed during one) are removed; the new one is not old
         val now = System.currentTimeMillis()
         cacheDir.listFiles { f -> f.name.startsWith("export_") && now - f.lastModified() > 60 * 60 * 1000L }?.forEach { it.delete() }

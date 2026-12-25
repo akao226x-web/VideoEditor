@@ -55,3 +55,25 @@ internal fun clampTrim(value: Long, low: Long, high: Long): Long = value.coerceI
  */
 internal fun unusedMedia(files: Map<String, Long>, used: Set<String>, now: Long, recentMs: Long): List<String> =
     files.filter { (path, modified) -> path !in used && now - modified > recentMs }.keys.toList()
+
+/**
+ * A map that keeps only the most recently used entries, so a long session cannot grow it without limit.
+ * Evicted values are only dropped, never recycled, because a picture may still be on its way to the screen.
+ * getOrPut does not hold the lock while the value is made, so a slow render never blocks the UI thread.
+ */
+internal class BoundedCache<K, V>(private val limit: Int) {
+    private val map = object : LinkedHashMap<K, V>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>?): Boolean = size > limit
+    }
+
+    @Synchronized operator fun get(key: K): V? = map[key]
+    @Synchronized operator fun set(key: K, value: V) { map[key] = value }
+    @Synchronized operator fun contains(key: K): Boolean = map.containsKey(key)
+
+    fun getOrPut(key: K, make: () -> V): V {
+        get(key)?.let { return it }
+        val made = make()
+        set(key, made)
+        return made
+    }
+}

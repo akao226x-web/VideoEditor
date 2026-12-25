@@ -16,9 +16,9 @@ object MaskCpu {
     private var bufA = IntArray(0)
     private var bufB = IntArray(0)
     private var cover = ByteArray(0)
-    private val alphaCache = HashMap<List<Any>, ByteArray>()
+    private val alphaCache = BoundedCache<List<Any>, ByteArray>(32)
 
-    private fun alphaOf(m: TrackedMask): ByteArray = alphaCache.getOrPut(listOf(m.kind, m.points, (m.feather * 20).toInt())) {
+    private fun alphaOf(m: TrackedMask): ByteArray = alphaCache.getOrPut(listOf(m.kind, m.points, m.feather)) {
         val bmp = MaskMath.bake(m)
         val px = IntArray(MaskMath.TEX * MaskMath.TEX)
         bmp.getPixels(px, 0, MaskMath.TEX, 0, 0, MaskMath.TEX, MaskMath.TEX)

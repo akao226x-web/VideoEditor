@@ -76,3 +76,25 @@ class UnusedMediaTest {
         assertEquals(listOf("unused-old"), removed)
     }
 }
+
+class BoundedCacheTest {
+    @Test
+    fun keepsOnlyTheMostRecentEntries() {
+        val cache = BoundedCache<Int, String>(2)
+        cache[1] = "a"
+        cache[2] = "b"
+        cache.getOrPut(3) { "c" }
+        assertTrue(1 !in cache)
+        assertEquals("b", cache[2])
+        assertEquals("c", cache[3])
+    }
+
+    @Test
+    fun getOrPutMakesOnlyOnce() {
+        val cache = BoundedCache<String, Int>(4)
+        var made = 0
+        cache.getOrPut("k") { ++made }
+        cache.getOrPut("k") { ++made }
+        assertEquals(1, made)
+    }
+}
