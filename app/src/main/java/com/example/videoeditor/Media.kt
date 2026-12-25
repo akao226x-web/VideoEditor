@@ -23,6 +23,14 @@ object Media {
         return if (ok) Uri.fromFile(file) else null
     }
 
+    /** Saves a frozen picture among the project's media, so it is cleaned up like any other copy. */
+    fun saveFrame(context: Context, bitmap: Bitmap): Uri? {
+        val file = File(folder(context), "f${newId()}.jpg")
+        val ok = runCatching { file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it) } }.isSuccess
+        if (!ok) file.delete()
+        return if (ok) Uri.fromFile(file) else null
+    }
+
     fun import(context: Context, uri: Uri): Uri? {
         val file = File(folder(context), "m${System.currentTimeMillis()}")
         val copied = runCatching {
@@ -34,13 +42,21 @@ object Media {
         return if (copied) Uri.fromFile(file) else null
     }
 
-    /** Removes copies that no saved project uses any more. */
+    /**
+     * Removes copies that no project uses. The projects passed in are the saved ones plus the one open now, and a
+     * file written in the last hour is kept: it may belong to a project that has not been saved yet.
+     */
     fun cleanUp(context: Context, projects: List<Project>) {
+        // Chroma backgrounds are copies in this folder too, so a project that uses one keeps it
         val used = projects.flatMap { project ->
-            project.clips.map { it.uri } + project.sounds.map { it.uri } + project.overlays.map { it.uri }
+            project.clips.map { it.uri } + project.sounds.map { it.uri } + project.overlays.map { it.uri } +
+                project.clips.mapNotNull { it.chroma?.background } + project.overlays.mapNotNull { it.chroma?.background }
         }.mapNotNull { it.path }.toSet()
-        folder(context).listFiles()?.filter { it.path !in used }?.forEach { it.delete() }
+        val files = folder(context).listFiles()?.associate { it.path to it.lastModified() } ?: return
+        for (path in unusedMedia(files, used, System.currentTimeMillis(), RECENT_MS)) File(path).delete()
     }
+
+    private const val RECENT_MS = 60 * 60 * 1000L
 
     /** A picture, upright and no larger than maxSide. */
     fun picture(context: Context, uri: Uri, maxSide: Int): Bitmap =

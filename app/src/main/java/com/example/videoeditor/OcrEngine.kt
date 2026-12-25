@@ -125,7 +125,14 @@ object OcrEngine {
     }
 
     /** Stops the reading that is going on; the call that is waiting for it ends early. */
+    // Counts the cancels. A reading that started before a cancel must not be used, even if it ended normally.
+    @Volatile private var cancels = 0
+
+    /** The cancel count now; compare it after a reading to know whether that reading was cancelled. */
+    fun cancelCount(): Int = cancels
+
     fun cancel() {
+        cancels++
         synchronized(stopLock) { running?.stop() }
     }
 
@@ -210,6 +217,7 @@ object OcrEngine {
             return OcrResult(source.width, source.height, words)
         } finally {
             synchronized(stopLock) { running = null }
+            onProgress = null
             if (small !== source) small.recycle()
             engine.clear()
         }

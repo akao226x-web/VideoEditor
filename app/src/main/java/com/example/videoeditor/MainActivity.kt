@@ -355,7 +355,7 @@ class MainActivity : AppCompatActivity() {
         Store.close(this)
         project = Project()
         positionMs = 0
-        val keepProjects = Store.loadAll(this); thread { runCatching { Media.cleanUp(this, keepProjects) } }
+        val keepProjects = Store.loadAll(this) + listOf(project); thread { runCatching { Media.cleanUp(this, keepProjects) } }
         buildUi()
         AssistantOverlay.attach(this) { if (home.visibility == View.VISIBLE) "home" else "video" }
         player.setVideoTextureView(texture)
@@ -1310,7 +1310,7 @@ class MainActivity : AppCompatActivity() {
             .setTitle("«${info.name}» حذف شود؟")
             .setPositiveButton("حذف") { _, _ ->
                 Store.delete(this, info.id)
-                val keepProjects = Store.loadAll(this); thread { runCatching { Media.cleanUp(this, keepProjects) } }
+                val keepProjects = Store.loadAll(this) + listOf(project); thread { runCatching { Media.cleanUp(this, keepProjects) } }
                 refreshHome()
             }
             .setNegativeButton("انصراف", null)
@@ -3743,12 +3743,11 @@ class MainActivity : AppCompatActivity() {
                 } finally {
                     runCatching { retriever.release() }
                 }
-                val file = java.io.File(filesDir, "freeze_${newId()}.jpg")
-                file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.JPEG, 92, it) }
                 val w = bitmap.width
                 val h = bitmap.height
+                val uri = Media.saveFrame(this, bitmap) ?: error("فریم ذخیره نشد")
                 bitmap.recycle()
-                Triple(Uri.fromFile(file), w, h)
+                Triple(uri, w, h)
             }
             runOnUiThread {
                 loading.visibility = View.GONE
@@ -5351,6 +5350,8 @@ class MainActivity : AppCompatActivity() {
     // ---------- Export ----------
 
     private fun export() {
+        // A second export would take over the first one's state; one at a time
+        if (exporter != null) return warn("خروجی در حال ساخته شدن است")
         pause()
         closePanel()
         select(null)
@@ -5431,7 +5432,11 @@ class MainActivity : AppCompatActivity() {
             .coerceIn(500_000, 30_000_000)
 
     private fun runExport(shortSide: Int, quality: Int, fps: Int) {
-        val output = File(cacheDir, "export_${System.currentTimeMillis()}.mp4")
+        if (exporter != null) return warn("خروجی در حال ساخته شدن است")
+        // Exports that were left behind (the app was closed during one) are removed; the new one is not old
+        val now = System.currentTimeMillis()
+        cacheDir.listFiles { f -> f.name.startsWith("export_") && now - f.lastModified() > 60 * 60 * 1000L }?.forEach { it.delete() }
+        val output = File(cacheDir, "export_$now.mp4")
         exportCancelled = false
         exportFile = output
         // Free the phone's decoders for the export
@@ -5599,6 +5604,8 @@ class MainActivity : AppCompatActivity() {
         handler.removeCallbacksAndMessages(null)
         Choreographer.getInstance().removeFrameCallback(ticker)
         exportCancelled = true
+        // A running export is stopped and its partial file removed; a finished one is left to saveToGallery
+        if (transformer != null) exportFile?.delete()
         runCatching { transformer?.cancel() }
         transformer = null
         exporter?.release()

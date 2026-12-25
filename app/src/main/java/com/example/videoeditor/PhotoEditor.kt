@@ -1598,9 +1598,11 @@ class PhotoEditorActivity : AppCompatActivity() {
             percent = 0
             message = ""
             rebuild(build)
+            val cancelsAtStart = OcrEngine.cancelCount()
             worker.execute {
                 var found: OcrResult? = null
                 var failure = ""
+                var cancelled = false
                 try {
                     found = OcrEngine.recognize(this, source) { p ->
                         if (p / 10 != percent / 10) runOnUiThread {
@@ -1608,7 +1610,10 @@ class PhotoEditorActivity : AppCompatActivity() {
                             if (panelOpen && scanning) rebuild(build)
                         }
                     }
-                    if (found == null) failure = "هیچ زبانی نصب نیست. از «زبان‌ها» یکی نصب کن."
+                    // A cancelled reading stops early and holds only some of the words: it is thrown away
+                    cancelled = OcrEngine.cancelCount() != cancelsAtStart
+                    if (cancelled) found = null
+                    else if (found == null) failure = "هیچ زبانی نصب نیست. از «زبان‌ها» یکی نصب کن."
                 } catch (e: OutOfMemoryError) {
                     failure = "حافظه‌ی گوشی برای خواندن این عکس کافی نیست."
                 } catch (e: Exception) {
@@ -1619,6 +1624,12 @@ class PhotoEditorActivity : AppCompatActivity() {
                 runOnUiThread {
                     scanning = false
                     if (!panelOpen) return@runOnUiThread
+                    // Nothing is written to the picture when the reading was cancelled or the picture has changed since
+                    if (cancelled || key != sourceKey()) {
+                        message = if (cancelled) "خواندن نوشته‌ها لغو شد" else ""
+                        rebuild(build)
+                        return@runOnUiThread
+                    }
                     ocrResult = finished
                     ocrFor = key
                     message = failure

@@ -225,7 +225,8 @@ object TextMotion {
 /** Speed ramps inside a piece of video. Every curve has an average of 1, so the length stays the same. */
 object Velocity {
     val names = listOf("بدون", "آرام-سریع", "سریع-آرام", "شروع آرام", "پایان آرام", "ضربه‌ای")
-    private val cache = HashMap<Int, FloatArray>()
+    // Read by the export thread and the UI thread at once, so the cache is a concurrent map
+    private val cache = java.util.concurrent.ConcurrentHashMap<Int, FloatArray>()
 
     fun profile(kind: Int): FloatArray = cache.getOrPut(kind) {
         val raw = FloatArray(16) { i ->

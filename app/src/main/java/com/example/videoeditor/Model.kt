@@ -166,31 +166,10 @@ data class Clip(
     val isTransformed: Boolean get() = keyframes.isNotEmpty() || base != Keyframe(0)
 
     /** Source time, counted from startMs, that has been played after localMs of the piece. */
-    fun srcFromLocal(localMs: Long): Long {
-        if (velocity == 0 || endMs <= startMs) return (localMs * speed).toLong()
-        val prof = Velocity.profile(velocity)
-        val f = (localMs.toFloat() / lengthMs.coerceAtLeast(1)).coerceIn(0f, 1f) * 16
-        val i = f.toInt().coerceAtMost(15)
-        var acc = 0f
-        for (j in 0 until i) acc += prof[j]
-        acc += prof[i] * (f - i)
-        return (acc / 16f * (endMs - startMs)).toLong()
-    }
+    fun srcFromLocal(localMs: Long): Long = Pacing.srcFromLocal(localMs, lengthMs, endMs - startMs, speed, velocity)
 
     /** The other way round: how far into the piece a source time (from startMs) is reached. */
-    fun localFromSrc(srcMs: Long): Long {
-        if (velocity == 0 || endMs <= startMs) return (srcMs / speed).toLong()
-        val prof = Velocity.profile(velocity)
-        val target = (srcMs.toFloat() / (endMs - startMs)).coerceIn(0f, 1f) * 16
-        var j = 0
-        var acc = 0f
-        while (j < 15 && acc + prof[j] < target) {
-            acc += prof[j]
-            j++
-        }
-        val frac = ((target - acc) / prof[j]).coerceIn(0f, 1f)
-        return ((j + frac) / 16f * lengthMs).toLong()
-    }
+    fun localFromSrc(srcMs: Long): Long = Pacing.localFromSrc(srcMs, lengthMs, endMs - startMs, speed, velocity)
 
     /** Playback speed of the source at this moment of the piece. */
     fun speedAt(localMs: Long): Float {

@@ -17,6 +17,10 @@ android {
         // x86 chips are left out to keep the file small.
         ndk { abiFilters += listOf("armeabi-v7a", "arm64-v8a") }
     }
+    testOptions {
+        // Unit tests cover only plain logic; Android stubs return defaults instead of throwing
+        unitTests.isReturnDefaultValues = true
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -37,4 +41,5 @@ dependencies {
     implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")
     implementation("com.google.android.gms:play-services-tasks:18.2.0")
     implementation("com.github.adaptech-cz.Tesseract4Android:tesseract4android:4.7.0")
+    testImplementation("junit:junit:4.13.2")
 }

@@ -160,9 +160,11 @@ object MaskMath {
 object MaskStore {
     fun toJson(masks: List<TrackedMask>): JSONArray = JSONArray().also { arr -> masks.forEach { arr.put(write(it)) } }
 
-    fun fromJson(arr: JSONArray?): List<TrackedMask> = runCatching {
-        if (arr == null) emptyList() else (0 until arr.length()).map { read(arr.getJSONObject(it)) }
-    }.getOrDefault(emptyList())
+    /** One damaged mask is skipped; the others are kept, so a single bad entry cannot erase every mask on the next save. */
+    fun fromJson(arr: JSONArray?): List<TrackedMask> {
+        if (arr == null) return emptyList()
+        return (0 until arr.length()).mapNotNull { i -> runCatching { read(arr.getJSONObject(i)) }.getOrNull() }
+    }
 
     private fun write(m: TrackedMask) = JSONObject()
         .put("id", m.id).put("name", m.name).put("uri", m.uri).put("kind", m.kind)

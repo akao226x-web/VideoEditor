@@ -72,6 +72,8 @@ class Exporter(private val context: Context, private val project: Project, short
     private val lock = Any()
     private var closed = false
     private val brokenOverlays = HashSet<Long>()
+    // Files this export wrote to the cache; they are removed when the export is released
+    private val tempFiles = ArrayList<File>()
 
     fun release() {
         thread(isDaemon = true, name = "export-release") {
@@ -79,6 +81,8 @@ class Exporter(private val context: Context, private val project: Project, short
                 closed = true
                 retrievers.values.forEach { runCatching { it.release() } }
                 retrievers.clear()
+                tempFiles.forEach { it.delete() }
+                tempFiles.clear()
             }
         }
     }
@@ -147,19 +151,11 @@ class Exporter(private val context: Context, private val project: Project, short
 
     /** volume gets the milliseconds since the start of the audio. */
     private fun gainFollowing(volume: (Long) -> Float) = object : GainProcessor.GainProvider {
-        // The curve is read once per 10 ms: the processor asks for every sample, and building a keyframe each time was costly
-        private var step = Long.MIN_VALUE
-        private var gain = 1f
+        // Read once per 10 ms: the processor asks for every sample, and building a keyframe each time was costly
+        private val curve = StepCurve(10) { volume(it).coerceIn(0f, 1f) }
 
-        override fun getGainFactorAtSamplePosition(samplePosition: Long, sampleRate: Int): Float {
-            val ms = samplePosition * 1000 / sampleRate
-            val current = ms / 10
-            if (current != step) {
-                step = current
-                gain = volume(current * 10).coerceIn(0f, 1f)
-            }
-            return gain
-        }
+        override fun getGainFactorAtSamplePosition(samplePosition: Long, sampleRate: Int): Float =
+            curve.at(samplePosition * 1000 / sampleRate)
 
         override fun isUnityUntil(samplePosition: Long, sampleRate: Int): Long =
             if (getGainFactorAtSamplePosition(samplePosition, sampleRate) == 1f) samplePosition + 1
@@ -170,7 +166,8 @@ class Exporter(private val context: Context, private val project: Project, short
         listOf(GainProcessor(DefaultGainProvider.Builder(volume).build()))
 
     private fun blackItem(at: Long, length: Long): EditedMediaItem {
-        val file = File(context.cacheDir, "black.png")
+        val file = File(context.cacheDir, "black_${System.nanoTime()}.png")
+        synchronized(lock) { tempFiles += file }
         val black = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.BLACK) }
         file.outputStream().use { black.compress(Bitmap.CompressFormat.PNG, 100, it) }
         black.recycle()
