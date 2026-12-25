@@ -71,7 +71,9 @@ jobs:
               javap -c -p -cp $d/cls $(echo ${f%.class} | tr / .) 2>/dev/null | grep -q 'loadLibrary' && echo "    ${f%.class}"
             done
             echo "  Engine static initializer:"
-            javap -c -p -cp $d/cls com.google.android.filament.Engine 2>/dev/null | grep -A12 "static {}" | cut -c1-160
+            javap -c -p -cp $d/cls com.google.android.filament.Engine 2>/dev/null | grep -A200 "static {}" | sed -n "1,200p" | grep -E "Filament|loadLibrary|return|static" | cut -c1-170
+          echo "  Filament class methods:"
+          javap -p -cp $d/cls com.google.android.filament.Filament 2>/dev/null | cut -c1-170
           done
       - name: Publish experimental pre-release
         env:
