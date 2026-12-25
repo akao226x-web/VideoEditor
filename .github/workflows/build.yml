@@ -61,11 +61,17 @@ jobs:
               cls=${f%.class}
               for m in $(javap -p -cp $d/cls $(echo $cls | tr / .) 2>/dev/null | grep ' native ' | sed 's/(.*//' | awk '{print $NF}'); do
                 total=$((total+1))
-                sym=$(echo $cls | tr / _)_$m
-                if ! grep -q -E "^${sym}(__.*)?$" $d/exports.txt; then missing=$((missing+1)); [ $missing -le 15 ] && echo "  MISSING native $cls.$m"; fi
+                sym=Java_$(echo $cls | tr / _)_$m
+                if ! grep -q -E "^${sym}(__.*)?$" $d/exports.txt; then missing=$((missing+1)); [ $missing -le 5 ] && echo "  MISSING native $cls.$m"; fi
               done
             done
             echo "  java native methods: $total, missing exported symbols: $missing"
+            echo "  classes calling System.loadLibrary:"
+            for f in $(cd $d/cls && find com -name '*.class'); do
+              javap -c -p -cp $d/cls $(echo ${f%.class} | tr / .) 2>/dev/null | grep -q 'loadLibrary' && echo "    ${f%.class}"
+            done
+            echo "  Engine static initializer:"
+            javap -c -p -cp $d/cls com.google.android.filament.Engine 2>/dev/null | grep -A12 "static {}" | cut -c1-160
           done
       - name: Publish experimental pre-release
         env:
