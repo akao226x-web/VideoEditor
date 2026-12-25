@@ -33,6 +33,40 @@ jobs:
           echo "APK_BYTES=$(stat -c %s $APK)"
           unzip -l $APK | awk '/lib\//{print $4}' | sed 's#lib/\([^/]*\)/.*#\1#' | sort | uniq -c
           unzip -l $APK | grep -i "libfilament" | awk '{print $1, $4}'
+      - name: Verify Filament Java/native match (diagnostics)
+        if: always()
+        continue-on-error: true
+        run: |
+          set +e
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          echo "== RESOLVED FILAMENT DEPS (debugRuntimeClasspath) =="
+          gradle -q :app:dependencies --configuration debugRuntimeClasspath 2>/dev/null | grep -i "filament\|gltf" | sort -u
+          echo "== CACHED FILAMENT AARS =="
+          find ~/.gradle/caches/modules-2 -path '*com.google.android.filament*' -name '*.aar' | sort
+          echo "== APK NATIVE SHA256 =="
+          for abi in arm64-v8a armeabi-v7a; do for l in libfilament-jni libfilamat-jni libgltfio-jni; do
+            echo "APK $abi/$l $(unzip -p $APK lib/$abi/$l.so | sha256sum | cut -c1-16)"; done; done
+          W=/tmp/fchk; rm -rf $W; mkdir -p $W
+          for aar in $(find ~/.gradle/caches/modules-2 -path '*com.google.android.filament*' -name '*.aar' | sort); do
+            d=$W/$(echo $aar | md5sum | cut -c1-8); mkdir -p $d
+            unzip -q -o $aar -d $d
+            echo "== AAR $(echo $aar | sed 's#.*/files-2.1/##') =="
+            for so in $d/jni/*/*.so; do [ -f "$so" ] && echo "  $(basename $(dirname $so))/$(basename $so) sha256 $(sha256sum $so | cut -c1-16)"; done
+            [ -f $d/classes.jar ] || continue
+            mkdir -p $d/cls && unzip -q -o $d/classes.jar -d $d/cls
+            : > $d/exports.txt
+            for so in $d/jni/arm64-v8a/*.so; do nm -D --defined-only $so | awk '{print $3}' >> $d/exports.txt; done
+            total=0; missing=0
+            for f in $(cd $d/cls && find com/google/android/filament -name '*.class' | grep -v '\$'); do
+              cls=${f%.class}
+              for m in $(javap -p -cp $d/cls $(echo $cls | tr / .) 2>/dev/null | grep ' native ' | sed 's/(.*//' | awk '{print $NF}'); do
+                total=$((total+1))
+                sym=$(echo $cls | tr / _)_$m
+                if ! grep -q -E "^${sym}(__.*)?$" $d/exports.txt; then missing=$((missing+1)); [ $missing -le 15 ] && echo "  MISSING native $cls.$m"; fi
+              done
+            done
+            echo "  java native methods: $total, missing exported symbols: $missing"
+          done
       - name: Publish experimental pre-release
         env:
           GH_TOKEN: ${{ github.token }}
