@@ -149,7 +149,7 @@ object Store {
             JSONObject().put("uri", c.uri.toString()).put("duration", c.sourceDurationMs)
                 .put("width", c.width).put("height", c.height)
                 .put("start", c.startMs).put("end", c.endMs)
-                .put("speed", c.speed.toDouble()).put("volume", c.volume.toDouble())
+                .put("speed", c.speed.toDouble()).put("volume", c.volume.toDouble()).put("velocity", c.velocity)
                 .put("rotation", c.rotation).put("gray", c.gray)
                 .put("keys", JSONArray().apply { c.keyframes.forEach { put(key(it)) } })
                 .put("base", key(c.base)).put("transition", c.transition)
@@ -261,7 +261,7 @@ object Store {
                 o.getInt("rotation"), o.getBoolean("gray"),
                 (0 until keys.length()).map { key(keys.getJSONArray(it), Ease.HOLD) },
                 key(o.getJSONArray("base")), o.optInt("transition"),
-                o.optInt("swipeMs", 300), o.optDouble("swipePower", 0.35).toFloat(), 0, keys(o, "volKeys"),
+                o.optInt("swipeMs", 300), o.optDouble("swipePower", 0.35).toFloat(), o.optInt("velocity"), keys(o, "volKeys"),
                 cutoutOf(o.optJSONObject("cutout")),
                 chromaOf(o.optJSONObject("chroma")),
                 o.optBoolean("photo"),

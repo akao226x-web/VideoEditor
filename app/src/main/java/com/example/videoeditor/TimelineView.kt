@@ -418,11 +418,11 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
                     val moved = (dx / pxPerMs * original.speed).toLong()
                     val least = (300 * original.speed).toLong()
                     if (mode == Mode.TRIM_START) {
-                        val start = if (original.photo) 0L else (original.startMs + moved).coerceIn(0L, original.endMs - least)
-                        val end = if (original.photo) (original.endMs - moved).coerceIn(least, original.sourceDurationMs) else original.endMs
+                        val start = if (original.photo) 0L else (original.startMs + moved).coerceIn(0L, maxOf(0L, original.endMs - least))
+                        val end = if (original.photo) (original.endMs - moved).coerceIn(least, maxOf(least, original.sourceDurationMs)) else original.endMs
                         listener.onTrim(trimIndex, start, end)
                     } else {
-                        val end = (original.endMs + moved).coerceIn(original.startMs + least, original.sourceDurationMs)
+                        val end = (original.endMs + moved).coerceIn(original.startMs + least, maxOf(original.startMs + least, original.sourceDurationMs))
                         listener.onTrim(trimIndex, original.startMs, end)
                     }
                     return true
