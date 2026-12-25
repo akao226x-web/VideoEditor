@@ -75,21 +75,6 @@ class CgiActivity : AppCompatActivity() {
 
     private enum class Tool { SELECT, MOVE, ROTATE, SCALE, MATERIAL, LIGHT }
 
-        val id: Int,
-        var name: String,
-        val kind: CgiKind,
-        var color: Int,
-        var base: CgiPose,
-        var keys: List<CgiKey>
-    ) {
-        var visible = true
-        var locked = false
-        fun pose(f: Int): CgiPose = CgiPose.sample(keys, base, f)
-        fun copy(): CgiObj = CgiObj(id, name, kind, color, base, keys).also {
-            it.visible = visible
-            it.locked = locked
-        }
-    }
 
 
     private class Mesh(val verts: List<CgiVec>, val faces: List<IntArray>)

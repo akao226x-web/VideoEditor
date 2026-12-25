@@ -64,6 +64,21 @@ internal data class CgiKey(val frame: Int, val pose: CgiPose)
 internal enum class CgiKind { CUBE, SPHERE, PYRAMID, PLANE }
 
 internal class CgiObj(
+    val id: Int,
+    var name: String,
+    val kind: CgiKind,
+    var color: Int,
+    var base: CgiPose,
+    var keys: List<CgiKey>
+) {
+    var visible = true
+    var locked = false
+    fun pose(f: Int): CgiPose = CgiPose.sample(keys, base, f)
+    fun copy(): CgiObj = CgiObj(id, name, kind, color, base, keys).also {
+        it.visible = visible
+        it.locked = locked
+    }
+}
 
 /** The whole scene. Lists are replaced, never edited in place, so a copy is cheap and safe. */
 internal class CgiScene {
