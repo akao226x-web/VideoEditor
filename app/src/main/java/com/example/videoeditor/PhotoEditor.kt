@@ -742,7 +742,9 @@ class PhotoEditorActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         worker.shutdownNow()
-        OcrEngine.release()
+        // release() waits for a running recognition to finish, so it must not run on the UI thread
+        OcrEngine.cancel()
+        Thread { OcrEngine.release() }.apply { name = "ocr-release"; isDaemon = true }.start()
         super.onDestroy()
     }
 
@@ -2247,6 +2249,7 @@ class PhotoEditorActivity : AppCompatActivity() {
         val pr = processed ?: return
         saveButton.text = "…"
         worker.execute {
+            var created: Uri? = null
             val ok = runCatching {
                 // The saved picture is worked out again from the full-size original so nothing is lost to the screen copy
                 val full = PhotoProcessor.process(st)
@@ -2257,15 +2260,20 @@ class PhotoEditorActivity : AppCompatActivity() {
                     put(MediaStore.Images.Media.MIME_TYPE, if (transparent) "image/png" else "image/jpeg")
                     put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/Creative")
                 }
-                val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)!!
-                contentResolver.openOutputStream(uri)!!.use {
+                val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: error("MediaStore insert returned null")
+                created = uri
+                val stream = contentResolver.openOutputStream(uri) ?: error("no output stream for $uri")
+                val wrote = stream.use {
                     if (transparent) bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) else {
                         val flat = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
                         Canvas(flat).apply { drawColor(Color.WHITE); drawBitmap(bitmap, 0f, 0f, null) }
                         flat.compress(Bitmap.CompressFormat.JPEG, 95, it)
                     }
                 }
+                check(wrote) { "bitmap compression failed" }
             }.isSuccess
+            if (!ok) created?.let { runCatching { contentResolver.delete(it, null, null) } }
             runOnUiThread {
                 IconLabels.show(saveButton, if (ok) R.drawable.ic_check else R.drawable.ic_close, if (ok) "ذخیره شد" else "ناموفق", Color.WHITE)
                 saveButton.postDelayed({ IconLabels.show(saveButton, R.drawable.ic_download, "ذخیره", Color.WHITE) }, 2200)

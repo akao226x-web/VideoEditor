@@ -16,10 +16,18 @@ object Store {
         if (p.contains("index") || !p.contains("json")) return
         val text = p.getString("json", null)
         val index = JSONArray()
-        // The single project of older versions becomes the first entry of the list
-        if (text != null && parse(text).clips.isNotEmpty()) {
-            index.put(JSONObject().put("id", "first").put("name", "پروژه قبلی").put("modified", System.currentTimeMillis()))
-            p.edit().putString("json_first", text).putLong("position_first", p.getLong("position", 0)).apply()
+        // The single project of older versions becomes the first entry of the list.
+        // If the old JSON cannot be parsed it is kept under "json_unreadable" instead of being dropped.
+        if (text != null) {
+            val parsed = parseOrNull(text)
+            if (parsed == null) {
+                p.edit().putString("json_unreadable", text).putString("index", index.toString()).remove("json").apply()
+                return
+            }
+            if (parsed.clips.isNotEmpty()) {
+                index.put(JSONObject().put("id", "first").put("name", "پروژه قبلی").put("modified", System.currentTimeMillis()))
+                p.edit().putString("json_first", text).putLong("position_first", p.getLong("position", 0)).apply()
+            }
         }
         p.edit().putString("index", index.toString()).remove("json").apply()
     }
@@ -227,7 +235,10 @@ object Store {
             it.optString("bg").takeIf { s -> s.isNotEmpty() }?.let { s -> Uri.parse(s) })
     }
 
-    private fun parse(text: String): Project = runCatching {
+    private fun parse(text: String): Project = parseOrNull(text) ?: Project()
+
+    /** Null when the text is not a readable project, so callers can tell corruption from an empty project. */
+    private fun parseOrNull(text: String): Project? = runCatching {
         val json = JSONObject(text)
         val clips = read(json, "clips") { o ->
             val keys = o.getJSONArray("keys")
@@ -314,5 +325,5 @@ object Store {
         }
         Project(clips.map { it.copy(gray = false) }, sounds, texts, overlays, effects, json.optInt("aspect"), json.optBoolean("fill", true),
             MaskStore.fromJson(json.optJSONArray("masks")), keys(json, "camera"))
-    }.getOrDefault(Project())
+    }.getOrNull()
 }
