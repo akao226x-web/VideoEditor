@@ -15,6 +15,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.provider.MediaStore
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -185,6 +186,10 @@ class CgiActivity : AppCompatActivity() {
     }
 
     private lateinit var viewport: Viewport
+    private var layersPanel: View? = null
+    private var layersList: LinearLayout? = null
+    private var layersSig = ""
+    private var layersOpen = false
     private lateinit var timeline: Timeline
     private lateinit var timelineScroll: ScrollView
     private lateinit var palette: LinearLayout
@@ -205,6 +210,7 @@ class CgiActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         scene.objects.add(CgiObj(scene.nextId++, "مکعب 1", CgiKind.CUBE, VIOLET, CgiPose(CgiVec(0f, 0.5f, 0f), CgiVec.ZERO, CgiVec.ONE), emptyList()))
         selId = scene.objects[0].id
+        layersOpen = resources.displayMetrics.widthPixels >= dp(600)
         setContentView(buildUi())
         refresh()
     }
@@ -333,6 +339,7 @@ class CgiActivity : AppCompatActivity() {
 
     private fun refresh() {
         if (::viewport.isInitialized) viewport.invalidate()
+        if (layersList != null) syncLayers()
         if (::timeline.isInitialized) {
             val h = (dpf(18f) + (scene.objects.size + 1) * dpf(28f)).roundToInt()
             if (h != timelineH) {
@@ -908,7 +915,7 @@ class CgiActivity : AppCompatActivity() {
         top.addView(iconButton(R.drawable.ic_save, "ذخیره پروژه") { saveProject() })
         top.addView(iconButton(R.drawable.ic_download, "بازکردن پروژه") { showOpenProjects() })
         top.addView(iconButton(R.drawable.ic_export, "خروجی تصویر") { exportPng() })
-        top.addView(iconButton(R.drawable.ic_cgi_hierarchy, "سلسله‌مراتب") { showHierarchy() })
+        top.addView(iconButton(R.drawable.ic_cgi_hierarchy, "لایه‌ها") { toggleLayers() })
         top.addView(iconButton(R.drawable.ic_settings, "ویژگی‌ها") { showProps() })
         root.addView(top, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)))
 
@@ -927,6 +934,12 @@ class CgiActivity : AppCompatActivity() {
             buildDisplayOverlay(),
             FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END)
                 .apply { setMargins(dp(6), dp(6), dp(6), dp(6)) }
+        )
+        layersPanel = buildLayersPanel().also { it.visibility = if (layersOpen) View.VISIBLE else View.GONE }
+        stage.addView(
+            layersPanel,
+            FrameLayout.LayoutParams(dp(176), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END)
+                .apply { setMargins(0, dp(60), dp(6), dp(6)) }
         )
         middle.addView(stage, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
         root.addView(middle, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
@@ -1287,53 +1300,111 @@ class CgiActivity : AppCompatActivity() {
         selId = copy.id
     }
 
-    private fun showHierarchy() {
-        val list = LinearLayout(this).apply {
+    // ---- layers panel: a list of the scene that stays beside the viewport ------------------
+
+    private fun toggleLayers() {
+        layersOpen = !layersOpen
+        layersPanel?.visibility = if (layersOpen) View.VISIBLE else View.GONE
+    }
+
+    private fun buildLayersPanel(): View {
+        val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(10), dp(10), dp(10), dp(10))
+            background = rounded(OVERLAY, 14)
+            setPadding(dp(6), dp(6), dp(6), dp(6))
         }
-        val scroll = ScrollView(this).apply { addView(list) }
-        val dlg = AlertDialog.Builder(this).setView(scroll).create()
-        styleDialog(dlg)
-        fun rebuild() {
-            list.removeAllViews()
-            list.addView(hierRow(R.drawable.ic_camera, "دوربین", selId == -2) {
-                selId = -2
+        val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        head.addView(
+            TextView(this@CgiActivity).apply {
+                text = "لایه‌ها"
+                setTextColor(ACCENT)
+                textSize = 14f
+            },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        head.addView(iconButton(R.drawable.ic_cgi_cube, "افزودن شیء") { showAdd() })
+        col.addView(head)
+        val scroll = ScrollView(this)
+        layersList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        scroll.addView(layersList)
+        col.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        return col
+    }
+
+    /** Rebuilds the rows only when the scene or the selection changed, so playback does not rebuild every frame. */
+    private fun syncLayers() {
+        val sig = scene.objects.joinToString("|") { "${it.id}:${it.name}:${it.visible}:${it.locked}" } + "#$selId"
+        if (sig != layersSig) {
+            layersSig = sig
+            rebuildLayers()
+        }
+    }
+
+    private fun rebuildLayers() {
+        val list = layersList ?: return
+        list.removeAllViews()
+        list.addView(layerRow(R.drawable.ic_camera, "دوربین", selId == -2) {
+            selId = -2
+            refresh()
+        })
+        for (o in scene.objects) {
+            val row = layerRow(kindIcon(o.kind), o.name, selId == o.id) {
+                selId = o.id
                 refresh()
-                dlg.dismiss()
-            })
-            for (o in scene.objects) {
-                val row = hierRow(kindIcon(o.kind), o.name, selId == o.id) {
-                    selId = o.id
-                    refresh()
-                    dlg.dismiss()
-                }
-                row.addView(rowIcon(if (o.visible) R.drawable.ic_eye else R.drawable.ic_eye_off) {
-                    o.visible = !o.visible
-                    refresh()
-                    rebuild()
-                })
-                row.addView(rowIcon(if (o.locked) R.drawable.ic_lock else R.drawable.ic_unlock) {
-                    o.locked = !o.locked
-                    refresh()
-                    rebuild()
-                })
-                row.addView(rowIcon(R.drawable.ic_copy) {
-                    duplicate(o)
-                    refresh()
-                    rebuild()
-                })
-                row.addView(rowIcon(R.drawable.ic_delete) {
-                    snap()
-                    scene.objects.remove(o)
-                    if (selId == o.id) selId = -1
-                    refresh()
-                    rebuild()
-                })
-                list.addView(row)
             }
+            row.addView(layerIcon(if (o.visible) R.drawable.ic_eye else R.drawable.ic_eye_off) {
+                o.visible = !o.visible
+                refresh()
+            })
+            row.addView(layerIcon(if (o.locked) R.drawable.ic_lock else R.drawable.ic_unlock) {
+                o.locked = !o.locked
+                refresh()
+            })
+            row.addView(layerIcon(R.drawable.ic_copy) {
+                duplicate(o)
+                refresh()
+            })
+            row.addView(layerIcon(R.drawable.ic_delete) {
+                snap()
+                scene.objects.remove(o)
+                if (selId == o.id) selId = -1
+                refresh()
+            })
+            list.addView(row)
         }
-        rebuild()
-        dlg.show()
+    }
+
+    private fun layerRow(icon: Int, title: String, sel: Boolean, pick: () -> Unit): LinearLayout = LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL
+        background = rounded(if (sel) VIOLET_DARK else 0, 10)
+        setPadding(dp(4), dp(2), dp(2), dp(2))
+        setOnClickListener { pick() }
+        addView(
+            ImageView(this@CgiActivity).apply {
+                setImageResource(icon)
+                setColorFilter(ACCENT)
+            },
+            LinearLayout.LayoutParams(dp(20), dp(20))
+        )
+        addView(
+            TextView(this@CgiActivity).apply {
+                text = title
+                setTextColor(Color.WHITE)
+                textSize = 12f
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(6) }
+        )
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            .apply { bottomMargin = dp(4) }
+    }
+
+    private fun layerIcon(res: Int, action: () -> Unit): ImageView = ImageView(this).apply {
+        setImageResource(res)
+        setColorFilter(ACCENT)
+        setPadding(dp(4), dp(4), dp(4), dp(4))
+        layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+        setOnClickListener { action() }
     }
 }
