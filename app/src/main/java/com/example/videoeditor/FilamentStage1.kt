@@ -51,12 +51,14 @@ fragment {
     class Geometry(val vb: VertexBuffer, val ib: IndexBuffer, val count: Int)
 
     /** Everything the activity needs to keep alive and to animate. */
-    class Stage1Scene(val material: Material, val pieces: List<Piece>)
+    class Stage1Scene(val material: Material, val pieces: List<Piece>, val lights: List<Int>)
 
-    /** Builds the Stage 1 scene into [scene] and returns the handles to keep. */
-    fun build(engine: Engine, scene: Scene): Stage1Scene {
+    /** Builds the Stage 1 scene into [scene] and returns the handles to keep. [trace] receives progress markers. */
+    fun build(engine: Engine, scene: Scene, trace: (String) -> Unit = {}): Stage1Scene {
+        trace("START Stage1: material")
         val material = compileMaterial(engine)
 
+        trace("START Stage1: geometry and instances")
         val floor = Piece(
             upload(engine, plane(10f)),
             material.createInstance().also { setLook(it, 0.82f, 0.80f, 0.86f, 1f, 0.85f, 0f) },
@@ -73,6 +75,7 @@ fragment {
             engine.entityManager.create()
         )
 
+        trace("START Stage1: transforms and renderables")
         place(engine, floor.entity, 0f, 0f, 0f, 1f)
         place(engine, cube.entity, -1.2f, 0.5f, 0f, 1f)
         place(engine, sphere.entity, 1.2f, 0.5f, 0f, 1f)
@@ -81,6 +84,7 @@ fragment {
         renderable(engine, scene, cube, Box(0f, 0f, 0f, 0.5f, 0.5f, 0.5f), castShadows = true)
         renderable(engine, scene, sphere, Box(0f, 0f, 0f, 0.5f, 0.5f, 0.5f), castShadows = true)
 
+        trace("START Stage1: lights")
         val sun = engine.entityManager.create()
         LightManager.Builder(LightManager.Type.SUN)
             .color(1f, 0.96f, 0.9f)
@@ -98,7 +102,22 @@ fragment {
             .build(engine, fill)
         scene.addEntity(fill)
 
-        return Stage1Scene(material, listOf(floor, cube, sphere))
+        return Stage1Scene(material, listOf(floor, cube, sphere), listOf(sun, fill))
+    }
+
+    /**
+     * Releases everything [build] created. Entities go first so the renderables stop referencing
+     * the buffers and instances, then the buffers, instances and the material.
+     */
+    fun destroy(engine: Engine, s: Stage1Scene) {
+        s.lights.forEach { engine.destroyEntity(it) }
+        s.pieces.forEach { engine.destroyEntity(it.entity) }
+        s.pieces.forEach { p ->
+            engine.destroyVertexBuffer(p.geometry.vb)
+            engine.destroyIndexBuffer(p.geometry.ib)
+            engine.destroyMaterialInstance(p.material)
+        }
+        engine.destroyMaterial(s.material)
     }
 
     /** Slow orbit around the objects; the projection follows the viewport's aspect ratio. */
