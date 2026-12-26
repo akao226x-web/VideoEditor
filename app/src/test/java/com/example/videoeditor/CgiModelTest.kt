@@ -35,7 +35,7 @@ class CgiFormatTest {
         val s = CgiScene()
         val p = CgiPose(CgiVec(1f, 2f, 3f), CgiVec(4f, 5f, 6f), CgiVec(7f, 8f, 9f))
         val o = CgiObj(
-            3, "مکعب 1", CgiKind.CUBE, 0xFF8E5CFF.toInt(), p,
+            3, "مکعب 1", CgiKind.CUBE, CgiMaterial(0xFF8E5CFF.toInt()), p,
             listOf(CgiKey(0, p), CgiKey(30, p.copy(pos = CgiVec(9f, 9f, 9f))))
         )
         o.visible = false

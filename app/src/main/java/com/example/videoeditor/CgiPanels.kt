@@ -1,0 +1,271 @@
+package com.example.videoeditor
+
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import kotlin.math.PI
+
+/** Fills the card of the open tool with its controls. Every change is one undo step. */
+internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
+    val s = scene
+    val o = selected()
+    fun add(v: View) = body.addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+    fun gap(v: View) = body.addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
+
+    /** A slider that edits the scene: the first move of a drag is one undo step. */
+    fun live(label: String, min: Float, max: Float, value: Float, onChange: (Float) -> Unit) {
+        add(slider(label, min, max, value, onStart = { beginGesture() }) { v ->
+            gestureChange()
+            onChange(v)
+            refresh()
+        })
+    }
+
+    /** A change made at once: one undo step, then the panel is built again. */
+    fun once(change: () -> Unit) = edit {
+        change()
+        renderPanel()
+    }
+
+    when (p) {
+        CgiPanel.TRANSFORM -> {
+            if (o == null) return
+            if (scene.lockedDeep(o)) {
+                add(icon(R.drawable.ic_lock, 28))
+                return
+            }
+            val f = frameNo
+            val cur = o.pose(f)
+            val groups = listOf(Triple("ج", 0, -6f to 6f), Triple("چ", 1, -180f to 180f), Triple("م", 2, 0.05f to 5f))
+            val names = listOf("X", "Y", "Z")
+            for ((_, kind, range) in groups) {
+                for (axis in 0..2) {
+                    val value = when (kind) {
+                        0 -> cur.pos.at(axis)
+                        1 -> cur.rot.at(axis)
+                        else -> cur.scl.at(axis)
+                    }
+                    val title = when (kind) {
+                        0 -> "جابه‌جایی ${names[axis]}"
+                        1 -> "چرخش ${names[axis]}"
+                        else -> "مقیاس ${names[axis]}"
+                    }
+                    live(title, range.first, range.second, value) { v ->
+                        val now = o.pose(f)
+                        val next = when (kind) {
+                            0 -> now.copy(pos = now.pos.setAt(axis, v))
+                            1 -> now.copy(rot = now.rot.setAt(axis, v))
+                            else -> now.copy(scl = now.scl.setAt(axis, v))
+                        }
+                        CgiEdit.setPose(o, f, next)
+                    }
+                }
+            }
+            live("شفافیت", 0f, 1f, o.opacity) { v -> o.opacity = v }
+        }
+
+        CgiPanel.KEYFRAME -> {
+            val keys = selectedKeys()
+            if (o == null && selId != -2) return
+            add(text("کلیدهای این شیء", 11.5f, CgiTheme.DIM))
+            val row = LinearLayout(context)
+            row.orientation = LinearLayout.HORIZONTAL
+            for (k in keys) {
+                row.addView(
+                    text("${k.frame}", 12f, if (k.frame == frameNo) CgiTheme.TEXT else CgiTheme.ACCENT).apply {
+                        gravity = Gravity.CENTER
+                        background = shape(if (k.frame == frameNo) CgiTheme.VIOLET_DARK else CgiTheme.SURFACE, 8f)
+                        setPadding(dp(8), dp(5), dp(8), dp(5))
+                        setOnClickListener { seek(k.frame); renderPanel() }
+                    },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(4) }
+                )
+            }
+            val scroll = android.widget.HorizontalScrollView(context).apply { addView(row) }
+            gap(scroll)
+            if (keys.isEmpty()) {
+                add(text("هنوز کلیدی نیست", 11.5f, CgiTheme.DIM))
+            }
+            val here = keys.firstOrNull { it.frame == frameNo }
+            if (here != null) {
+                val eases = listOf(CgiEase.SMOOTH, CgiEase.LINEAR, CgiEase.HOLD)
+                gap(segmented(listOf("نرم", "خطی", "ثابت"), eases.indexOf(here.ease)) { i ->
+                    once {
+                        if (selId == -2) scene.camKeys = CgiEdit.setEase(scene.camKeys, frameNo, eases[i])
+                        else selected()?.let { it.keys = CgiEdit.setEase(it.keys, frameNo, eases[i]) }
+                    }
+                })
+            }
+            gap(wideButton(R.drawable.ic_key, "کلید این فریم") { toggleKey() })
+        }
+
+        CgiPanel.ONION -> {
+            live("فاصله فریم", 1f, 20f, onionStep.toFloat()) { v ->
+                onionStep = v.toInt().coerceIn(1, 20)
+                viewport.invalidate()
+            }
+            gap(segmented(listOf("روشن", "خاموش"), if (onion) 0 else 1) { i ->
+                onion = i == 0
+                refresh()
+                renderPanel()
+            })
+        }
+
+        CgiPanel.MASK -> {
+            val shapes = CgiMaskShape.values().toList()
+            gap(segmented(listOf("بدون", "بیضی", "مستطیل", "سینما"), shapes.indexOf(scene.mask.shape)) { i ->
+                once { scene.mask = scene.mask.copy(shape = shapes[i]) }
+            })
+            live("اندازه", 0.3f, 1f, scene.mask.size) { v -> scene.mask = scene.mask.copy(size = v) }
+            live("نرمی لبه", 0f, 1f, scene.mask.feather) { v -> scene.mask = scene.mask.copy(feather = v) }
+        }
+
+        CgiPanel.BLEND -> {
+            if (o == null) return
+            val modes = CgiBlend.values().toList()
+            gap(segmented(listOf("عادی", "افزودنی", "صفحه", "ضرب", "هم‌پوشانی"), modes.indexOf(o.blend)) { i ->
+                once { o.blend = modes[i] }
+            })
+        }
+
+        CgiPanel.CAMERA -> {
+            live("زاویه دید", 15f, 110f, scene.fov) { v -> scene.fov = v }
+            val presets = listOf(
+                Triple(R.drawable.ic_cgi_view_persp, "پرسپکتیو", 0.6f to 0.45f),
+                Triple(R.drawable.ic_cgi_view_top, "نمای بالا", 0f to 1.45f),
+                Triple(R.drawable.ic_cgi_view_front, "نمای جلو", 0f to 0f),
+                Triple(R.drawable.ic_cgi_view_side, "نمای کنار", 1.5708f to 0f)
+            )
+            val row = LinearLayout(context)
+            for ((res, name, angle) in presets) {
+                row.addView(
+                    iconButton(res, name, 40) {
+                        once {
+                            freeView = null
+                            val base = scene.camPose(frameNo.toFloat())
+                            CgiEdit.setCamPose(scene, frameNo, base.copy(pos = CgiVec(angle.first, angle.second, base.pos.z)))
+                        }
+                    },
+                    LinearLayout.LayoutParams(dp(44), dp(44))
+                )
+            }
+            gap(row)
+        }
+
+        CgiPanel.EFFECTS -> {
+            val w = scene.world
+            live("مه", 0f, 1f, w.fog) { v -> scene.world = scene.world.copy(fog = v) }
+            live("درخشش", 0f, 1f, w.glow) { v -> scene.world = scene.world.copy(glow = v) }
+            live("گلبرگ", 0f, 1f, w.petals) { v -> scene.world = scene.world.copy(petals = v) }
+            live("برف", 0f, 1f, w.snow) { v -> scene.world = scene.world.copy(snow = v) }
+            live("ستاره", 0f, 1f, w.stars) { v -> scene.world = scene.world.copy(stars = v) }
+            live("گوشه‌تاری", 0f, 1f, w.vignette) { v -> scene.world = scene.world.copy(vignette = v) }
+            gap(segmented(listOf("سایه روشن", "سایه خاموش"), if (scene.shadows) 0 else 1) { i ->
+                once { scene.shadows = i == 0 }
+            })
+        }
+
+        CgiPanel.ADJUST -> {
+            val a = scene.adjust
+            live("روشنایی", -1f, 1f, a.brightness) { v -> scene.adjust = scene.adjust.copy(brightness = v) }
+            live("کنتراست", -1f, 1f, a.contrast) { v -> scene.adjust = scene.adjust.copy(contrast = v) }
+            live("اشباع", -1f, 1f, a.saturation) { v -> scene.adjust = scene.adjust.copy(saturation = v) }
+            live("گرمی", -1f, 1f, a.warmth) { v -> scene.adjust = scene.adjust.copy(warmth = v) }
+            gap(iconButton(R.drawable.ic_reset, "بازنشانی رنگ", 36) { once { scene.adjust = CgiAdjust() } })
+        }
+
+        CgiPanel.SCULPT -> {
+            val modes = CgiSculpt.values().toList()
+            add(segmented(listOf("کشیدن", "فشردن", "صاف", "جابه‌جا"), modes.indexOf(brushMode)) { i -> brushMode = modes[i] })
+            live("اندازه قلم", 0.1f, 1f, brushSize) { v -> brushSize = v }
+            live("قدرت", 0.05f, 1f, brushStrength) { v -> brushStrength = v }
+            if (o != null && o.kind.editable) {
+                gap(iconButton(R.drawable.ic_reset, "بازنشانی شکل", 36) {
+                    once {
+                        val n = CgiGeom.meshOf(o, false).vertexCount
+                        o.edits = CgiEdits(FloatArray(n * 3), o.edits?.paint)
+                    }
+                })
+            }
+        }
+
+        CgiPanel.PAINT -> {
+            add(swatches(CgiTheme.SWATCHES, paintColor) { c -> paintColor = c; renderPanel() })
+            live("اندازه قلم", 0.1f, 1f, brushSize) { v -> brushSize = v }
+            live("قدرت", 0.05f, 1f, brushStrength) { v -> brushStrength = v }
+            if (o != null && o.kind.editable) {
+                gap(iconButton(R.drawable.ic_reset, "پاک کردن رنگ", 36) {
+                    once { o.edits = CgiEdits(o.edits?.offsets, null) }
+                })
+            }
+        }
+
+        CgiPanel.MATERIAL -> {
+            if (o == null || !o.kind.hasMesh) return
+            add(swatches(CgiTheme.SWATCHES, o.material.color) { c ->
+                once { o.material = o.material.copy(color = c) }
+            })
+            val m = o.material
+            live("فلزی", 0f, 1f, m.metallic) { v -> o.material = o.material.copy(metallic = v) }
+            live("براقی", 0f, 1f, m.gloss) { v -> o.material = o.material.copy(gloss = v) }
+            live("تابش", 0f, 1f, m.glow) { v -> o.material = o.material.copy(glow = v) }
+        }
+
+        CgiPanel.LIGHT -> {
+            add(text("نور خورشید", 11.5f, CgiTheme.DIM))
+            add(swatches(listOf(0xFFFFFFFF.toInt(), 0xFFE7DAFF.toInt(), 0xFFFFD6A0.toInt(), 0xFFFF9BC2.toInt(), 0xFFA9C4FF.toInt()), s.sunColor) { c ->
+                once { scene.sunColor = c }
+            })
+            live("قدرت", 0f, 2f, s.sunPower) { v -> scene.sunPower = v }
+            live("نور محیط", 0f, 1f, s.ambient) { v -> scene.ambient = v }
+            live("جهت افقی", -PI.toFloat(), PI.toFloat(), s.lightYaw) { v -> scene.lightYaw = v }
+            live("ارتفاع", 0.05f, 1.45f, s.lightPitch) { v -> scene.lightPitch = v }
+            gap(segmented(listOf("سایه روشن", "سایه خاموش"), if (scene.shadows) 0 else 1) { i ->
+                once { scene.shadows = i == 0 }
+            })
+            add(text("نورهای نقطه‌ای", 11.5f, CgiTheme.DIM).apply { setPadding(0, dp(10), 0, 0) })
+            for ((i, l) in s.lights.withIndex()) {
+                add(text("نور ${i + 1}", 12f, CgiTheme.ACCENT).apply { setPadding(0, dp(6), 0, 0) })
+                live("شدت", 0f, 4f, l.intensity) { v ->
+                    scene.lights = scene.lights.map { if (it.id == l.id) it.copy(intensity = v) else it }
+                }
+                for (axis in 0..2) {
+                    live("مکان ${listOf("X", "Y", "Z")[axis]}", -6f, 6f, l.pos.at(axis)) { v ->
+                        scene.lights = scene.lights.map { if (it.id == l.id) it.copy(pos = it.pos.setAt(axis, v)) else it }
+                    }
+                }
+                gap(iconButton(R.drawable.ic_delete, "حذف نور", 32) { once { scene.lights = scene.lights.filter { it.id != l.id } } })
+            }
+            gap(wideButton(R.drawable.ic_add, "نور تازه") {
+                once {
+                    val id = scene.nextId++
+                    scene.lights = scene.lights + CgiLight(id, 0xFFFFD6A0.toInt(), 1.2f, CgiVec(2f, 2f, 2f))
+                }
+            })
+        }
+
+        CgiPanel.AUDIO -> {
+            val a = s.audio
+            if (a == null) {
+                gap(wideButton(R.drawable.ic_import, "انتخاب صدا", filled = true) { chooseAudio() })
+                return
+            }
+            add(text(a.title, 12.5f, CgiTheme.TEXT))
+            live("بلندی", 0f, 1.5f, a.volume) { v -> scene.audio = scene.audio?.copy(volume = v) }
+            live("شروع (ms)", 0f, 10000f, a.offsetMs.toFloat()) { v ->
+                scene.audio = scene.audio?.copy(offsetMs = v.toLong())
+            }
+            val row = LinearLayout(context)
+            row.addView(iconButton(if (a.muted) R.drawable.ic_eye_off else R.drawable.ic_volume, "بی‌صدا", 36) {
+                once { scene.audio = scene.audio?.copy(muted = !a.muted) }
+            }, LinearLayout.LayoutParams(dp(42), dp(42)))
+            row.addView(iconButton(R.drawable.ic_import, "صدای دیگر", 36) { chooseAudio() }, LinearLayout.LayoutParams(dp(42), dp(42)))
+            row.addView(iconButton(R.drawable.ic_delete, "حذف صدا", 36) {
+                once { scene.audio = null }
+                loadAudio()
+            }, LinearLayout.LayoutParams(dp(42), dp(42)))
+            gap(row)
+        }
+    }
+}

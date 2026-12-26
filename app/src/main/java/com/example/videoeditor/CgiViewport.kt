@@ -1,0 +1,427 @@
+package com.example.videoeditor
+
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.RectF
+import android.view.MotionEvent
+import android.view.View
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.sin
+
+private enum class Drag { NONE, ORBIT, OBJECT, SCULPT, PAINT, LIGHT }
+
+/**
+ * The 3D view. One finger orbits or moves the selected object (with the tool), two fingers zoom and pan.
+ * The picture that will be exported sits inside the view with its own frame; the rest is dimmed.
+ */
+internal class CgiViewport(private val host: CgiActivity) : View(host) {
+    /** Space at the bottom that the toolbar covers. */
+    var bottomInset = 0f
+
+    private val pipeline = CgiPipeline()
+    private val frame = CgiFrame()
+    private val drawer = CgiDrawer(resources.displayMetrics.density)
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val whole = RectF()
+    private val shotRect = RectF()
+    private var cam: CgiCamera? = null
+    private val slop = dp(8f)
+
+    private var drag = Drag.NONE
+    private var grab = -1
+    private var target: CgiObj? = null
+    private var center = CgiVec.ZERO
+    private var downX = 0f
+    private var downY = 0f
+    private var lastX = 0f
+    private var lastY = 0f
+    private var downT = 0L
+    private var moved = false
+    private var pinch = false
+    private var pinchD = 0f
+    private var pinchX = 0f
+    private var pinchY = 0f
+    private var touchX = -1f
+    private var touchY = -1f
+
+    /** The camera pose that is shown: the free look when one is open, otherwise the render camera. */
+    fun cameraPose(): CgiPose = host.freeView ?: host.scene.camPose(host.frameNo.toFloat())
+
+    private fun dp(v: Float) = v * resources.displayMetrics.density
+
+    private fun layoutShot() {
+        whole.set(0f, 0f, width.toFloat(), height.toFloat())
+        val margin = dp(10f)
+        val areaW = width - 2 * margin
+        val areaH = height - bottomInset - 2 * margin
+        val ratio = host.scene.render.ratio
+        var w = areaW
+        var h = areaW / ratio
+        if (h > areaH) {
+            h = areaH
+            w = areaH * ratio
+        }
+        val cx = width / 2f
+        val cy = margin + areaH / 2f
+        shotRect.set(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f)
+    }
+
+    override fun onDraw(cv: Canvas) {
+        val s = host.scene
+        if (width <= 0 || height <= 0) return
+        layoutShot()
+        val pose = cameraPose()
+        val c = CgiCamera(pose, s.fov, shotRect.centerX(), shotRect.centerY(), shotRect.width(), shotRect.height())
+        cam = c
+        val t = host.frameNo.toFloat()
+        val low = host.quality == 0 || (host.quality == 1 && host.playing)
+        pipeline.build(s, t, c, low, frame, ghosts())
+        cv.drawColor(Color.BLACK)
+        drawer.draw(cv, s, frame, whole, shotRect, pose.pos.x, host.wire) { canvas ->
+            if (host.showGrid) grid(canvas, c)
+        }
+        dimOutside(cv)
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = dp(1f)
+        paint.color = CgiTheme.ACCENT
+        paint.alpha = 110
+        cv.drawRect(shotRect, paint)
+        paint.alpha = 255
+        overlays(cv, c, t)
+    }
+
+    private fun dimOutside(cv: Canvas) {
+        paint.style = Paint.Style.FILL
+        paint.color = 0x99000000.toInt()
+        cv.drawRect(0f, 0f, width.toFloat(), shotRect.top, paint)
+        cv.drawRect(0f, shotRect.bottom, width.toFloat(), height.toFloat(), paint)
+        cv.drawRect(0f, shotRect.top, shotRect.left, shotRect.bottom, paint)
+        cv.drawRect(shotRect.right, shotRect.top, width.toFloat(), shotRect.bottom, paint)
+    }
+
+    private fun ghosts(): List<CgiGhost> {
+        if (!host.onion) return emptyList()
+        val o = host.selected() ?: return emptyList()
+        if (!o.kind.hasMesh) return emptyList()
+        val step = host.onionStep
+        val f = host.frameNo
+        val out = ArrayList<CgiGhost>(2)
+        if (f - step >= 0) out.add(CgiGhost(o.id, (f - step).toFloat(), CgiTheme.VIOLET, 0.28f))
+        if (f + step <= host.scene.totalFrames) out.add(CgiGhost(o.id, (f + step).toFloat(), CgiTheme.RED, 0.28f))
+        return out
+    }
+
+    private fun line(cv: Canvas, c: CgiCamera, a: CgiVec, b: CgiVec, color: Int, width: Float) {
+        val p = c.project(a) ?: return
+        val q = c.project(b) ?: return
+        paint.style = Paint.Style.STROKE
+        paint.strokeWidth = width
+        paint.color = color
+        cv.drawLine(p[0], p[1], q[0], q[1], paint)
+    }
+
+    private fun dot(cv: Canvas, p: FloatArray, r: Float, color: Int) {
+        paint.style = Paint.Style.FILL
+        paint.color = color
+        cv.drawCircle(p[0], p[1], r, paint)
+    }
+
+    private fun grid(cv: Canvas, c: CgiCamera) {
+        for (i in -6..6) {
+            val k = i.toFloat()
+            line(cv, c, CgiVec(k, 0f, -6f), CgiVec(k, 0f, 6f), CgiTheme.GRID, dp(1f))
+            line(cv, c, CgiVec(-6f, 0f, k), CgiVec(6f, 0f, k), CgiTheme.GRID, dp(1f))
+        }
+    }
+
+    private fun overlays(cv: Canvas, c: CgiCamera, t: Float) {
+        val s = host.scene
+        val o = host.selected()
+        if (host.motionPath && o != null && o.kind.hasMesh) {
+            val step = maxOf(1, s.fps / 6)
+            var prev: FloatArray? = null
+            var f = 0
+            while (f <= s.totalFrames) {
+                val p = c.project(s.world(o, f.toFloat()).point(CgiVec.ZERO))
+                if (p != null && prev != null) {
+                    paint.style = Paint.Style.STROKE
+                    paint.strokeWidth = dp(1.6f)
+                    paint.color = CgiTheme.ACCENT
+                    cv.drawLine(prev[0], prev[1], p[0], p[1], paint)
+                }
+                prev = p
+                f += step
+            }
+            for (k in o.keys) {
+                c.project(s.world(o, k.frame.toFloat()).point(CgiVec.ZERO))?.let { dot(cv, it, dp(3f), CgiTheme.ACCENT) }
+            }
+        }
+        if (o != null && o.kind != CgiKind.SMOKE) {
+            val corners = CgiGeom.boxCorners(s, o, t)
+            if (corners.size == 8) {
+                val edges = arrayOf(0 to 1, 1 to 2, 2 to 3, 3 to 0, 4 to 5, 5 to 6, 6 to 7, 7 to 4, 0 to 4, 1 to 5, 2 to 6, 3 to 7)
+                for ((a, b) in edges) line(cv, c, corners[a], corners[b], CgiTheme.ACCENT, dp(1.2f))
+            }
+        }
+        if (host.tool == CgiTool.LIGHT) {
+            val cp = cos(s.lightPitch)
+            val dir = CgiVec(cp * sin(s.lightYaw), sin(s.lightPitch), cp * cos(s.lightYaw))
+            line(cv, c, CgiVec.ZERO, dir * 2.6f, CgiTheme.TEXT, dp(1.5f))
+            c.project(dir * 2.6f)?.let { dot(cv, it, dp(5f), CgiTheme.TEXT) }
+        }
+        if (o != null && host.tool == CgiTool.MOVE && !s.lockedDeep(o)) {
+            val base = s.world(o, t).point(CgiVec.ZERO)
+            val colors = intArrayOf(CgiTheme.RED, CgiTheme.ACCENT, CgiTheme.TEXT)
+            for (i in 0..2) {
+                val tip = base + CgiVec.axis(i) * GIZMO
+                line(cv, c, base, tip, colors[i], dp(3f))
+                c.project(tip)?.let { dot(cv, it, dp(5f), colors[i]) }
+            }
+        }
+        if ((host.tool == CgiTool.SCULPT || host.tool == CgiTool.PAINT) && touchX >= 0f) {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dp(1.4f)
+            paint.color = CgiTheme.TEXT
+            cv.drawCircle(touchX, touchY, dp(14f) + host.brushSize * dp(60f), paint)
+        }
+    }
+
+    // ---- camera -----------------------------------------------------------------------------
+
+    private fun applyCamera(p: CgiPose) {
+        val free = host.freeView
+        if (free != null) {
+            host.freeView = p
+        } else {
+            host.gestureChange()
+            CgiEdit.setCamPose(host.scene, host.frameNo, p)
+        }
+        host.dirty = true
+    }
+
+    private fun orbit(dx: Float, dy: Float) {
+        val p = cameraPose()
+        val pitch = (p.pos.y + dy * 0.006f).coerceIn(-1.45f, 1.45f)
+        applyCamera(p.copy(pos = CgiVec(p.pos.x - dx * 0.008f, pitch, p.pos.z)))
+    }
+
+    private fun zoom(ratio: Float) {
+        val p = cameraPose()
+        applyCamera(p.copy(pos = p.pos.copy(z = (p.pos.z * ratio).coerceIn(2f, 40f))))
+    }
+
+    private fun pan(dx: Float, dy: Float) {
+        val c = cam ?: return
+        val p = cameraPose()
+        val k = p.pos.z / c.focal
+        applyCamera(p.copy(rot = p.rot - c.r * (dx * k) + c.u * (dy * k)))
+    }
+
+    // ---- objects ----------------------------------------------------------------------------
+
+    private fun gizmoHit(x: Float, y: Float, o: CgiObj, c: CgiCamera): Int {
+        val base = host.scene.world(o, host.frameNo.toFloat()).point(CgiVec.ZERO)
+        val p0 = c.project(base) ?: return -1
+        for (i in 0..2) {
+            val p1 = c.project(base + CgiVec.axis(i) * GIZMO) ?: continue
+            if (distToSeg(x, y, p0, p1) < dp(24f)) return i
+        }
+        return -1
+    }
+
+    private fun distToSeg(px: Float, py: Float, a: FloatArray, b: FloatArray): Float {
+        val dx = b[0] - a[0]
+        val dy = b[1] - a[1]
+        val len2 = dx * dx + dy * dy
+        val t = if (len2 < 1e-3f) 0f else (((px - a[0]) * dx + (py - a[1]) * dy) / len2).coerceIn(0f, 1f)
+        val ex = a[0] + dx * t - px
+        val ey = a[1] + dy * t - py
+        return kotlin.math.sqrt(ex * ex + ey * ey)
+    }
+
+    private fun moveAlong(o: CgiObj, axis: Int, dx: Float, dy: Float, c: CgiCamera) {
+        val f = host.frameNo
+        val cur = o.pose(f)
+        val a = CgiVec.axis(axis)
+        val p0 = c.project(cur.pos) ?: return
+        val p1 = c.project(cur.pos + a) ?: return
+        val sx = p1[0] - p0[0]
+        val sy = p1[1] - p0[1]
+        val len2 = sx * sx + sy * sy
+        if (len2 < 1f) return
+        val units = (dx * sx + dy * sy) / len2
+        host.gestureChange()
+        CgiEdit.setPose(o, f, cur.copy(pos = cur.pos + a * units))
+    }
+
+    private fun changeObject(o: CgiObj, transform: (CgiPose) -> CgiPose) {
+        val f = host.frameNo
+        host.gestureChange()
+        CgiEdit.setPose(o, f, transform(o.pose(f)))
+    }
+
+    private fun sculptStep(o: CgiObj, dx: Float, dy: Float, c: CgiCamera) {
+        val x = host.scene.world(o, host.frameNo.toFloat())
+        val k = (center - c.eye).dot(c.f) / c.focal
+        val drag = c.r * (dx * k) - c.u * (dy * k)
+        val radius = CgiBrush.worldRadius(o, o.pose(host.frameNo), host.brushSize)
+        val strength = host.brushStrength * 0.2f
+        if (host.brushMode == CgiSculpt.GRAB) center += drag
+        CgiBrush.sculpt(o, x, center, radius, strength, host.brushMode, drag)
+    }
+
+    // ---- touch ------------------------------------------------------------------------------
+
+    private fun begin(x: Float, y: Float, time: Long, c: CgiCamera) {
+        downX = x; downY = y; lastX = x; lastY = y
+        downT = time
+        moved = false
+        pinch = false
+        grab = -1
+        target = null
+        drag = Drag.ORBIT
+        if (host.playing) host.pause()
+        host.beginGesture()
+        val o = host.selected()
+        val f = host.frameNo
+        val locked = o != null && host.scene.lockedDeep(o)
+        when {
+            (host.tool == CgiTool.SCULPT || host.tool == CgiTool.PAINT) && o != null && o.kind.editable && !locked -> {
+                val hit = CgiGeom.rayHit(host.scene, o, f.toFloat(), c.eye, c.ray(x, y))
+                if (hit != null) {
+                    host.snapshot()
+                    CgiBrush.beginStroke(o, paint = host.tool == CgiTool.PAINT)
+                    center = hit.second
+                    target = o
+                    drag = if (host.tool == CgiTool.PAINT) Drag.PAINT else Drag.SCULPT
+                    touchX = x; touchY = y
+                }
+            }
+            host.tool == CgiTool.MOVE && o != null && !locked -> {
+                grab = gizmoHit(x, y, o, c)
+                if (grab >= 0) {
+                    target = o
+                    drag = Drag.OBJECT
+                }
+            }
+            (host.tool == CgiTool.ROTATE || host.tool == CgiTool.SCALE) && o != null && !locked -> {
+                target = o
+                drag = Drag.OBJECT
+            }
+            host.tool == CgiTool.LIGHT -> drag = Drag.LIGHT
+        }
+    }
+
+    private fun span(e: MotionEvent): Float {
+        val dx = e.getX(0) - e.getX(1)
+        val dy = e.getY(0) - e.getY(1)
+        return kotlin.math.sqrt(dx * dx + dy * dy)
+    }
+
+    private fun moveDrag(e: MotionEvent, c: CgiCamera) {
+        if (pinch && e.pointerCount >= 2) {
+            val d = span(e)
+            val mx = (e.getX(0) + e.getX(1)) / 2f
+            val my = (e.getY(0) + e.getY(1)) / 2f
+            if (d > 1f && pinchD > 1f) zoom(pinchD / d)
+            pan(mx - pinchX, my - pinchY)
+            pinchD = d
+            pinchX = mx
+            pinchY = my
+            return
+        }
+        val dx = e.x - lastX
+        val dy = e.y - lastY
+        lastX = e.x
+        lastY = e.y
+        if (drag == Drag.SCULPT || drag == Drag.PAINT) {
+            touchX = e.x; touchY = e.y
+            val o = target ?: return
+            if (drag == Drag.SCULPT) sculptStep(o, dx, dy, c)
+            else {
+                val hit = CgiGeom.rayHit(host.scene, o, host.frameNo.toFloat(), c.eye, c.ray(e.x, e.y)) ?: return
+                val radius = CgiBrush.worldRadius(o, o.pose(host.frameNo), host.brushSize)
+                CgiBrush.paint(o, host.scene.world(o, host.frameNo.toFloat()), hit.second, radius, host.paintColor, host.brushStrength * 0.5f)
+            }
+            host.refresh()
+            return
+        }
+        if (!moved && (abs(e.x - downX) > slop || abs(e.y - downY) > slop)) moved = true
+        if (!moved) return
+        val o = target
+        when (drag) {
+            Drag.OBJECT -> if (o != null) {
+                when {
+                    grab >= 0 -> moveAlong(o, grab, dx, dy, c)
+                    host.tool == CgiTool.ROTATE -> changeObject(o) { p ->
+                        var r = CgiEdit.rotateAbout(p.rot, 1, dx * 0.6f)
+                        r = CgiEdit.rotateAbout(r, 0, dy * 0.6f)
+                        p.copy(rot = r)
+                    }
+                    host.tool == CgiTool.SCALE -> changeObject(o) { p ->
+                        p.copy(scl = (p.scl * exp(-dy * 0.005f)).floorAt(0.05f))
+                    }
+                }
+            }
+            Drag.LIGHT -> {
+                host.gestureChange()
+                host.scene.lightYaw += dx * 0.01f
+                host.scene.lightPitch = (host.scene.lightPitch + dy * 0.01f).coerceIn(0.1f, 1.45f)
+            }
+            else -> {
+                if (drag == Drag.ORBIT && e.pointerCount == 1) orbit(dx, dy)
+            }
+        }
+        host.refresh()
+    }
+
+    private fun tap(x: Float, y: Float, c: CgiCamera) {
+        val id = CgiGeom.pick(host.scene, c, host.frameNo.toFloat(), x, y)
+        host.select(if (id != -1) id else if (host.selId == -2) -2 else -1)
+    }
+
+    private fun end() {
+        drag = Drag.NONE
+        target = null
+        grab = -1
+        touchX = -1f
+        touchY = -1f
+    }
+
+    override fun onTouchEvent(e: MotionEvent): Boolean {
+        val c = cam ?: return true
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> begin(e.x, e.y, e.eventTime, c)
+            MotionEvent.ACTION_POINTER_DOWN -> if (e.pointerCount == 2) {
+                pinch = true
+                moved = true
+                if (drag == Drag.SCULPT || drag == Drag.PAINT) end()
+                pinchD = span(e)
+                pinchX = (e.getX(0) + e.getX(1)) / 2f
+                pinchY = (e.getY(0) + e.getY(1)) / 2f
+            }
+            MotionEvent.ACTION_MOVE -> moveDrag(e, c)
+            MotionEvent.ACTION_POINTER_UP -> if (e.pointerCount == 2) {
+                pinch = false
+                moved = true
+                val keep = if (e.actionIndex == 0) 1 else 0
+                lastX = e.getX(keep)
+                lastY = e.getY(keep)
+            }
+            MotionEvent.ACTION_UP -> {
+                if (!moved && !pinch && drag != Drag.SCULPT && drag != Drag.PAINT && e.eventTime - downT < 350L) tap(e.x, e.y, c)
+                end()
+            }
+            MotionEvent.ACTION_CANCEL -> end()
+        }
+        invalidate()
+        return true
+    }
+
+    private companion object {
+        const val GIZMO = 1.3f
+    }
+}

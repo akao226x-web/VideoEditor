@@ -1,0 +1,607 @@
+package com.example.videoeditor
+
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.math.sqrt
+import kotlin.math.tan
+
+// The software 3D pipeline: geometry, lighting, clipping and depth order. No Android types, so it is testable.
+
+/** An orbit camera. The pose holds (yaw, pitch, distance) as position and the target as rotation. */
+internal class CgiCamera(pose: CgiPose, fov: Float, val cx: Float, val cy: Float, frameW: Float, frameH: Float) {
+    val eye: CgiVec
+    val f: CgiVec
+    val r: CgiVec
+    val u: CgiVec
+    val focal: Float
+
+    init {
+        val yaw = pose.pos.x
+        val pitch = pose.pos.y.coerceIn(-1.5f, 1.5f)
+        eye = pose.rot + CgiVec(cos(pitch) * sin(yaw), sin(pitch), cos(pitch) * cos(yaw)) * pose.pos.z
+        f = (pose.rot - eye).norm()
+        r = f.cross(CgiVec(0f, 1f, 0f)).norm()
+        u = r.cross(f)
+        focal = max(1f, min(frameW, frameH)) / 2f / tan(fov * PI.toFloat() / 360f)
+    }
+
+    fun depth(p: CgiVec): Float = (p - eye).dot(f)
+
+    /** Screen x, y and depth, or null behind the camera. */
+    fun project(p: CgiVec): FloatArray? {
+        val d = p - eye
+        val z = d.dot(f)
+        if (z < NEAR) return null
+        return floatArrayOf(cx + focal * d.dot(r) / z, cy - focal * d.dot(u) / z, z)
+    }
+
+    /** Direction of the ray from the eye through a screen point. */
+    fun ray(x: Float, y: Float): CgiVec = (f * focal + r * (x - cx) - u * (y - cy)).norm()
+
+    companion object {
+        const val NEAR = 0.05f
+    }
+}
+
+internal object CgiGeom {
+    /** The mesh an object is drawn with: edited objects keep the full mesh their edits were made on. */
+    fun meshOf(o: CgiObj, low: Boolean): CgiMesh = CgiMeshes.get(o.kind, low && o.edits == null)
+
+    fun waveHeight(x: Float, z: Float, time: Float): Float =
+        0.012f * (sin(x * 9f + time * 1.6f) + sin(z * 13f - time * 1.1f) + sin((x + z) * 6f + time * 0.7f))
+
+    /** Local vertex positions with sculpting (and water waves) applied, then moved into the world. */
+    fun worldVerts(o: CgiObj, mesh: CgiMesh, x: CgiXform, time: Float, out: FloatArray) {
+        val off = o.edits?.offsets?.takeIf { it.size == mesh.pos.size }
+        val m = x.m
+        val t = x.t
+        for (v in 0 until mesh.vertexCount) {
+            var px = mesh.pos[v * 3]
+            var py = mesh.pos[v * 3 + 1]
+            var pz = mesh.pos[v * 3 + 2]
+            if (off != null) {
+                px += off[v * 3]; py += off[v * 3 + 1]; pz += off[v * 3 + 2]
+            }
+            if (o.kind == CgiKind.WATER) py += waveHeight(px, pz, time)
+            out[v * 3] = m[0] * px + m[1] * py + m[2] * pz + t.x
+            out[v * 3 + 1] = m[3] * px + m[4] * py + m[5] * pz + t.y
+            out[v * 3 + 2] = m[6] * px + m[7] * py + m[8] * pz + t.z
+        }
+    }
+
+    /** Distance along the ray to triangle (a, b, c), or -1 when it misses. Both faces count. */
+    fun rayTriangle(o: CgiVec, d: CgiVec, a: CgiVec, b: CgiVec, c: CgiVec): Float {
+        val e1 = b - a
+        val e2 = c - a
+        val p = d.cross(e2)
+        val det = e1.dot(p)
+        if (abs(det) < 1e-9f) return -1f
+        val inv = 1f / det
+        val s = o - a
+        val u = s.dot(p) * inv
+        if (u < 0f || u > 1f) return -1f
+        val q = s.cross(e1)
+        val v = d.dot(q) * inv
+        if (v < 0f || u + v > 1f) return -1f
+        val t = e2.dot(q) * inv
+        return if (t > 0.001f) t else -1f
+    }
+
+    fun vec(a: FloatArray, i: Int) = CgiVec(a[i * 3], a[i * 3 + 1], a[i * 3 + 2])
+
+    /** Nearest hit of a ray on an object's mesh: distance and point. */
+    fun rayHit(scene: CgiScene, o: CgiObj, frame: Float, eye: CgiVec, dir: CgiVec): Pair<Float, CgiVec>? {
+        if (!o.kind.hasMesh) return null
+        val mesh = meshOf(o, false)
+        val w = FloatArray(mesh.pos.size)
+        worldVerts(o, mesh, scene.world(o, frame), 0f, w)
+        var best = Float.MAX_VALUE
+        for (t in 0 until mesh.triCount) {
+            val d = rayTriangle(eye, dir, vec(w, mesh.tri[t * 3]), vec(w, mesh.tri[t * 3 + 1]), vec(w, mesh.tri[t * 3 + 2]))
+            if (d > 0f && d < best) best = d
+        }
+        return if (best == Float.MAX_VALUE) null else Pair(best, eye + dir * best)
+    }
+
+    /** The eight corners of an object's box in the world; a group gets the box around its children. */
+    fun boxCorners(scene: CgiScene, o: CgiObj, frame: Float): List<CgiVec> {
+        if (o.kind == CgiKind.GROUP) {
+            val pts = scene.objects.filter { it.parent == o.id }.flatMap { boxCorners(scene, it, frame) }
+            if (pts.isEmpty()) return emptyList()
+            val lo = CgiVec(pts.minOf { it.x }, pts.minOf { it.y }, pts.minOf { it.z })
+            val hi = CgiVec(pts.maxOf { it.x }, pts.maxOf { it.y }, pts.maxOf { it.z })
+            return corners(lo, hi)
+        }
+        val x = scene.world(o, frame)
+        if (o.kind == CgiKind.SMOKE) return corners(CgiVec(-0.5f, -0.5f, -0.5f), CgiVec(0.5f, 0.5f, 0.5f)).map { x.point(it) }
+        val mesh = meshOf(o, false)
+        return corners(mesh.min, mesh.max).map { x.point(it) }
+    }
+
+    private fun corners(a: CgiVec, b: CgiVec) = listOf(
+        CgiVec(a.x, a.y, a.z), CgiVec(b.x, a.y, a.z), CgiVec(b.x, b.y, a.z), CgiVec(a.x, b.y, a.z),
+        CgiVec(a.x, a.y, b.z), CgiVec(b.x, a.y, b.z), CgiVec(b.x, b.y, b.z), CgiVec(a.x, b.y, b.z)
+    )
+
+    /** The object under a screen point, or -1. */
+    fun pick(scene: CgiScene, cam: CgiCamera, frame: Float, x: Float, y: Float): Int {
+        val dir = cam.ray(x, y)
+        var best = Float.MAX_VALUE
+        var id = -1
+        var floor = -1
+        var floorD = Float.MAX_VALUE
+        for (o in scene.objects) {
+            if (!scene.shown(o)) continue
+            if (o.kind == CgiKind.SMOKE) {
+                val c = scene.world(o, frame).point(CgiVec.ZERO)
+                val p = cam.project(c) ?: continue
+                val rad = cam.focal * 0.4f * o.pose(frame).scl.x / p[2]
+                val d = (c - cam.eye).length()
+                if ((p[0] - x) * (p[0] - x) + (p[1] - y) * (p[1] - y) < rad * rad && d < best) {
+                    best = d; id = o.id
+                }
+                continue
+            }
+            val hit = rayHit(scene, o, frame, cam.eye, dir) ?: continue
+            // A big flat ground is chosen only when nothing else is under the finger
+            if (o.kind == CgiKind.PLANE || o.kind == CgiKind.WATER) {
+                if (hit.first < floorD) { floorD = hit.first; floor = o.id }
+            } else if (hit.first < best) {
+                best = hit.first; id = o.id
+            }
+        }
+        return if (id != -1) id else floor
+    }
+}
+
+internal enum class CgiSpriteType { HALO, SMOKE, PETAL, SNOW }
+
+internal class CgiSprite(
+    val type: CgiSpriteType,
+    val x: Float,
+    val y: Float,
+    val depth: Float,
+    val radius: Float,
+    val color: Int,
+    val alpha: Float,
+    val angle: Float = 0f
+)
+
+/** Screen triangles of one picture, in buffers that are reused from frame to frame. */
+internal class CgiFrame {
+    var xy = FloatArray(6 * 4096)
+        private set
+    var color = IntArray(3 * 4096)
+        private set
+    var depth = FloatArray(4096)
+        private set
+    var layer = ByteArray(4096)
+        private set
+    var count = 0
+        private set
+    var order = LongArray(4096)
+        private set
+    val sprites = ArrayList<CgiSprite>()
+    /** Blend mode of each layer from [BLEND_BASE] up. */
+    val blends = ArrayList<CgiBlend>()
+
+    fun clear() {
+        count = 0
+        sprites.clear()
+        blends.clear()
+    }
+
+    fun blendLayer(b: CgiBlend): Int {
+        var i = blends.indexOf(b)
+        if (i < 0) {
+            blends.add(b)
+            i = blends.size - 1
+        }
+        return BLEND_BASE + i
+    }
+
+    fun add(
+        x0: Float, y0: Float, c0: Int, x1: Float, y1: Float, c1: Int, x2: Float, y2: Float, c2: Int,
+        d: Float, l: Int
+    ) {
+        if (count == depth.size) grow()
+        val i = count * 6
+        xy[i] = x0; xy[i + 1] = y0; xy[i + 2] = x1; xy[i + 3] = y1; xy[i + 4] = x2; xy[i + 5] = y2
+        color[count * 3] = c0; color[count * 3 + 1] = c1; color[count * 3 + 2] = c2
+        depth[count] = d
+        layer[count] = l.toByte()
+        count++
+    }
+
+    private fun grow() {
+        val n = depth.size * 2
+        xy = xy.copyOf(n * 6)
+        color = color.copyOf(n * 3)
+        depth = depth.copyOf(n)
+        layer = layer.copyOf(n)
+        order = LongArray(n)
+    }
+
+    /** Sorts by layer, then far to near. [order] holds the triangle index in its low 24 bits. */
+    fun sort() {
+        for (i in 0 until count) {
+            val bits = depth[i].toBits()
+            order[i] = (layer[i].toLong() shl 56) or ((Int.MAX_VALUE - bits).toLong() shl 24) or i.toLong()
+        }
+        java.util.Arrays.sort(order, 0, count)
+        sprites.sortByDescending { it.depth }
+    }
+
+    companion object {
+        const val FLOOR = 0
+        const val SHADOW = 1
+        const val MAIN = 2
+        const val BLEND_BASE = 3
+        const val INDEX_MASK = 0xFFFFFFL
+    }
+}
+
+/** An extra translucent copy of an object at another frame (onion skin). */
+internal class CgiGhost(val id: Int, val frame: Float, val tint: Int, val alpha: Float)
+
+internal class CgiPipeline {
+    private var world = FloatArray(3 * 2048)
+    private var cam = FloatArray(3 * 2048)
+    private var normals = FloatArray(3 * 2048)
+
+    // Light and fog, prepared once per picture
+    private var lx = 0f
+    private var ly = 1f
+    private var lz = 0f
+    private var sun = FloatArray(3)
+    private var fogColor = FloatArray(3)
+    private var fog = 0f
+    private var ambient = 0.38f
+    private var lights: List<CgiLight> = emptyList()
+
+    private val clipIn = Array(3) { FloatArray(3) }
+    private val clipOut = Array(4) { FloatArray(3) }
+    private val clipColIn = IntArray(3)
+    private val clipColOut = IntArray(4)
+
+    fun build(
+        scene: CgiScene,
+        frame: Float,
+        camera: CgiCamera,
+        low: Boolean,
+        out: CgiFrame,
+        ghosts: List<CgiGhost> = emptyList()
+    ) {
+        out.clear()
+        val time = frame / max(1, scene.fps)
+        val cp = cos(scene.lightPitch)
+        lx = cp * sin(scene.lightYaw); ly = sin(scene.lightPitch); lz = cp * cos(scene.lightYaw)
+        rgb(scene.sunColor, sun)
+        for (i in 0..2) sun[i] *= scene.sunPower
+        rgb(scene.world.fogColor, fogColor)
+        fog = scene.world.fog
+        ambient = scene.ambient
+        lights = scene.lights
+
+        for (o in scene.objects) {
+            if (!scene.shown(o) || o.kind == CgiKind.GROUP) continue
+            if (o.kind == CgiKind.SMOKE) {
+                smoke(scene, o, frame, time, camera, out)
+                continue
+            }
+            addObject(scene, o, frame, time, camera, low, out, null)
+        }
+        for (g in ghosts) {
+            val o = scene.byId(g.id) ?: continue
+            if (o.kind.hasMesh) addObject(scene, o, g.frame, time, camera, true, out, g)
+        }
+        if (scene.shadows && ly > 0.05f) shadows(scene, frame, time, camera, low, out)
+        if (scene.world.glow > 0f) halos(scene, frame, camera, out)
+        particles(scene, time, camera, out)
+        out.sort()
+    }
+
+    private fun ensure(n: Int) {
+        if (world.size < n) {
+            world = FloatArray(n)
+            cam = FloatArray(n)
+            normals = FloatArray(n)
+        }
+    }
+
+    private fun toCamera(c: CgiCamera, n: Int) {
+        for (v in 0 until n) {
+            val dx = world[v * 3] - c.eye.x
+            val dy = world[v * 3 + 1] - c.eye.y
+            val dz = world[v * 3 + 2] - c.eye.z
+            cam[v * 3] = dx * c.r.x + dy * c.r.y + dz * c.r.z
+            cam[v * 3 + 1] = dx * c.u.x + dy * c.u.y + dz * c.u.z
+            cam[v * 3 + 2] = dx * c.f.x + dy * c.f.y + dz * c.f.z
+        }
+    }
+
+    private fun isFloor(o: CgiObj, x: CgiXform, camera: CgiCamera): Boolean {
+        if (o.kind != CgiKind.PLANE && o.kind != CgiKind.WATER) return false
+        val up = x.vector(CgiVec(0f, 1f, 0f)).norm()
+        return up.y > 0.98f && camera.eye.y > x.t.y && x.t.y < 0.05f
+    }
+
+    private fun addObject(
+        scene: CgiScene, o: CgiObj, frame: Float, time: Float, camera: CgiCamera, low: Boolean,
+        out: CgiFrame, ghost: CgiGhost?
+    ) {
+        val mesh = CgiGeom.meshOf(o, low)
+        val x = scene.world(o, frame)
+        ensure(mesh.pos.size)
+        CgiGeom.worldVerts(o, mesh, x, time, world)
+        toCamera(camera, mesh.vertexCount)
+        vertexNormals(mesh)
+        val layer = when {
+            ghost != null -> CgiFrame.MAIN
+            isFloor(o, x, camera) -> CgiFrame.FLOOR
+            o.blend != CgiBlend.NORMAL -> out.blendLayer(o.blend)
+            else -> CgiFrame.MAIN
+        }
+        val paint = o.edits?.paint?.takeIf { it.size == mesh.vertexCount }
+        val alpha = ((ghost?.alpha ?: o.opacity) * 255f).toInt().coerceIn(0, 255)
+        if (alpha == 0) return
+        val m = o.material
+        val tri = mesh.tri
+        val ex = camera.eye.x; val ey = camera.eye.y; val ez = camera.eye.z
+        for (t in 0 until mesh.triCount) {
+            val a = tri[t * 3]; val b = tri[t * 3 + 1]; val c = tri[t * 3 + 2]
+            val ax = world[a * 3]; val ay = world[a * 3 + 1]; val az = world[a * 3 + 2]
+            val e1x = world[b * 3] - ax; val e1y = world[b * 3 + 1] - ay; val e1z = world[b * 3 + 2] - az
+            val e2x = world[c * 3] - ax; val e2y = world[c * 3 + 1] - ay; val e2z = world[c * 3 + 2] - az
+            var nx = e1y * e2z - e1z * e2y
+            var ny = e1z * e2x - e1x * e2z
+            var nz = e1x * e2y - e1y * e2x
+            val facing = nx * (ex - ax) + ny * (ey - ay) + nz * (ez - az)
+            val flip = facing < 0f
+            if (flip && !mesh.twoSided) continue
+            if (flip) { nx = -nx; ny = -ny; nz = -nz }
+            val nl = sqrt(nx * nx + ny * ny + nz * nz)
+            if (nl < 1e-12f) continue
+            nx /= nl; ny /= nl; nz /= nl
+            val part = mesh.part[t]
+            val partBase = if (ghost != null) ghost.tint else CgiMeshes.partColor(o.kind, part, m.color)
+            val glow = max(m.glow, CgiMeshes.partGlow(o.kind, part))
+            for (k in 0..2) {
+                val v = tri[t * 3 + k]
+                clipIn[k][0] = cam[v * 3]; clipIn[k][1] = cam[v * 3 + 1]; clipIn[k][2] = cam[v * 3 + 2]
+                if (ghost != null) {
+                    clipColIn[k] = (alpha shl 24) or (partBase and 0xFFFFFF)
+                    continue
+                }
+                var vx = nx; var vy = ny; var vz = nz
+                if (mesh.smooth[t]) {
+                    val sx = normals[v * 3]; val sy = normals[v * 3 + 1]; val sz = normals[v * 3 + 2]
+                    val sl = sqrt(sx * sx + sy * sy + sz * sz)
+                    if (sl > 1e-9f) {
+                        val s = if (flip) -1f / sl else 1f / sl
+                        vx = sx * s; vy = sy * s; vz = sz * s
+                    }
+                }
+                val painted = paint?.get(v) ?: 0
+                clipColIn[k] = shade(
+                    if (painted != 0) painted else partBase, m, glow, alpha,
+                    vx, vy, vz, world[v * 3], world[v * 3 + 1], world[v * 3 + 2], camera, cam[v * 3 + 2]
+                )
+            }
+            emit(camera, layer, out)
+        }
+    }
+
+    private fun vertexNormals(mesh: CgiMesh) {
+        java.util.Arrays.fill(normals, 0, mesh.pos.size, 0f)
+        val tri = mesh.tri
+        for (t in 0 until mesh.triCount) {
+            if (!mesh.smooth[t]) continue
+            val a = tri[t * 3] * 3; val b = tri[t * 3 + 1] * 3; val c = tri[t * 3 + 2] * 3
+            val e1x = world[b] - world[a]; val e1y = world[b + 1] - world[a + 1]; val e1z = world[b + 2] - world[a + 2]
+            val e2x = world[c] - world[a]; val e2y = world[c + 1] - world[a + 1]; val e2z = world[c + 2] - world[a + 2]
+            val nx = e1y * e2z - e1z * e2y
+            val ny = e1z * e2x - e1x * e2z
+            val nz = e1x * e2y - e1y * e2x
+            for (v in intArrayOf(a, b, c)) {
+                normals[v] += nx; normals[v + 1] += ny; normals[v + 2] += nz
+            }
+        }
+    }
+
+    /** Clips the current triangle at the near plane, projects it and stores it. */
+    private fun emit(c: CgiCamera, layer: Int, out: CgiFrame) {
+        val near = CgiCamera.NEAR
+        var n = 0
+        if (clipIn[0][2] >= near && clipIn[1][2] >= near && clipIn[2][2] >= near) {
+            for (k in 0..2) {
+                val p = clipIn[k]
+                clipOut[k][0] = p[0]; clipOut[k][1] = p[1]; clipOut[k][2] = p[2]
+                clipColOut[k] = clipColIn[k]
+            }
+            n = 3
+        } else {
+            for (i in 0..2) {
+                val a = clipIn[i]
+                val b = clipIn[(i + 1) % 3]
+                val inA = a[2] >= near
+                val inB = b[2] >= near
+                if (inA && n < 4) {
+                    clipOut[n][0] = a[0]; clipOut[n][1] = a[1]; clipOut[n][2] = a[2]
+                    clipColOut[n] = clipColIn[i]
+                    n++
+                }
+                if (inA != inB && n < 4) {
+                    val t = (near - a[2]) / (b[2] - a[2])
+                    clipOut[n][0] = a[0] + (b[0] - a[0]) * t
+                    clipOut[n][1] = a[1] + (b[1] - a[1]) * t
+                    clipOut[n][2] = near
+                    clipColOut[n] = CgiMeshes.mix(clipColIn[i], clipColIn[(i + 1) % 3], t) and 0xFFFFFF or
+                        (clipColIn[i] and (0xFF shl 24))
+                    n++
+                }
+            }
+        }
+        if (n < 3) return
+        for (i in 1 until n - 1) {
+            val p = clipOut[0]; val q = clipOut[i]; val s = clipOut[i + 1]
+            out.add(
+                c.cx + c.focal * p[0] / p[2], c.cy - c.focal * p[1] / p[2], clipColOut[0],
+                c.cx + c.focal * q[0] / q[2], c.cy - c.focal * q[1] / q[2], clipColOut[i],
+                c.cx + c.focal * s[0] / s[2], c.cy - c.focal * s[1] / s[2], clipColOut[i + 1],
+                (p[2] + q[2] + s[2]) / 3f, layer
+            )
+        }
+    }
+
+    private fun shade(
+        base: Int, m: CgiMaterial, glow: Float, alpha: Int,
+        nx: Float, ny: Float, nz: Float, px: Float, py: Float, pz: Float, c: CgiCamera, depth: Float
+    ): Int {
+        val br = ((base shr 16) and 255) / 255f
+        val bg = ((base shr 8) and 255) / 255f
+        val bb = (base and 255) / 255f
+        val ndl = max(0f, nx * lx + ny * ly + nz * lz)
+        val diffuse = 1f - 0.45f * m.metallic
+        var r = br * (ambient + ndl * sun[0]) * diffuse
+        var g = bg * (ambient + ndl * sun[1]) * diffuse
+        var b = bb * (ambient + ndl * sun[2]) * diffuse
+        for (l in lights) {
+            val dx = l.pos.x - px; val dy = l.pos.y - py; val dz = l.pos.z - pz
+            val d2 = dx * dx + dy * dy + dz * dz
+            val len = sqrt(d2) + 1e-6f
+            val k = max(0f, (nx * dx + ny * dy + nz * dz) / len) * l.intensity / (1f + 0.35f * d2)
+            r += br * k * ((l.color shr 16) and 255) / 255f * 2f
+            g += bg * k * ((l.color shr 8) and 255) / 255f * 2f
+            b += bb * k * (l.color and 255) / 255f * 2f
+        }
+        if (m.gloss > 0f && ndl > 0f) {
+            var vx = c.eye.x - px; var vy = c.eye.y - py; var vz = c.eye.z - pz
+            val vl = 1f / (sqrt(vx * vx + vy * vy + vz * vz) + 1e-6f)
+            vx = vx * vl + lx; vy = vy * vl + ly; vz = vz * vl + lz
+            val hl = 1f / (sqrt(vx * vx + vy * vy + vz * vz) + 1e-6f)
+            var s = max(0f, (nx * vx + ny * vy + nz * vz) * hl)
+            s *= s; s *= s; s *= s
+            if (m.gloss > 0.5f) s *= s
+            val k = s * (m.gloss * 0.7f + m.metallic * 0.4f)
+            r += k * (1f + (br - 1f) * m.metallic)
+            g += k * (1f + (bg - 1f) * m.metallic)
+            b += k * (1f + (bb - 1f) * m.metallic)
+        }
+        if (glow > 0f) {
+            r += (br * 1.15f - r) * glow
+            g += (bg * 1.15f - g) * glow
+            b += (bb * 1.15f - b) * glow
+        }
+        if (fog > 0f) {
+            // Glowing things cut through fog better
+            val f = (1f - exp(-fog * 0.1f * depth)) * (1f - 0.6f * glow)
+            r += (fogColor[0] - r) * f
+            g += (fogColor[1] - g) * f
+            b += (fogColor[2] - b) * f
+        }
+        return (alpha shl 24) or (channel(r) shl 16) or (channel(g) shl 8) or channel(b)
+    }
+
+    private fun channel(v: Float): Int = if (v <= 0f) 0 else if (v >= 1f) 255 else (v * 255f).toInt()
+
+    private fun rgb(c: Int, out: FloatArray) {
+        out[0] = ((c shr 16) and 255) / 255f
+        out[1] = ((c shr 8) and 255) / 255f
+        out[2] = (c and 255) / 255f
+    }
+
+    /** Sun shadows flattened onto the ground (y = 0). */
+    private fun shadows(scene: CgiScene, frame: Float, time: Float, camera: CgiCamera, low: Boolean, out: CgiFrame) {
+        val black = 0xFF000000.toInt()
+        for (o in scene.objects) {
+            if (!scene.shown(o) || !o.kind.hasMesh || o.kind == CgiKind.PLANE || o.kind == CgiKind.WATER || o.kind == CgiKind.MOON) continue
+            val mesh = CgiGeom.meshOf(o, low)
+            ensure(mesh.pos.size)
+            CgiGeom.worldVerts(o, mesh, scene.world(o, frame), time, world)
+            for (v in 0 until mesh.vertexCount) {
+                val h = max(0f, world[v * 3 + 1])
+                world[v * 3] -= lx * h / ly
+                world[v * 3 + 2] -= lz * h / ly
+                world[v * 3 + 1] = 0.004f
+            }
+            toCamera(camera, mesh.vertexCount)
+            for (t in 0 until mesh.triCount) {
+                for (k in 0..2) {
+                    val v = mesh.tri[t * 3 + k]
+                    clipIn[k][0] = cam[v * 3]; clipIn[k][1] = cam[v * 3 + 1]; clipIn[k][2] = cam[v * 3 + 2]
+                    clipColIn[k] = black
+                }
+                emit(camera, CgiFrame.SHADOW, out)
+            }
+        }
+    }
+
+    private fun halos(scene: CgiScene, frame: Float, camera: CgiCamera, out: CgiFrame) {
+        for (o in scene.objects) {
+            if (!scene.shown(o) || !o.kind.hasMesh) continue
+            val strength = when {
+                o.kind == CgiKind.MOON -> max(0.55f, o.material.glow)
+                o.kind == CgiKind.LANTERN -> 0.7f
+                o.material.glow > 0.2f -> o.material.glow
+                else -> continue
+            }
+            val x = scene.world(o, frame)
+            val local = if (o.kind == CgiKind.LANTERN) CgiVec(0f, 0.16f, 0f) else CgiVec.ZERO
+            val c = x.point(local)
+            val p = camera.project(c) ?: continue
+            val s = o.pose(frame).scl
+            val size = max(s.x, max(s.y, s.z)) * (if (o.kind == CgiKind.LANTERN) 0.45f else 0.5f)
+            val radius = camera.focal * size * (1.3f + scene.world.glow) / p[2]
+            val color = if (o.kind == CgiKind.LANTERN) 0xFFFFC27A.toInt() else o.material.color
+            // Behind the object, so the glow frames it instead of covering it
+            out.sprites.add(CgiSprite(CgiSpriteType.HALO, p[0], p[1], p[2] + size, radius, color, strength * o.opacity * min(1f, scene.world.glow + 0.2f)))
+        }
+    }
+
+    private fun smoke(scene: CgiScene, o: CgiObj, frame: Float, time: Float, camera: CgiCamera, out: CgiFrame) {
+        val x = scene.world(o, frame)
+        val size = o.pose(frame).scl.x
+        for (i in 0 until 16) {
+            val h = hash(o.id * 977 + i)
+            val drift = sin(time * 0.35f + h(1) * 6.28f) * 0.08f
+            val c = x.point(CgiVec(h(2) - 0.5f + drift, (h(3) - 0.5f) * 0.35f, h(4) - 0.5f))
+            val p = camera.project(c) ?: continue
+            val radius = camera.focal * size * (0.14f + h(5) * 0.14f) / p[2]
+            out.sprites.add(CgiSprite(CgiSpriteType.SMOKE, p[0], p[1], p[2], radius, o.material.color, o.opacity * (0.28f + h(6) * 0.2f)))
+        }
+    }
+
+    private fun particles(scene: CgiScene, time: Float, camera: CgiCamera, out: CgiFrame) {
+        val w = scene.world
+        fun fall(amount: Float, type: CgiSpriteType, seed: Int, speed: Float, size: Float, color: Int) {
+            val n = (amount.coerceIn(0f, 1f) * 110f).toInt()
+            for (i in 0 until n) {
+                val h = hash(seed + i)
+                val height = 4.5f
+                var y = (h(1) * height - time * speed * (0.6f + h(2))) % height
+                if (y < 0f) y += height
+                val px = (h(3) - 0.5f) * 9f + sin(time * 0.9f + h(4) * 6.28f) * 0.3f
+                val pz = (h(5) - 0.5f) * 7f
+                val p = camera.project(CgiVec(px, y, pz)) ?: continue
+                val radius = camera.focal * size * (0.6f + h(6) * 0.8f) / p[2]
+                out.sprites.add(CgiSprite(type, p[0], p[1], p[2], radius, color, 0.9f, (time * 70f + h(4) * 360f) % 360f))
+            }
+        }
+        if (w.petals > 0f) fall(w.petals, CgiSpriteType.PETAL, 31, 0.35f, 0.04f, 0xFFF0A6FF.toInt())
+        if (w.snow > 0f) fall(w.snow, CgiSpriteType.SNOW, 7919, 0.45f, 0.022f, 0xFFFFFFFF.toInt())
+    }
+
+    /** Repeatable pseudo-random values in 0..1 for particle [seed]. */
+    private fun hash(seed: Int): (Int) -> Float = { k ->
+        var x = seed * 374761393 + k * 668265263
+        x = (x xor (x ushr 13)) * 1274126177
+        x = x xor (x ushr 16)
+        (x and 0xFFFF) / 65535f
+    }
+}
