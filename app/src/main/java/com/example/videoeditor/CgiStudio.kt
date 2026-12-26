@@ -144,11 +144,17 @@ class CgiActivity : AppCompatActivity() {
 
     // ---- life cycle -------------------------------------------------------------------------------
 
+    /** Builds the screen again; setContentView clears the window, so the assistant button is added back each time. */
+    private fun showUi() {
+        setContentView(buildUi())
+        AssistantOverlay.attach(this) { "cgi" }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val problem = loadStart()
         layersOpen = wide
-        setContentView(buildUi())
+        showUi()
         refresh()
         loadAudio()
         if (problem != null) Notice.show(this, problem, Notice.Kind.ERROR)
@@ -167,7 +173,7 @@ class CgiActivity : AppCompatActivity() {
         super.onConfigurationChanged(newConfig)
         pause()
         layersOpen = wide
-        setContentView(buildUi())
+        showUi()
         renderPanel()
         refresh()
     }
@@ -692,16 +698,31 @@ class CgiActivity : AppCompatActivity() {
         return bar
     }
 
+    /** The tools sit in two separate panels on the left, each with its own category. */
     private fun buildRail(): View {
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(0, dp(4), 0, dp(4))
+            setPadding(dp(3), dp(4), dp(3), dp(4))
         }
-        for (t in CgiTool.values()) {
-            val b = CgiToolButton(this, t.icon, t.label, false, railWidth() - 4, if (short) 40 else 52) { pickTool(t) }
-            railButtons[t] = b
-            col.addView(b)
+        val groups = listOf(
+            "انتخاب" to listOf(CgiTool.SELECT, CgiTool.MOVE, CgiTool.ROTATE, CgiTool.SCALE, CgiTool.CAMERA),
+            "ساخت" to listOf(CgiTool.SCULPT, CgiTool.PAINT, CgiTool.MATERIAL, CgiTool.LIGHT, CgiTool.EFFECTS)
+        )
+        for ((title, tools) in groups) {
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                background = shape(CgiTheme.SURFACE, 12f, CgiTheme.LINE)
+                setPadding(0, dp(3), 0, dp(5))
+            }
+            if (!short) box.addView(text(title, 9f, CgiTheme.DIM).apply { gravity = Gravity.CENTER; setPadding(0, dp(2), 0, dp(2)) })
+            for (t in tools) {
+                val b = CgiToolButton(this, t.icon, t.label, false, railWidth() - 14, if (short) 40 else 50) { pickTool(t) }
+                railButtons[t] = b
+                box.addView(b)
+            }
+            col.addView(box, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
         }
         return ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
@@ -860,7 +881,7 @@ class CgiActivity : AppCompatActivity() {
         head.addView(iconButton(R.drawable.ic_music, "صدا", 34) { if (scene.audio == null) chooseAudio() else togglePanel(CgiPanel.AUDIO) })
         head.addView(iconButton(R.drawable.ic_up, "باز و بسته کردن تایم‌لاین", 34) {
             tracksOpen = !tracksOpen
-            setContentView(buildUi())
+            showUi()
             renderPanel()
             refresh()
         }.apply { rotation = if (tracksOpen) 180f else 0f })
@@ -1186,7 +1207,7 @@ class CgiActivity : AppCompatActivity() {
         freeView = null
         panel = null
         if (id != null) getSharedPreferences("cgi", MODE_PRIVATE).edit().putString("last", id).apply()
-        setContentView(buildUi())
+        showUi()
         loadAudio()
         refresh()
     }

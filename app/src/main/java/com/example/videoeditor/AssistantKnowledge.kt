@@ -8,7 +8,7 @@ object AssistantKnowledge {
         related: List<String> = emptyList(), action: String = ""
     ) = Knowledge(id, section, title, keys, answer, steps, where, tip, related, action)
 
-    val all: List<Knowledge> by lazy { base + KnowledgeA.list + KnowledgeB1.list + KnowledgeB2.list + KnowledgeB3.list }
+    val all: List<Knowledge> by lazy { base + KnowledgeA.list + KnowledgeB1.list + KnowledgeB2.list + KnowledgeB3.list + KnowledgeCgi.list }
 
     private val base: List<Knowledge> = listOf(
         // ---------- General / home ----------

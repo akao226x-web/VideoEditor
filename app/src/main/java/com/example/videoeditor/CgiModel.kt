@@ -92,7 +92,9 @@ internal data class CgiMaterial(
     val color: Int,
     val metallic: Float = 0f,
     val gloss: Float = 0.2f,
-    val glow: Float = 0f
+    val glow: Float = 0f,
+    /** Light the object gives to the scene around it (0 = none). It is drawn as a light at its centre. */
+    val emit: Float = 0f
 )
 
 /** Sculpt offsets (3 per vertex) and vertex paint (one colour per vertex, 0 = not painted). */

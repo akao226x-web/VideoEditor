@@ -62,6 +62,7 @@ internal object CgiFormat {
             .put("metallic", o.material.metallic.toDouble())
             .put("gloss", o.material.gloss.toDouble())
             .put("glow", o.material.glow.toDouble())
+            .put("emit", o.material.emit.toDouble())
             .put("base", poseJson(o.base))
             .put("keys", keysJson(o.keys))
             .put("visible", o.visible)
@@ -115,7 +116,7 @@ internal object CgiFormat {
             o.getInt("id"),
             o.getString("name"),
             CgiKind.valueOf(o.getString("kind")),
-            CgiMaterial(o.getInt("color"), o.f("metallic", 0f), o.f("gloss", 0.2f), o.f("glow", 0f)),
+            CgiMaterial(o.getInt("color"), o.f("metallic", 0f), o.f("gloss", 0.2f), o.f("glow", 0f), o.f("emit", 0f)),
             poseFrom(o.getJSONObject("base")),
             keysFrom(o.getJSONArray("keys"))
         )

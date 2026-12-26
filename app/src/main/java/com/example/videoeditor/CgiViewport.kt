@@ -1,5 +1,6 @@
 package com.example.videoeditor
 
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -29,6 +30,10 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
     private val shotRect = RectF()
     private var cam: CgiCamera? = null
     private val slop = dp(8f)
+    /** Half-size picture used while the scene plays or is dragged; it is stretched to the full view. */
+    private var small: Bitmap? = null
+    private var smallCanvas: Canvas? = null
+    private val smallPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
     private var drag = Drag.NONE
     private var grab = -1
@@ -54,7 +59,7 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
 
     private fun layoutShot() {
         whole.set(0f, 0f, width.toFloat(), height.toFloat())
-        val margin = dp(10f)
+        val margin = dp(4f)
         val areaW = width - 2 * margin
         val areaH = height - bottomInset - 2 * margin
         val ratio = host.scene.render.ratio
@@ -79,11 +84,15 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
         val t = host.frameNo.toFloat()
         val low = host.quality == 0 || (host.quality == 1 && host.playing)
         pipeline.build(s, t, c, low, frame, ghosts())
-        cv.drawColor(Color.BLACK)
-        drawer.draw(cv, s, frame, whole, shotRect, pose.pos.x, host.wire) { canvas ->
-            if (host.showGrid) grid(canvas, c)
+        if (busy() && width >= 240) {
+            drawSmall(cv, s, pose, c)
+        } else {
+            cv.drawColor(Color.BLACK)
+            drawer.draw(cv, s, frame, whole, shotRect, pose.pos.x, host.wire) { canvas ->
+                if (host.showGrid) grid(canvas, c)
+            }
         }
-        dimOutside(cv)
+        // The scene fills the whole view; the outline marks the part that is rendered to the video
         paint.style = Paint.Style.STROKE
         paint.strokeWidth = dp(1f)
         paint.color = CgiTheme.ACCENT
@@ -93,13 +102,32 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
         overlays(cv, c, t)
     }
 
-    private fun dimOutside(cv: Canvas) {
-        paint.style = Paint.Style.FILL
-        paint.color = 0x99000000.toInt()
-        cv.drawRect(0f, 0f, width.toFloat(), shotRect.top, paint)
-        cv.drawRect(0f, shotRect.bottom, width.toFloat(), height.toFloat(), paint)
-        cv.drawRect(0f, shotRect.top, shotRect.left, shotRect.bottom, paint)
-        cv.drawRect(shotRect.right, shotRect.top, width.toFloat(), shotRect.bottom, paint)
+    /** While the scene moves, it is drawn at half size and stretched; this costs a quarter of the pixels. */
+    private fun busy(): Boolean = host.playing || drag != Drag.NONE || pinch
+
+    private fun drawSmall(cv: Canvas, s: CgiScene, pose: CgiPose, c: CgiCamera) {
+        val w = (width * FAST).toInt()
+        val h = (height * FAST).toInt()
+        var buf = small
+        if (buf == null || buf.width != w || buf.height != h) {
+            buf?.recycle()
+            buf = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            small = buf
+            smallCanvas = Canvas(buf)
+        }
+        val inner = smallCanvas ?: return
+        inner.drawColor(Color.BLACK)
+        inner.save()
+        inner.scale(FAST, FAST)
+        drawer.draw(inner, s, frame, whole, shotRect, pose.pos.x, host.wire) { canvas ->
+            if (host.showGrid) grid(canvas, c)
+        }
+        inner.restore()
+        cv.drawBitmap(buf, null, whole, smallPaint)
+    }
+
+    private companion object {
+        const val FAST = 0.5f
     }
 
     private fun ghosts(): List<CgiGhost> {

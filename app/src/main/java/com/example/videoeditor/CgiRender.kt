@@ -287,6 +287,14 @@ internal class CgiPipeline {
         fog = scene.world.fog
         ambient = scene.ambient
         lights = scene.lights
+        // Objects that give light are lights at their centre, so the scene around them is lit by their colour
+        var emitters: ArrayList<CgiLight>? = null
+        for (o in scene.objects) {
+            if (o.material.emit <= 0f || !scene.shown(o) || o.kind == CgiKind.GROUP || o.kind == CgiKind.SMOKE) continue
+            val at = scene.world(o, frame).point(CgiVec.ZERO)
+            (emitters ?: ArrayList<CgiLight>().also { emitters = it }).add(CgiLight(-o.id, o.material.color, o.material.emit, at))
+        }
+        emitters?.let { lights = lights + it }
 
         for (o in scene.objects) {
             if (!scene.shown(o) || o.kind == CgiKind.GROUP) continue

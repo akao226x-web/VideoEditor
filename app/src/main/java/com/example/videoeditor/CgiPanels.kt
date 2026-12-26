@@ -210,6 +210,7 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
             live("فلزی", 0f, 1f, m.metallic) { v -> o.material = o.material.copy(metallic = v) }
             live("براقی", 0f, 1f, m.gloss) { v -> o.material = o.material.copy(gloss = v) }
             live("تابش", 0f, 1f, m.glow) { v -> o.material = o.material.copy(glow = v) }
+            live("نور از خودش", 0f, 3f, m.emit) { v -> o.material = o.material.copy(emit = v) }
         }
 
         CgiPanel.LIGHT -> {
