@@ -3269,25 +3269,19 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun mainTab(name: String, on: Boolean, action: () -> Unit): View {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(0, dp(4), 0, 0)
-            setOnClickListener { action() }
+    /** One tab of the text panel: a single tappable label with its icon, the chosen one is marked underneath. */
+    private fun mainTab(name: String, on: Boolean, action: () -> Unit): View = TextView(this).apply {
+        gravity = Gravity.CENTER
+        setPadding(0, dp(8), 0, dp(8))
+        IconLabels.set(this, name, if (on) Color.WHITE else 0xFF9C93B3.toInt(), 24)
+        contentDescription = name
+        isClickable = true
+        isFocusable = true
+        background = GradientDrawable().apply {
+            setColor(if (on) 0x333DE0D0 else 0)
+            setStroke(if (on) dp(2) else 0, if (on) 0xFF3DE0D0.toInt() else 0)
         }
-        box.addView(TextView(this).apply {
-            textSize = 15f
-            maxLines = 1
-            gravity = Gravity.CENTER
-            typeface = if (on) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-            setTextColor(if (on) Color.WHITE else 0xFF9C93B3.toInt())
-            setPadding(0, dp(4), 0, dp(4))
-            IconLabels.set(this, name, if (on) Color.WHITE else 0xFF9C93B3.toInt(), 24)
-        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        box.contentDescription = name
-        box.addView(View(this).apply { setBackgroundColor(if (on) 0xFF3DE0D0.toInt() else 0) }, LinearLayout.LayoutParams(dp(28), dp(3)))
-        return box
+        setOnClickListener { action() }
     }
 
     private fun textTabs(id: Long) {
