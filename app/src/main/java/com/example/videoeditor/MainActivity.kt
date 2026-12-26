@@ -137,6 +137,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     private lateinit var player: ExoPlayer
+    /** Reloads of the picture player after an error; a few tries, then it waits for the next change. */
+    private var playRetries = 0
+    /** When the picture started to wait for data; the sound only stops for a long wait. */
+    private var bufferingSince = 0L
     /** One small player for the sound of every song and overlay video. */
     private val audioPlayers = HashMap<Long, ExoPlayer>()
 
@@ -363,7 +367,16 @@ class MainActivity : AppCompatActivity() {
         player.setPreloadConfiguration(ExoPlayer.PreloadConfiguration(4_000_000L))
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                toast("پخش این ویدیو ممکن نیست: ${error.errorCodeName}")
+                // A failed player drops to idle and would stay blank until the project is reopened; reload it a few times
+                if (playRetries < 3 && project.clips.isNotEmpty()) {
+                    playRetries++
+                    loadedPieces = emptyList()
+                    handler.postDelayed({ refresh() }, 300L * playRetries)
+                }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_READY) playRetries = 0
             }
         })
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -3256,25 +3269,19 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun mainTab(name: String, on: Boolean, action: () -> Unit): View {
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(0, dp(4), 0, 0)
-            setOnClickListener { action() }
+    /** One tab of the text panel: a single tappable label with its icon, the chosen one is marked underneath. */
+    private fun mainTab(name: String, on: Boolean, action: () -> Unit): View = TextView(this).apply {
+        gravity = Gravity.CENTER
+        setPadding(0, dp(8), 0, dp(8))
+        IconLabels.set(this, name, if (on) Color.WHITE else 0xFF9C93B3.toInt(), 24)
+        contentDescription = name
+        isClickable = true
+        isFocusable = true
+        background = GradientDrawable().apply {
+            setColor(if (on) 0x333DE0D0 else 0)
+            setStroke(if (on) dp(2) else 0, if (on) 0xFF3DE0D0.toInt() else 0)
         }
-        box.addView(TextView(this).apply {
-            textSize = 15f
-            maxLines = 1
-            gravity = Gravity.CENTER
-            typeface = if (on) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
-            setTextColor(if (on) Color.WHITE else 0xFF9C93B3.toInt())
-            setPadding(0, dp(4), 0, dp(4))
-            IconLabels.set(this, name, if (on) Color.WHITE else 0xFF9C93B3.toInt(), 24)
-        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        box.contentDescription = name
-        box.addView(View(this).apply { setBackgroundColor(if (on) 0xFF3DE0D0.toInt() else 0) }, LinearLayout.LayoutParams(dp(28), dp(3)))
-        return box
+        setOnClickListener { action() }
     }
 
     private fun textTabs(id: Long) {
@@ -3339,7 +3346,7 @@ class MainActivity : AppCompatActivity() {
             1 -> grid(
                 TextRender.fontNames.mapIndexed { i, name ->
                     textTile(sample("font$i", base.copy(font = i)), name, layer.font == i) {
-                        editText { it.copy(font = i) }; textTabs(id)
+                        editLook { it.copy(font = i) }; textTabs(id)
                     }
                 },
                 3
@@ -3364,56 +3371,53 @@ class MainActivity : AppCompatActivity() {
         updatePreview()
     }
 
+    /** Changing the look by hand takes a ready style off first, so the change shows on the picture. */
+    private fun editLook(edit: (TextLayer) -> TextLayer) = editText { layer ->
+        edit(if (layer.style != 0) TextStyles.plain(layer) else layer)
+    }
+
     private fun legacyTab(id: Long, layer: TextLayer, legacy: Int) {
-        if (layer.style != 0 && legacy in 1..4) {
-            panel.addView(label("این متن یک استایل آماده دارد و رنگ، حاشیه، سایه و پس‌زمینه‌اش از خود استایل می‌آید. برای تنظیم دستی، استایل را بردار."))
-            panel.addView(
-                button("برداشتن استایل", primary = true) { editText { it.copy(style = 0) }; textTabs(id) },
-                LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { setMargins(dp(4), dp(8), dp(4), dp(4)) }
-            )
-            return
-        }
         when (legacy) {
             0 -> {
-                slider("اندازه", 24, 220, layer.size.roundToInt()) { v -> editText { it.copy(size = v.toFloat()) } }
+                slider("اندازه", 24, 220, layer.size.roundToInt()) { v -> editLook { it.copy(size = v.toFloat()) } }
             }
             1 -> {
                 panel.addView(label("رنگ متن"))
-                colorRow(listOf(), { it.color }) { c -> editText { it.copy(color = c) } }
+                colorRow(listOf(), { it.color }) { c -> editLook { it.copy(color = c) } }
             }
             2 -> {
                 panel.addView(label("رنگ حاشیه"))
-                colorRow(listOf(0), { it.stroke }) { c -> editText { it.copy(stroke = c) } }
+                colorRow(listOf(0), { it.stroke }) { c -> editLook { it.copy(stroke = c) } }
                 slider("ضخامت حاشیه", 2, 40, (layer.strokeWidth * 100).roundToInt()) { v ->
-                    editText { it.copy(strokeWidth = v / 100f) }
+                    editLook { it.copy(strokeWidth = v / 100f) }
                 }
             }
             3 -> {
                 panel.addView(label("رنگ پس‌زمینه"))
-                colorRow(listOf(0, 0x99000000.toInt()), { it.background }) { c -> editText { it.copy(background = c) } }
+                colorRow(listOf(0, 0x99000000.toInt()), { it.background }) { c -> editLook { it.copy(background = c) } }
                 slider("فاصله از متن", 5, 80, (layer.bgPadding * 100).roundToInt()) { v ->
-                    editText { it.copy(bgPadding = v / 100f) }
+                    editLook { it.copy(bgPadding = v / 100f) }
                 }
                 slider("گردی گوشه‌ها", 0, 100, (layer.bgRadius * 100).roundToInt()) { v ->
-                    editText { it.copy(bgRadius = v / 100f) }
+                    editLook { it.copy(bgRadius = v / 100f) }
                 }
             }
             4 -> {
                 panel.addView(label("رنگ سایه"))
-                colorRow(listOf(0), { it.shadow }) { c -> editText { it.copy(shadow = c) } }
+                colorRow(listOf(0), { it.shadow }) { c -> editLook { it.copy(shadow = c) } }
                 slider("نرمی سایه", 0, 100, (layer.shadowBlur * 100).roundToInt()) { v ->
-                    editText { it.copy(shadowBlur = v / 100f) }
+                    editLook { it.copy(shadowBlur = v / 100f) }
                 }
                 slider("جابه‌جایی افقی", 0, 100, (layer.shadowX / 0.3f * 100 + 50).roundToInt()) { v ->
-                    editText { it.copy(shadowX = (v - 50) / 100f * 0.3f) }
+                    editLook { it.copy(shadowX = (v - 50) / 100f * 0.3f) }
                 }
                 slider("جابه‌جایی عمودی", 0, 100, (layer.shadowY / 0.3f * 100 + 50).roundToInt()) { v ->
-                    editText { it.copy(shadowY = (v - 50) / 100f * 0.3f) }
+                    editLook { it.copy(shadowY = (v - 50) / 100f * 0.3f) }
                 }
             }
             6 -> {
                 strip(TextRender.fontNames.mapIndexed { i, name ->
-                    button(name) { editText { it.copy(font = i) } }.apply { typeface = TextRender.typeface(this@MainActivity, i) }
+                    button(name) { editLook { it.copy(font = i) } }.apply { typeface = TextRender.typeface(this@MainActivity, i) }
                 })
             }
             7, 8 -> animationTab(id, legacy == 8, layer)
@@ -3782,7 +3786,15 @@ class MainActivity : AppCompatActivity() {
     /** Copies the chosen text, picture, video, song or effect to the white line. */
     private fun copyItem() {
         val items = targets()
-        if (items.isEmpty()) return toast("اول یک متن، آهنگ، افکت، عکس یا ویدیو را انتخاب کن")
+        if (items.isEmpty()) {
+            // No bar is chosen: the video piece under the white line is copied, right after itself
+            if (project.clips.isEmpty() || positionMs >= project.videoMs) return toast("اول یک متن، آهنگ، افکت، عکس یا ویدیو را انتخاب کن")
+            val index = project.indexAt(positionMs)
+            val clips = project.clips.toMutableList()
+            clips.add(index + 1, clips[index].copy(transition = 0))
+            change(project.copy(clips = clips))
+            return
+        }
         val first = items.minOf { it.atMs }
         val groups = HashMap<Long, Long>()
         var next = project
@@ -4885,6 +4897,7 @@ class MainActivity : AppCompatActivity() {
             select(null)
         }
         handler.removeCallbacks(exactSeek)
+        if (player.playbackState == Player.STATE_IDLE) refresh()
         player.setSeekParameters(SeekParameters.EXACT)
         if (positionMs >= project.lengthMs - 100) seek(0)
         manageAudio()
@@ -4963,11 +4976,14 @@ class MainActivity : AppCompatActivity() {
             lastManage = clock
             manageAudio()
         }
+        if (player.playbackState == Player.STATE_BUFFERING) {
+            if (bufferingSince == 0L) bufferingSince = clock
+        } else bufferingSince = 0L
         val items: List<Pair<Timed, Float>> = project.sounds.map { it to it.gainAt(positionMs) } +
             project.overlays.map { it to it.volumeAt(positionMs) }
         for ((item, volume) in items) {
             val audio = audioPlayers[item.id] ?: continue
-            audio.volume = volume
+            if (abs(audio.volume - volume) > 0.005f) audio.volume = volume
             if (item.meta.hidden || !item.visibleAt(positionMs)) {
                 audio.pause()
                 continue
@@ -4975,8 +4991,9 @@ class MainActivity : AppCompatActivity() {
             if (item is Overlay && abs(audio.playbackParameters.speed - item.speed) > 0.01f) {
                 audio.playbackParameters = PlaybackParameters(item.speed, item.speed)
             }
-            // While the picture waits for data the sound waits too, so the two stay together and nothing is cut
-            if (player.playbackState == Player.STATE_BUFFERING) {
+            // A short wait for picture data is ridden out: pausing and restarting the sound is what is heard as a cut.
+            // Only a long wait pauses it, and it then restarts from the right place.
+            if (player.playbackState == Player.STATE_BUFFERING && bufferingSince != 0L && clock - bufferingSince > 800) {
                 if (audio.isPlaying) audio.pause()
                 continue
             }
@@ -4987,7 +5004,7 @@ class MainActivity : AppCompatActivity() {
                 audio.seekTo(expected)
                 audio.play()
                 lastAudioSeek[item.id] = clock
-            } else if (drift > 350 && clock - last > 1500) {
+            } else if (drift > 450 && clock - last > 2500) {
                 // Small differences are left alone: seeking an audio file makes a break that is heard
                 audio.seekTo(expected)
                 lastAudioSeek[item.id] = clock
