@@ -84,7 +84,7 @@ internal class CgiVideoExport(
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
         }
         val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-        val muxer = MediaMuxer(silent.absolutePath, MediaFormat.MUXER_OUTPUT_MPEG_4)
+        val muxer = MediaMuxer(silent.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         val info = MediaCodec.BufferInfo()
         val shot = CgiShot(context.resources.displayMetrics.density)
         val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)

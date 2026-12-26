@@ -69,7 +69,7 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
             val keys = selectedKeys()
             if (o == null && selId != -2) return
             add(text("کلیدهای این شیء", 11.5f, CgiTheme.DIM))
-            val row = LinearLayout(context)
+            val row = LinearLayout(this@panelContent)
             row.orientation = LinearLayout.HORIZONTAL
             for (k in keys) {
                 row.addView(
@@ -82,7 +82,7 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
                     LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(4) }
                 )
             }
-            val scroll = android.widget.HorizontalScrollView(context).apply { addView(row) }
+            val scroll = android.widget.HorizontalScrollView(this@panelContent).apply { addView(row) }
             gap(scroll)
             if (keys.isEmpty()) {
                 add(text("هنوز کلیدی نیست", 11.5f, CgiTheme.DIM))
@@ -137,7 +137,7 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
                 Triple(R.drawable.ic_cgi_view_front, "نمای جلو", 0f to 0f),
                 Triple(R.drawable.ic_cgi_view_side, "نمای کنار", 1.5708f to 0f)
             )
-            val row = LinearLayout(context)
+            val row = LinearLayout(this@panelContent)
             for ((res, name, angle) in presets) {
                 row.addView(
                     iconButton(res, name, 40) {
@@ -256,7 +256,7 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
             live("شروع (ms)", 0f, 10000f, a.offsetMs.toFloat()) { v ->
                 scene.audio = scene.audio?.copy(offsetMs = v.toLong())
             }
-            val row = LinearLayout(context)
+            val row = LinearLayout(this@panelContent)
             row.addView(iconButton(if (a.muted) R.drawable.ic_eye_off else R.drawable.ic_volume, "بی‌صدا", 36) {
                 once { scene.audio = scene.audio?.copy(muted = !a.muted) }
             }, LinearLayout.LayoutParams(dp(42), dp(42)))
