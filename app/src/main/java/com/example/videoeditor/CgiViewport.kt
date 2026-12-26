@@ -126,10 +126,6 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
         cv.drawBitmap(buf, null, whole, smallPaint)
     }
 
-    private companion object {
-        const val FAST = 0.5f
-    }
-
     private fun ghosts(): List<CgiGhost> {
         if (!host.onion) return emptyList()
         val o = host.selected() ?: return emptyList()
@@ -451,5 +447,6 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
 
     private companion object {
         const val GIZMO = 1.3f
+        const val FAST = 0.5f
     }
 }
