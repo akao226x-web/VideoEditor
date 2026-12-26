@@ -576,7 +576,8 @@ class CgiActivity : AppCompatActivity() {
         }
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
             val b = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
-            v.setPadding(b.left, b.top, b.right, b.bottom)
+            // A small frame around the studio, as in the reference screen
+            v.setPadding(b.left + dp(5), b.top + dp(3), b.right + dp(5), b.bottom + dp(3))
             insets
         }
         root.addView(buildTopBar())
@@ -594,7 +595,7 @@ class CgiActivity : AppCompatActivity() {
         right.addView(stageRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         val bottom = LinearLayout(this)
-        val bottomHeight = if (short) 134 else if (wide) 236 else 204
+        val bottomHeight = if (short) 150 else if (wide) 262 else 228
         bottom.addView(buildTimeline(), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
         if (wide) {
             val render = ScrollView(this).apply {

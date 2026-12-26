@@ -92,13 +92,6 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
                 if (host.showGrid) grid(canvas, c)
             }
         }
-        // The scene fills the whole view; the outline marks the part that is rendered to the video
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = dp(1f)
-        paint.color = CgiTheme.ACCENT
-        paint.alpha = 110
-        cv.drawRect(shotRect, paint)
-        paint.alpha = 255
         overlays(cv, c, t)
     }
 
