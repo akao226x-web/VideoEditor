@@ -191,7 +191,7 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
         }
 
         CgiPanel.PAINT -> {
-            add(swatches(CgiTheme.SWATCHES, paintColor) { c -> paintColor = c; renderPanel() })
+            add(colorBlock(paintColor) { c -> paintColor = c })
             live("اندازه قلم", 0.1f, 1f, brushSize) { v -> brushSize = v }
             live("قدرت", 0.05f, 1f, brushStrength) { v -> brushStrength = v }
             if (o != null && o.kind.editable) {
@@ -203,7 +203,7 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
 
         CgiPanel.MATERIAL -> {
             if (o == null || !o.kind.hasMesh) return
-            add(swatches(CgiTheme.SWATCHES, o.material.color) { c ->
+            add(colorBlock(o.material.color) { c ->
                 once { o.material = o.material.copy(color = c) }
             })
             val m = o.material
@@ -215,7 +215,7 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
 
         CgiPanel.LIGHT -> {
             add(text("نور خورشید", 11.5f, CgiTheme.DIM))
-            add(swatches(listOf(0xFFFFFFFF.toInt(), 0xFFE7DAFF.toInt(), 0xFFFFD6A0.toInt(), 0xFFFF9BC2.toInt(), 0xFFA9C4FF.toInt()), s.sunColor) { c ->
+            add(colorBlock(s.sunColor, listOf(0xFFFFFFFF.toInt(), 0xFFE7DAFF.toInt(), 0xFFFFD6A0.toInt(), 0xFFFF9BC2.toInt(), 0xFFA9C4FF.toInt())) { c ->
                 once { scene.sunColor = c }
             })
             live("قدرت", 0f, 2f, s.sunPower) { v -> scene.sunPower = v }
@@ -269,4 +269,26 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
             gap(row)
         }
     }
+}
+
+/**
+ * A colour row: a "+" that opens the picker for any colour, a swatch of the current colour, then the
+ * palette with the colours the user made before. Each pick re-renders the panel so the choice shows.
+ */
+internal fun CgiActivity.colorBlock(current: Int, palette: List<Int> = CgiTheme.SWATCHES, onPick: (Int) -> Unit): View {
+    val applyPick: (Int) -> Unit = { c -> onPick(c); renderPanel() }
+    val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+    head.addView(iconButton(R.drawable.ic_add, "رنگ دلخواه", 30) { pickColor(current) { c -> applyPick(c) } })
+    head.addView(
+        View(this).apply { background = shape(current, 8f, CgiTheme.LINE) },
+        LinearLayout.LayoutParams(dp(30), dp(30)).apply { marginStart = dp(8) }
+    )
+    col.addView(head)
+    val all = (CgiRecent.list(this) + palette).distinct()
+    col.addView(
+        swatches(all, current, applyPick),
+        LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(6) }
+    )
+    return col
 }

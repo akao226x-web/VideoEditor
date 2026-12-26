@@ -8,6 +8,7 @@ import android.graphics.RectF
 import android.view.MotionEvent
 import android.view.View
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.sin
@@ -51,6 +52,8 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
     private var pinchY = 0f
     private var touchX = -1f
     private var touchY = -1f
+    /** The last world point the brush touched in this stroke, so a fast drag paints the whole way. */
+    private var lastHit: CgiVec? = null
 
     /** The camera pose that is shown: the free look when one is open, otherwise the render camera. */
     fun cameraPose(): CgiPose = host.freeView ?: host.scene.camPose(host.frameNo.toFloat())
@@ -199,10 +202,14 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
             }
         }
         if ((host.tool == CgiTool.SCULPT || host.tool == CgiTool.PAINT) && touchX >= 0f) {
+            val r = dp(14f) + host.brushSize * dp(60f)
             paint.style = Paint.Style.STROKE
-            paint.strokeWidth = dp(1.4f)
-            paint.color = CgiTheme.TEXT
-            cv.drawCircle(touchX, touchY, dp(14f) + host.brushSize * dp(60f), paint)
+            paint.strokeWidth = dp(4f)
+            paint.color = 0x88000000.toInt()
+            cv.drawCircle(touchX, touchY, r, paint)
+            paint.strokeWidth = dp(2f)
+            paint.color = if (host.tool == CgiTool.PAINT) host.paintColor else CgiTheme.TEXT
+            cv.drawCircle(touchX, touchY, r, paint)
         }
     }
 
@@ -315,6 +322,12 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
                     target = o
                     drag = if (host.tool == CgiTool.PAINT) Drag.PAINT else Drag.SCULPT
                     touchX = x; touchY = y
+                    if (host.tool == CgiTool.PAINT) {
+                        lastHit = hit.second
+                        CgiBrush.paint(o, host.scene.world(o, f.toFloat()), hit.second, CgiBrush.worldRadius(o, o.pose(f), host.brushSize), host.paintColor, host.brushStrength * 0.5f)
+                        host.dirty = true
+                        invalidate()
+                    }
                 }
             }
             host.tool == CgiTool.MOVE && o != null && !locked -> {
@@ -329,6 +342,20 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
                 drag = Drag.OBJECT
             }
             host.tool == CgiTool.LIGHT -> drag = Drag.LIGHT
+        }
+    }
+
+    /** Paints from the last touched point to [to] in small steps, so a quick stroke leaves no gaps. */
+    private fun paintTo(o: CgiObj, to: CgiVec) {
+        val f = host.frameNo
+        val radius = CgiBrush.worldRadius(o, o.pose(f), host.brushSize)
+        val from = lastHit ?: to
+        lastHit = to
+        val steps = maxOf(1, ceil((to - from).length() / (radius * 0.3f)).toInt()).coerceAtMost(16)
+        val x = host.scene.world(o, f.toFloat())
+        for (i in 1..steps) {
+            val p = from + (to - from) * (i.toFloat() / steps)
+            CgiBrush.paint(o, x, p, radius, host.paintColor, host.brushStrength * 0.2f)
         }
     }
 
@@ -357,13 +384,15 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
         if (drag == Drag.SCULPT || drag == Drag.PAINT) {
             touchX = e.x; touchY = e.y
             val o = target ?: return
-            if (drag == Drag.SCULPT) sculptStep(o, dx, dy, c)
-            else {
-                val hit = CgiGeom.rayHit(host.scene, o, host.frameNo.toFloat(), c.eye, c.ray(e.x, e.y)) ?: return
-                val radius = CgiBrush.worldRadius(o, o.pose(host.frameNo), host.brushSize)
-                CgiBrush.paint(o, host.scene.world(o, host.frameNo.toFloat()), hit.second, radius, host.paintColor, host.brushStrength * 0.5f)
+            if (drag == Drag.SCULPT) {
+                sculptStep(o, dx, dy, c)
+                host.refresh()
+            } else {
+                val hit = CgiGeom.rayHit(host.scene, o, host.frameNo.toFloat(), c.eye, c.ray(e.x, e.y))
+                if (hit != null) paintTo(o, hit.second)
+                host.dirty = true
+                invalidate()
             }
-            host.refresh()
             return
         }
         if (!moved && (abs(e.x - downX) > slop || abs(e.y - downY) > slop)) moved = true
@@ -406,6 +435,7 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
         grab = -1
         touchX = -1f
         touchY = -1f
+        lastHit = null
     }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {

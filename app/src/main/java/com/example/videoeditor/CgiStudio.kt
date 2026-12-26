@@ -738,22 +738,13 @@ class CgiActivity : AppCompatActivity() {
         viewport = CgiViewport(this)
         stage.addView(viewport, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
-        // Top left: preview quality, camera or free view, add
+        // Top left: preview quality only (camera and add live in the timeline header)
         val chips = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         val qualities = listOf("پایین", "متوسط", "بالا")
         chips.addView(dropdown(qualities, quality, if (narrow) "" else "کیفیت: ") {
             quality = it
             viewport.invalidate()
         }.apply { contentDescription = "کیفیت پیش‌نمایش" })
-        viewChip = iconButton(R.drawable.ic_camera, "نمای دوربین یا نمای آزاد", 34) {
-            freeView = if (freeView == null) scene.camPose(frameNo.toFloat()) else null
-            refresh()
-        }
-        chips.addView(viewChip, LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginStart = dp(6) })
-        chips.addView(
-            iconButton(R.drawable.ic_add, "افزودن شیء", 34) { showAddMenu(it) }.apply { background = shape(CgiTheme.OVERLAY, 8f) },
-            LinearLayout.LayoutParams(dp(34), dp(34)).apply { marginStart = dp(6) }
-        )
         stage.addView(chips, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(8), dp(8), 0, 0) })
 
         val barHeight = if (short) 42 else 54
@@ -840,52 +831,45 @@ class CgiActivity : AppCompatActivity() {
             background = shape(CgiTheme.PANEL, 12f, CgiTheme.LINE)
         }
         timeline = CgiTimeline(this)
+        fun gap(v: View) = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(5) }
         val head = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(8), dp(2), dp(8), dp(2))
+            setPadding(dp(6), dp(2), dp(6), dp(2))
         }
+        // Frame rate and length, then keys, then the camera and add buttons, then zoom and the sound and loop
         fpsBox = FrameLayout(this)
         head.addView(fpsBox)
         fillTimeChoices()
-        keyBtn = iconButton(R.drawable.ic_key, "افزودن یا حذف کلید", 34) { toggleKey() }
-        head.addView(keyBtn)
-        head.addView(iconButton(R.drawable.ic_key_prev, "کلید قبلی", 34) { jumpKey(-1) })
-        head.addView(iconButton(R.drawable.ic_key_next, "کلید بعدی", 34) { jumpKey(1) })
-        timeLabel = text("", 12f, Color.WHITE).apply { setPadding(dp(6), 0, dp(6), 0) }
-        head.addView(timeLabel)
-        val zoom = SeekBar(this).apply {
-            max = 100
-            progress = ((timeline.zoom - 1f) / 7f * 100f).roundToInt()
-            contentDescription = "بزرگ‌نمایی تایم‌لاین"
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(sb: SeekBar, p: Int, fromUser: Boolean) {
-                    if (fromUser) timeline.zoomTo(1f + p / 100f * 7f)
-                }
-
-                override fun onStartTrackingTouch(sb: SeekBar) {}
-                override fun onStopTrackingTouch(sb: SeekBar) {}
-            })
+        keyBtn = iconButton(R.drawable.ic_key, "افزودن یا حذف کلید", 32) { toggleKey() }
+        head.addView(keyBtn, gap(keyBtn))
+        head.addView(iconButton(R.drawable.ic_key_prev, "کلید قبلی", 32) { jumpKey(-1) }, gap(keyBtn))
+        head.addView(iconButton(R.drawable.ic_key_next, "کلید بعدی", 32) { jumpKey(1) }, gap(keyBtn))
+        viewChip = iconButton(R.drawable.ic_camera, "نمای دوربین یا نمای آزاد", 32) {
+            freeView = if (freeView == null) scene.camPose(frameNo.toFloat()) else null
+            refresh()
         }
-        fun zoomStep(by: Float) {
-            timeline.zoomTo(timeline.zoom + by)
-            zoom.progress = ((timeline.zoom - 1f) / 7f * 100f).roundToInt()
-        }
-        head.addView(iconButton(R.drawable.ic_zoom_out, "کوچک‌نمایی", 34) { zoomStep(-1f) })
-        head.addView(zoom, LinearLayout.LayoutParams(dp(90), ViewGroup.LayoutParams.WRAP_CONTENT))
-        head.addView(iconButton(R.drawable.ic_zoom_in, "بزرگ‌نمایی", 34) { zoomStep(1f) })
-        loopBtn = iconButton(R.drawable.ic_cgi_loop, "تکرار", 34) {
+        head.addView(viewChip, gap(keyBtn))
+        head.addView(
+            iconButton(R.drawable.ic_add, "افزودن شیء", 32) { showAddMenu(it) }.apply { background = shape(CgiTheme.OVERLAY, 8f) },
+            gap(keyBtn)
+        )
+        timeLabel = text("", 11.5f, Color.WHITE).apply { setPadding(dp(8), 0, dp(8), 0) }
+        head.addView(timeLabel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(iconButton(R.drawable.ic_zoom_out, "کوچک‌نمایی", 32) { timeline.zoomTo(timeline.zoom - 1f) }, gap(keyBtn))
+        head.addView(iconButton(R.drawable.ic_zoom_in, "بزرگ‌نمایی", 32) { timeline.zoomTo(timeline.zoom + 1f) }, gap(keyBtn))
+        loopBtn = iconButton(R.drawable.ic_cgi_loop, "تکرار", 32) {
             scene.loop = !scene.loop
             dirty = true
             refresh()
         }
-        head.addView(loopBtn)
-        head.addView(iconButton(R.drawable.ic_music, "صدا", 34) { if (scene.audio == null) chooseAudio() else togglePanel(CgiPanel.AUDIO) })
-        head.addView(iconButton(R.drawable.ic_up, "باز و بسته کردن تایم‌لاین", 34) {
+        head.addView(loopBtn, gap(keyBtn))
+        head.addView(iconButton(R.drawable.ic_music, "صدا", 32) { if (scene.audio == null) chooseAudio() else togglePanel(CgiPanel.AUDIO) }, gap(keyBtn))
+        head.addView(iconButton(R.drawable.ic_up, "باز و بسته کردن تایم‌لاین", 32) {
             tracksOpen = !tracksOpen
             showUi()
             renderPanel()
             refresh()
-        }.apply { rotation = if (tracksOpen) 180f else 0f })
+        }.apply { rotation = if (tracksOpen) 180f else 0f }, gap(keyBtn))
         val headScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             addView(head)
