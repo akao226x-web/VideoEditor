@@ -34,6 +34,7 @@ internal object CgiFormat {
             put("fog", w.fog.toDouble()); put("fogColor", w.fogColor)
             put("glow", w.glow.toDouble()); put("petals", w.petals.toDouble())
             put("snow", w.snow.toDouble()); put("stars", w.stars.toDouble())
+            put("rain", w.rain.toDouble()); put("leaves", w.leaves.toDouble())
             put("vignette", w.vignette.toDouble())
         })
         .put("adjust", JSONObject().apply {
@@ -185,7 +186,8 @@ internal object CgiFormat {
             s.world = CgiWorld(
                 w.optInt("skyTop", d.skyTop), w.optInt("skyBottom", d.skyBottom), w.f("fog", d.fog),
                 w.optInt("fogColor", d.fogColor), w.f("glow", d.glow), w.f("petals", d.petals),
-                w.f("snow", d.snow), w.f("stars", d.stars), w.f("vignette", d.vignette)
+                w.f("snow", d.snow), w.f("stars", d.stars), w.f("vignette", d.vignette),
+                rain = w.f("rain", d.rain), leaves = w.f("leaves", d.leaves)
             )
         }
         j.optJSONObject("adjust")?.let { a ->

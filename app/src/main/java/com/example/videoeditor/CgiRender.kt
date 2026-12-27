@@ -159,7 +159,7 @@ internal object CgiGeom {
     }
 }
 
-internal enum class CgiSpriteType { HALO, SMOKE, PETAL, SNOW }
+internal enum class CgiSpriteType { HALO, SMOKE, PETAL, SNOW, RAIN }
 
 internal class CgiSprite(
     val type: CgiSpriteType,
@@ -603,6 +603,9 @@ internal class CgiPipeline {
         }
         if (w.petals > 0f) fall(w.petals, CgiSpriteType.PETAL, 31, 0.35f, 0.04f, 0xFFF0A6FF.toInt())
         if (w.snow > 0f) fall(w.snow, CgiSpriteType.SNOW, 7919, 0.45f, 0.022f, 0xFFFFFFFF.toInt())
+        if (w.rain > 0f) fall(w.rain, CgiSpriteType.RAIN, 4201, 2.6f, 0.03f, 0xFFB8C8FF.toInt())
+        // Leaves share the petal shape, in greens
+        if (w.leaves > 0f) fall(w.leaves, CgiSpriteType.PETAL, 512, 0.3f, 0.045f, 0xFF8DB84C.toInt())
     }
 
     /** Repeatable pseudo-random values in 0..1 for particle [seed]. */

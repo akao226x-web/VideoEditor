@@ -159,10 +159,19 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
 
         CgiPanel.EFFECTS -> {
             val w = scene.world
+            add(dropdown(listOf("شب", "غروب", "روز", "ابری"), 2, "آسمان: ") { i ->
+                once {
+                    val p = skyMoods[i]
+                    scene.world = scene.world.copy(skyTop = p.skyTop, skyBottom = p.skyBottom, fogColor = p.fogColor, stars = p.stars)
+                }
+            })
+            add(colorBlock(w.fogColor) { c -> once { scene.world = scene.world.copy(fogColor = c) } })
             live("مه", 0f, 1f, w.fog) { v -> scene.world = scene.world.copy(fog = v) }
             live("درخشش", 0f, 1f, w.glow) { v -> scene.world = scene.world.copy(glow = v) }
             live("گلبرگ", 0f, 1f, w.petals) { v -> scene.world = scene.world.copy(petals = v) }
             live("برف", 0f, 1f, w.snow) { v -> scene.world = scene.world.copy(snow = v) }
+            live("باران", 0f, 1f, w.rain) { v -> scene.world = scene.world.copy(rain = v) }
+            live("برگ", 0f, 1f, w.leaves) { v -> scene.world = scene.world.copy(leaves = v) }
             live("ستاره", 0f, 1f, w.stars) { v -> scene.world = scene.world.copy(stars = v) }
             live("گوشه‌تاری", 0f, 1f, w.vignette) { v -> scene.world = scene.world.copy(vignette = v) }
             gap(segmented(listOf("سایه روشن", "سایه خاموش"), if (scene.shadows) 0 else 1) { i ->
@@ -215,6 +224,10 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
                 live("شدت", 0f, 4f, m.emit) { v -> o.material = o.material.copy(emit = v) }
                 return
             }
+            add(dropdown(surfaces.map { it.first }, 0, "جنس: ") { i ->
+                val p = surfaces[i].second
+                once { o.material = o.material.copy(color = p.color, metallic = p.metallic, gloss = p.gloss) }
+            })
             live("فلزی", 0f, 1f, m.metallic) { v -> o.material = o.material.copy(metallic = v) }
             live("براقی", 0f, 1f, m.gloss) { v -> o.material = o.material.copy(gloss = v) }
             live("تابش", 0f, 1f, m.glow) { v -> o.material = o.material.copy(glow = v) }
@@ -280,3 +293,21 @@ internal fun CgiActivity.colorBlock(current: Int, palette: List<Int> = CgiTheme.
     )
     return col
 }
+
+/** Sky moods: the colours of the sky and the fog, and how many stars show. */
+private val skyMoods = listOf(
+    CgiWorld(skyTop = 0xFF07050F.toInt(), skyBottom = 0xFF1C1440.toInt(), fogColor = 0xFF2A2250.toInt(), stars = 0.8f),
+    CgiWorld(skyTop = 0xFF2B1B4A.toInt(), skyBottom = 0xFFFF9A6B.toInt(), fogColor = 0xFFB5708A.toInt(), stars = 0f),
+    CgiWorld(skyTop = 0xFF5AA8FF.toInt(), skyBottom = 0xFFD8F0FF.toInt(), fogColor = 0xFFBFDFF5.toInt(), stars = 0f),
+    CgiWorld(skyTop = 0xFF8A8F9C.toInt(), skyBottom = 0xFFC9CDD6.toInt(), fogColor = 0xFFA9AEB8.toInt(), stars = 0f)
+)
+
+/** Surface presets: a colour, how metallic and how glossy it looks. Glass stays solid; it is shiny, not see-through. */
+private val surfaces = listOf(
+    "سنگ" to CgiMaterial(0xFF7D7A86.toInt(), metallic = 0f, gloss = 0.05f),
+    "چوب" to CgiMaterial(0xFF8B5A2B.toInt(), metallic = 0f, gloss = 0.12f),
+    "شیشه" to CgiMaterial(0xFFBFE8F5.toInt(), metallic = 0.2f, gloss = 1f),
+    "شن" to CgiMaterial(0xFFD8BE86.toInt(), metallic = 0f, gloss = 0.02f),
+    "خاک" to CgiMaterial(0xFF5B4330.toInt(), metallic = 0f, gloss = 0f),
+    "علف" to CgiMaterial(0xFF5C9E3A.toInt(), metallic = 0f, gloss = 0.06f)
+)

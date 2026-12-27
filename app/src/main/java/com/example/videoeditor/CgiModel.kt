@@ -156,7 +156,9 @@ internal data class CgiWorld(
     val petals: Float = 0f,
     val snow: Float = 0f,
     val stars: Float = 0f,
-    val vignette: Float = 0f
+    val vignette: Float = 0f,
+    val rain: Float = 0f,
+    val leaves: Float = 0f
 )
 
 internal data class CgiAdjust(

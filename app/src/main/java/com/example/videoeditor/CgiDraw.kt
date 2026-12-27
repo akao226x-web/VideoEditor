@@ -222,6 +222,14 @@ internal class CgiDrawer(private val density: Float) {
                 fill.alpha = alpha
                 cv.drawCircle(s.x, s.y, s.radius, fill)
             }
+            CgiSpriteType.RAIN -> {
+                // A falling drop is a short streak, longer for drops that are nearer
+                fill.style = android.graphics.Paint.Style.STROKE
+                fill.strokeWidth = max(1f, s.radius * 0.25f)
+                fill.color = s.color
+                fill.alpha = alpha
+                cv.drawLine(s.x, s.y, s.x - s.radius * 0.2f, s.y - s.radius * 1.8f, fill)
+            }
         }
     }
 
