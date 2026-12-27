@@ -50,7 +50,12 @@ internal class CgiCamera(pose: CgiPose, fov: Float, val cx: Float, val cy: Float
 
 internal object CgiGeom {
     /** The mesh an object is drawn with: edited objects keep the full mesh their edits were made on. */
-    fun meshOf(o: CgiObj, low: Boolean): CgiMesh = CgiMeshes.get(o.kind, low && o.edits == null)
+    /** The mesh an item is drawn with. A sculpted or painted item uses the finer one, which keeps its points. */
+    fun meshOf(o: CgiObj, low: Boolean): CgiMesh =
+        if (o.edits != null && o.kind.editable) CgiMeshes.refined(o.kind) else CgiMeshes.get(o.kind, low && o.edits == null)
+
+    /** The mesh that edit data is sized to. A first edit uses the finer mesh too. */
+    fun editMesh(o: CgiObj): CgiMesh = if (o.kind.editable) CgiMeshes.refined(o.kind) else CgiMeshes.get(o.kind, false)
 
     fun waveHeight(x: Float, z: Float, time: Float): Float =
         0.012f * (sin(x * 9f + time * 1.6f) + sin(z * 13f - time * 1.1f) + sin((x + z) * 6f + time * 0.7f))

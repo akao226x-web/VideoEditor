@@ -268,7 +268,7 @@ internal enum class CgiSculpt { PULL, PUSH, SMOOTH, GRAB }
 internal object CgiBrush {
     /** Gives the object fresh arrays to draw on, so the undo snapshot keeps the old ones. */
     fun beginStroke(o: CgiObj, paint: Boolean) {
-        val n = CgiGeom.meshOf(o, false).vertexCount
+        val n = CgiGeom.editMesh(o).vertexCount
         val old = o.edits
         var offsets = old?.offsets?.takeIf { it.size == n * 3 }
         var colors = old?.paint?.takeIf { it.size == n }

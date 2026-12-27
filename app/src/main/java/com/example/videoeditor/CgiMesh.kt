@@ -169,6 +169,10 @@ internal object CgiMeshes {
     fun get(kind: CgiKind, low: Boolean = false): CgiMesh =
         cache.getOrPut(kind.name + low) { build(kind, low) }
 
+    /** The finer mesh of a sculptable item: every triangle split in four. Its first points are the normal ones. */
+    @Synchronized
+    fun refined(kind: CgiKind): CgiMesh = cache.getOrPut(kind.name + "refined") { get(kind, false).subdivided() }
+
     fun partColor(kind: CgiKind, part: Int, base: Int): Int = when (kind) {
         CgiKind.TREE -> when (part) {
             1 -> 0xFF3B2438.toInt()
@@ -444,3 +448,37 @@ internal object CgiMeshes {
         b.box(0f, 0.46f, 0f, 0.07f, 0.08f, 0.07f, 0)
     }
 }
+
+/** Splits every triangle into four, putting the new points after the old ones, so old point numbers still fit. */
+internal fun CgiMesh.subdivided(): CgiMesh {
+    val out = ArrayList<Float>(pos.size * 2)
+    for (f in pos) out.add(f)
+    val mids = HashMap<Long, Int>()
+    fun mid(a: Int, b: Int): Int {
+        val lo = minOf(a, b)
+        val hi = maxOf(a, b)
+        val key = (lo.toLong() shl 32) or hi.toLong()
+        return mids.getOrPut(key) {
+            for (k in 0..2) out.add((pos[a * 3 + k] + pos[b * 3 + k]) * 0.5f)
+            out.size / 3 - 1
+        }
+    }
+    val tris = ArrayList<Int>(tri.size * 4)
+    val parts = ArrayList<Int>(triCount * 4)
+    val smooths = ArrayList<Boolean>(triCount * 4)
+    for (t in 0 until triCount) {
+        val a = tri[t * 3]
+        val b = tri[t * 3 + 1]
+        val c = tri[t * 3 + 2]
+        val ab = mid(a, b)
+        val bc = mid(b, c)
+        val ca = mid(c, a)
+        for (v in intArrayOf(a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca)) tris.add(v)
+        repeat(4) {
+            parts.add(part[t])
+            smooths.add(smooth[t])
+        }
+    }
+    return CgiMesh(out.toFloatArray(), tris.toIntArray(), parts.toIntArray(), smooths.toBooleanArray(), twoSided)
+}
+

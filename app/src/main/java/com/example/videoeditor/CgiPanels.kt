@@ -196,7 +196,7 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
             if (o != null && o.kind.editable) {
                 gap(iconButton(R.drawable.ic_reset, "بازنشانی شکل", 36) {
                     once {
-                        val n = CgiGeom.meshOf(o, false).vertexCount
+                        val n = CgiGeom.editMesh(o).vertexCount
                         o.edits = CgiEdits(FloatArray(n * 3), o.edits?.paint)
                     }
                 })
@@ -217,7 +217,14 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
         CgiPanel.MATERIAL -> {
             if (o == null || !(o.kind.hasMesh || o.kind == CgiKind.LIGHT)) return
             add(colorBlock(o.material.color) { c ->
-                once { o.material = o.material.copy(color = c) }
+                once {
+                    o.material = o.material.copy(color = c)
+                    // The whole item takes the colour, so painted and multi-coloured parts change too
+                    if (o.kind.hasMesh) {
+                        val n = CgiGeom.editMesh(o).vertexCount
+                        o.edits = CgiEdits(o.edits?.offsets, IntArray(n) { c })
+                    }
+                }
             })
             val m = o.material
             if (o.kind == CgiKind.LIGHT) {
@@ -228,6 +235,12 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
                 val p = surfaces[i].second
                 once { o.material = o.material.copy(color = p.color, metallic = p.metallic, gloss = p.gloss) }
             })
+            val row = LinearLayout(this@panelContent)
+            row.addView(iconButton(R.drawable.ic_import, "تکسچر از گالری", 36) { chooseTexture() })
+            row.addView(iconButton(R.drawable.ic_reset, "پاک کردن رنگ و تکسچر", 36) {
+                once { o.edits = CgiEdits(o.edits?.offsets, null) }
+            }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
+            gap(row)
             live("فلزی", 0f, 1f, m.metallic) { v -> o.material = o.material.copy(metallic = v) }
             live("براقی", 0f, 1f, m.gloss) { v -> o.material = o.material.copy(gloss = v) }
             live("تابش", 0f, 1f, m.glow) { v -> o.material = o.material.copy(glow = v) }

@@ -166,6 +166,12 @@ internal object CgiFormat {
         for (i in 0 until objs.length()) s.objects.add(objectFrom(objs.getJSONObject(i)))
         // A group link to something that is not a group is dropped rather than hiding the object
         for (o in s.objects) if (o.parent != 0 && (o.kind == CgiKind.GROUP || s.byId(o.parent)?.kind != CgiKind.GROUP)) o.parent = 0
+        // Sculpt and paint data saved on the coarser mesh is padded with zeros, so each point keeps its data
+        for (o in s.objects) {
+            val e = o.edits ?: continue
+            val n = CgiGeom.editMesh(o).vertexCount
+            o.edits = CgiEdits(e.offsets?.let { if (it.size < n * 3) it.copyOf(n * 3) else it }, e.paint?.let { if (it.size < n) it.copyOf(n) else it })
+        }
         s.camBase = poseFrom(j.getJSONObject("camBase"))
         s.camKeys = keysFrom(j.getJSONArray("camKeys"))
         s.fov = j.f("fov", 49f).coerceIn(15f, 110f)

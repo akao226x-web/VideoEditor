@@ -4,6 +4,7 @@ import android.app.AlertDialog
 import android.content.Context
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.Uri
@@ -131,6 +132,7 @@ class CgiActivity : AppCompatActivity() {
 
     private val pickAudio = registerForActivityResult(ActivityResultContracts.GetContent()) { uri -> uri?.let { importAudio(it) } }
     private val pickProject = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { importProject(it) } }
+    private val pickTexture = registerForActivityResult(ActivityResultContracts.GetContent()) { uri -> uri?.let { applyTexture(it) } }
 
     // ---- screen size ------------------------------------------------------------------------------
 
@@ -1050,6 +1052,25 @@ class CgiActivity : AppCompatActivity() {
     internal fun audioDir(): File = File(projectsDir(), "audio").apply { mkdirs() }
 
     internal fun chooseAudio() = pickAudio.launch("audio/*")
+
+    internal fun chooseTexture() = pickTexture.launch("image/*")
+
+    /** Wraps the picture round the selected item. The picture is read in the background, then set as the item's colours. */
+    private fun applyTexture(uri: Uri) {
+        val o = selected() ?: return
+        if (!o.kind.hasMesh) return
+        thread {
+            val mesh = CgiGeom.editMesh(o)
+            val image = runCatching {
+                contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = 2 }) }
+            }.getOrNull()
+            val baked = image?.let { CgiTexture.bake(mesh, it) }
+            runOnUiThread {
+                if (baked == null) Notice.show(this, "تصویر خوانده نشد", Notice.Kind.ERROR)
+                else edit { o.edits = CgiEdits(o.edits?.offsets, baked) }
+            }
+        }
+    }
 
     private fun importAudio(uri: Uri) {
         val title = runCatching {

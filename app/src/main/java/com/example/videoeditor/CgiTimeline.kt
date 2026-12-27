@@ -364,41 +364,38 @@ internal class CgiTimeline(private val host: CgiActivity) : View(host) {
         }
     }
 
-    /** Moves the key at grabIndex, staying between its neighbours so keys never swap or stack. */
+    /** Moves the key at grabIndex anywhere in the lane. A key already there is replaced, and the keys stay in order. */
     private fun moveKey(to: Int) {
         val keys = keysOf(grabLane)
         val i = grabIndex
         if (i !in keys.indices) return
-        val lo = if (i > 0) keys[i - 1].frame + 1 else 0
-        val hi = if (i < keys.size - 1) keys[i + 1].frame - 1 else total()
-        if (lo > hi) return
-        val target = to.coerceIn(lo, hi)
+        val target = to.coerceIn(0, total())
         if (target == keys[i].frame) return
         snapshotOnce()
-        val list = keys.toMutableList()
-        list[i] = keys[i].copy(frame = target)
+        val moving = keys[i].copy(frame = target)
+        val rest = keys.filterIndexed { j, k -> j != i && k.frame != target }
+        val list = (rest + moving).sortedBy { it.frame }
+        grabIndex = list.indexOfFirst { it.frame == target }
         setKeys(grabLane, list)
         host.seek(target)
         host.dirty = true
     }
 
-    /** Moves the bar and its two keys together, as far as the keys beside it allow. */
+    /** Moves the bar and its two keys together, anywhere the timeline allows. */
     private fun moveBar(d0: Int) {
         val keys = barOrigin
         val i = grabIndex
         if (i < 0 || i + 1 >= keys.size) return
-        val minD = (if (i > 0) keys[i - 1].frame + 1 else 0) - keys[i].frame
-        val maxD = (if (i + 2 < keys.size) keys[i + 2].frame - 1 else total()) - keys[i + 1].frame
-        if (minD > maxD) return
-        val d = d0.coerceIn(minD, maxD)
+        val d = d0.coerceIn(-keys[i].frame, total() - keys[i + 1].frame)
         if (d == grabDelta) return
         snapshotOnce()
         grabDelta = d
-        val list = keys.toMutableList()
-        list[i] = keys[i].copy(frame = keys[i].frame + d)
-        list[i + 1] = keys[i + 1].copy(frame = keys[i + 1].frame + d)
-        setKeys(grabLane, list)
-        host.seek(list[i].frame)
+        val a = keys[i].frame + d
+        val b = keys[i + 1].frame + d
+        val rest = keys.filterIndexed { j, k -> j != i && j != i + 1 && k.frame != a && k.frame != b }
+        val moved = listOf(keys[i].copy(frame = a), keys[i + 1].copy(frame = b))
+        setKeys(grabLane, (rest + moved).sortedBy { it.frame })
+        host.seek(a)
         host.dirty = true
     }
 
