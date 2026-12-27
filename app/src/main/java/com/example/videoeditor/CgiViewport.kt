@@ -45,6 +45,9 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
     private var lastX = 0f
     private var lastY = 0f
     private var downT = 0L
+    private var lastTapT = 0L
+    private var lastTapX = 0f
+    private var lastTapY = 0f
     private var moved = false
     private var pinch = false
     private var pinchD = 0f
@@ -463,10 +466,34 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
         return -1
     }
 
-    private fun tap(x: Float, y: Float, c: CgiCamera) {
+    private fun tap(x: Float, y: Float, c: CgiCamera, time: Long) {
+        val double = time - lastTapT < DOUBLE_TAP_MS && abs(x - lastTapX) < dp(30f) && abs(y - lastTapY) < dp(30f)
+        lastTapT = if (double) 0L else time
+        lastTapX = x
+        lastTapY = y
+        if (double) {
+            doubleTap(x, y, c)
+            return
+        }
         val hit = CgiGeom.pick(host.scene, c, host.frameNo.toFloat(), x, y)
         val id = if (hit != -1) hit else lampAt(x, y, c)
         host.select(if (id != -1) id else if (host.selId == -2) -2 else -1)
+    }
+
+    /** Double-tap an object to frame it; double-tap empty space to return the camera to its home view. */
+    private fun doubleTap(x: Float, y: Float, c: CgiCamera) {
+        val hit = CgiGeom.pick(host.scene, c, host.frameNo.toFloat(), x, y)
+        val id = if (hit != -1) hit else lampAt(x, y, c)
+        val o = if (id != -1) host.scene.byId(id) else null
+        if (o == null) {
+            host.gestureChange()
+            applyCamera(HOME)
+            return
+        }
+        val centre = host.scene.world(o, host.frameNo.toFloat()).point(CgiVec.ZERO)
+        val p = cameraPose()
+        host.gestureChange()
+        applyCamera(p.copy(rot = centre, pos = p.pos.copy(z = kotlin.math.min(p.pos.z, FOCUS_DISTANCE))))
     }
 
     private fun end() {
@@ -499,7 +526,7 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
                 lastY = e.getY(keep)
             }
             MotionEvent.ACTION_UP -> {
-                if (!moved && !pinch && drag != Drag.SCULPT && drag != Drag.PAINT && e.eventTime - downT < 350L) tap(e.x, e.y, c)
+                if (!moved && !pinch && drag != Drag.SCULPT && drag != Drag.PAINT && e.eventTime - downT < 350L) tap(e.x, e.y, c, e.eventTime)
                 end()
             }
             MotionEvent.ACTION_CANCEL -> end()
@@ -511,5 +538,10 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
     private companion object {
         const val GIZMO = 1.3f
         const val FAST = 0.5f
+        const val DOUBLE_TAP_MS = 300L
+        const val FOCUS_DISTANCE = 6f
+
+        /** The camera's starting view, as set in a new scene. */
+        val HOME = CgiPose(CgiVec(0.6f, 0.45f, 9f), CgiVec(0f, 0.5f, 0f), CgiVec.ONE)
     }
 }
