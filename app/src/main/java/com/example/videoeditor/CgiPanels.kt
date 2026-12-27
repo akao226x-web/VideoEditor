@@ -274,6 +274,14 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
                     once { o.edits = CgiEdits(o.edits?.offsets, null) }
                 })
             }
+            // Copies scattered over the selected object's surface: grass or fur, bushes, trees or rocks
+            if (o != null && o.kind.hasMesh && !scene.lockedDeep(o)) {
+                gap(sectionHead(R.drawable.ic_multi, "پراکندن"))
+                gap(segmented(scatterKinds.map { it.second }, scatterKind) { i -> scatterKind = i; renderPanel() })
+                live("تعداد", 10f, CgiScatter.MAX_COUNT.toFloat(), scatterCount.toFloat()) { v -> scatterCount = v.toInt() }
+                live("اندازه", 0.05f, 1.5f, scatterSize) { v -> scatterSize = v }
+                gap(actionRow(iconButton(R.drawable.ic_add, "پراکندن روی سطح", 44) { scatterOn(o) }))
+            }
         }
 
         CgiPanel.MATERIAL -> {
@@ -412,4 +420,31 @@ internal fun CgiActivity.actionRow(vararg buttons: View): LinearLayout = LinearL
     buttons.forEachIndexed { i, b ->
         addView(b, LinearLayout.LayoutParams(dp(44), dp(44)).apply { if (i > 0) marginStart = dp(8) })
     }
+}
+
+/** The kinds the scatter section offers, with their names as shown on the chips. */
+internal val scatterKinds = listOf(
+    CgiKind.GRASS to "علف",
+    CgiKind.BUSH to "بوته",
+    CgiKind.PINE to "درخت",
+    CgiKind.PEBBLE to "سنگ"
+)
+
+/** Makes the scatter copies on the selected object's surface, as new objects, and keeps the source selected. */
+internal fun CgiActivity.scatterOn(src: CgiObj) {
+    if (scene.lockedDeep(src)) {
+        lockedNotice()
+        return
+    }
+    val (kind, name) = scatterKinds[scatterKind]
+    snapshot()
+    val made = CgiScatter.scatter(
+        scene, src, kind, CgiEdit.defaultMaterial(kind), name,
+        scatterSize, scatterCount, frameNo.toFloat(), kotlin.random.Random(System.nanoTime())
+    )
+    if (made.isNotEmpty()) {
+        dirty = true
+        refresh()
+    }
+    renderPanel()
 }

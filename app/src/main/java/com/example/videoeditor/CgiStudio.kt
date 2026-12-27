@@ -105,6 +105,10 @@ class CgiActivity : AppCompatActivity() {
     internal var brushMode = CgiSculpt.PULL
     internal var brushSize = 0.35f
     internal var brushStrength = 0.5f
+    // The scatter section of the paint panel
+    internal var scatterKind = 0
+    internal var scatterSize = 0.4f
+    internal var scatterCount = 60
     internal var paintColor = 0xFFFF3B5C.toInt()
 
     internal val thumbs = HashMap<String, Bitmap>()
