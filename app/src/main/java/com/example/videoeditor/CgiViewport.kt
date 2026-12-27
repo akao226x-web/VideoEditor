@@ -98,12 +98,18 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
         overlays(cv, c, t)
     }
 
-    /** While the scene moves, it is drawn at half size and stretched; this costs a quarter of the pixels. */
-    private fun busy(): Boolean = host.playing || drag != Drag.NONE || pinch
+    /**
+     * Only playback is drawn at half size and stretched, to keep it smooth. Touching never changes the picture:
+     * the same frame, at the same size, is shown while a finger is down, moves or lifts.
+     */
+    private fun busy(): Boolean = host.playing
 
     private fun drawSmall(cv: Canvas, s: CgiScene, pose: CgiPose, c: CgiCamera) {
-        val w = (width * FAST).toInt()
-        val h = (height * FAST).toInt()
+        // The buffer size and the scale are taken from the same numbers, so the picture lines up pixel for pixel
+        val w = (width * FAST).toInt().coerceAtLeast(1)
+        val h = (height * FAST).toInt().coerceAtLeast(1)
+        val sx = w / width.toFloat()
+        val sy = h / height.toFloat()
         var buf = small
         if (buf == null || buf.width != w || buf.height != h) {
             buf?.recycle()
@@ -114,8 +120,8 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
         val inner = smallCanvas ?: return
         inner.drawColor(Color.BLACK)
         inner.save()
-        inner.scale(FAST, FAST)
-        drawer.draw(inner, s, frame, whole, whole, pose.pos.x, host.wire, scale = FAST) { canvas ->
+        inner.scale(sx, sy)
+        drawer.draw(inner, s, frame, whole, whole, pose.pos.x, host.wire, sx, sy) { canvas ->
             if (host.showGrid) grid(canvas, c)
         }
         inner.restore()

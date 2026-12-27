@@ -92,4 +92,38 @@ class CgiRasterTest {
         for (t in 0 until 4) raster.triangle(f, t, CgiRaster.MODE_OPAQUE, 1f)
         assertEquals(blue, centre(raster))
     }
+
+    /**
+     * The half-size path (used while the picture is busy) draws the same frame into a half-size raster.
+     * A square in the bottom-right quarter of the full picture must cover a quarter of the half-size one.
+     */
+    @Test
+    fun aHalfSizePictureCoversTheSameShareOfTheView() {
+        val f = CgiFrame()
+        val iz = 0.2f
+        f.add(50f, 50f, red, 100f, 50f, red, 100f, 100f, red, 5f, CgiFrame.MAIN, iz, iz, iz)
+        f.add(50f, 50f, red, 100f, 100f, red, 50f, 100f, red, 5f, CgiFrame.MAIN, iz, iz, iz)
+        val full = CgiRaster()
+        full.reset(100, 100)
+        for (t in 0 until 2) full.triangle(f, t, CgiRaster.MODE_OPAQUE, 1f)
+        val fullCount = full.pix.take(100 * 100).count { it != 0 }
+        val half = CgiRaster()
+        half.reset(50, 50, 0f, 0f, 0.5f, 0.5f)
+        for (t in 0 until 2) half.triangle(f, t, CgiRaster.MODE_OPAQUE, 1f)
+        val halfCount = half.pix.take(50 * 50).count { it != 0 }
+        assertEquals(fullCount / 4.0, halfCount.toDouble(), fullCount / 4.0 * 0.05)
+    }
+
+    /** A picture whose view starts at (50, 50) keeps the square at the same place inside it. */
+    @Test
+    fun theViewOriginIsSubtractedFromEveryPoint() {
+        val f = CgiFrame()
+        val iz = 0.2f
+        f.add(50f, 50f, red, 100f, 50f, red, 100f, 100f, red, 5f, CgiFrame.MAIN, iz, iz, iz)
+        f.add(50f, 50f, red, 100f, 100f, red, 50f, 100f, red, 5f, CgiFrame.MAIN, iz, iz, iz)
+        val raster = CgiRaster()
+        raster.reset(50, 50, 50f, 50f, 1f, 1f)
+        for (t in 0 until 2) raster.triangle(f, t, CgiRaster.MODE_OPAQUE, 1f)
+        assertEquals(2500, raster.pix.take(50 * 50).count { it != 0 })
+    }
 }

@@ -34,10 +34,24 @@ internal class CgiRaster {
     private val es = FloatArray(5)
     private val st = FloatArray(5)
 
-    /** Starts a new picture: the colour and depth of every pixel are cleared. */
-    fun reset(width: Int, height: Int) {
+    // Maps view coordinates to pixels of this picture: pixel = (view - origin) * scale
+    private var ox = 0f
+    private var oy = 0f
+    private var kx = 1f
+    private var ky = 1f
+
+    /**
+     * Starts a new picture of [width] by [height] pixels: the colour and depth of every pixel are cleared.
+     * Triangles are given in view coordinates; [originX], [originY] is the view point at the top-left pixel and
+     * [scaleX], [scaleY] the pixels per view unit (0.5 for a half-size picture).
+     */
+    fun reset(width: Int, height: Int, originX: Float = 0f, originY: Float = 0f, scaleX: Float = 1f, scaleY: Float = 1f) {
         w = max(1, width)
         h = max(1, height)
+        ox = originX
+        oy = originY
+        kx = scaleX
+        ky = scaleY
         val n = w * h
         if (pix.size < n) {
             pix = IntArray(n)
@@ -83,8 +97,8 @@ internal class CgiRaster {
     }
 
     private fun put(k: Int, x: Float, y: Float, color: Int, invZ: Float) {
-        sx[k] = x
-        sy[k] = y
+        sx[k] = (x - ox) * kx
+        sy[k] = (y - oy) * ky
         val b = k * 5
         sa[b] = invZ
         sa[b + 1] = (color ushr 24).toFloat()

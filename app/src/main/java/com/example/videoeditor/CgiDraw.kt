@@ -41,12 +41,12 @@ internal class CgiDrawer(private val density: Float) {
 
     /**
      * [view] is the whole drawing area and [shot] the part that will be exported.
-     * [scale] is the size of the picture inside [view] in pixels (0.5 draws at half size and is stretched).
+     * [scaleX], [scaleY] are the pixels per view unit of the picture drawn (0.5 draws at half size).
      * [afterFloor] draws editor helpers (the grid) above the ground and below the objects.
      */
     fun draw(
         cv: Canvas, scene: CgiScene, frame: CgiFrame, view: RectF, shot: RectF, yaw: Float,
-        wire: Boolean = false, scale: Float = 1f, afterFloor: ((Canvas) -> Unit)? = null
+        wire: Boolean = false, scaleX: Float = 1f, scaleY: Float = scaleX, afterFloor: ((Canvas) -> Unit)? = null
     ) {
         val adjusted = !scene.adjust.isNeutral
         if (adjusted) {
@@ -55,7 +55,7 @@ internal class CgiDrawer(private val density: Float) {
             cv.saveLayer(view, layerPaint)
         }
         drawSky(cv, scene.world, view, yaw)
-        if (wire) geometry(cv, frame, view, true, afterFloor) else solid(cv, scene, frame, view, scale, afterFloor)
+        if (wire) geometry(cv, frame, view, true, afterFloor) else solid(cv, scene, frame, view, scaleX, scaleY, afterFloor)
         if (adjusted) cv.restore()
         lens(cv, scene, shot)
     }
@@ -67,10 +67,12 @@ internal class CgiDrawer(private val density: Float) {
      * Ground and shadows are drawn first, then the grid, then the objects, then the glows and particles,
      * and last the blend layers (add, screen, ...).
      */
-    private fun solid(cv: Canvas, s: CgiScene, f: CgiFrame, view: RectF, scale: Float, afterFloor: ((Canvas) -> Unit)?) {
-        val w = max(1, (view.width() * scale).roundToInt())
-        val h = max(1, (view.height() * scale).roundToInt())
-        raster.reset(w, h)
+    private fun solid(
+        cv: Canvas, s: CgiScene, f: CgiFrame, view: RectF, scaleX: Float, scaleY: Float, afterFloor: ((Canvas) -> Unit)?
+    ) {
+        val w = max(1, (view.width() * scaleX).roundToInt())
+        val h = max(1, (view.height() * scaleY).roundToInt())
+        raster.reset(w, h, view.left, view.top, scaleX, scaleY)
         var i = 0
         while (i < f.count && f.layer[index(f, i)].toInt() <= CgiFrame.SHADOW) {
             val t = index(f, i)
@@ -89,7 +91,7 @@ internal class CgiDrawer(private val density: Float) {
         var sprite = 0
         while (sprite < f.sprites.size) {
             val sp = f.sprites[sprite++]
-            if (spriteVisible(sp, view, scale)) drawSprite(cv, sp)
+            if (spriteVisible(sp, view, scaleX, scaleY)) drawSprite(cv, sp)
         }
         while (i < f.count) {
             val layer = f.layer[index(f, i)].toInt()
@@ -118,9 +120,9 @@ internal class CgiDrawer(private val density: Float) {
     }
 
     /** A glow or particle is hidden when the surface in front of it is nearer than it, by more than a quarter of its distance. */
-    private fun spriteVisible(s: CgiSprite, view: RectF, scale: Float): Boolean {
-        val x = ((s.x - view.left) * scale).toInt()
-        val y = ((s.y - view.top) * scale).toInt()
+    private fun spriteVisible(s: CgiSprite, view: RectF, scaleX: Float, scaleY: Float): Boolean {
+        val x = ((s.x - view.left) * scaleX).toInt()
+        val y = ((s.y - view.top) * scaleY).toInt()
         if (x < 0 || y < 0 || x >= raster.w || y >= raster.h) return true
         val surface = raster.zb[y * raster.w + x]
         if (surface <= 0f) return true
