@@ -59,7 +59,6 @@ internal object CgiGeom {
     fun waveHeight(x: Float, z: Float, time: Float): Float =
         0.012f * (sin(x * 9f + time * 1.6f) + sin(z * 13f - time * 1.1f) + sin((x + z) * 6f + time * 0.7f))
 
-    /** Local vertex positions with sculpting (and water waves) applied, then moved into the world. */
     /** Offset of a point of a tree crown in the wind, in object space. Points at the base do not move. */
     fun sway(x: Float, y: Float, z: Float, time: Float, wind: Float, angle: Float, out: FloatArray, scale: Float = 1f) {
         out[0] = 0f
@@ -72,11 +71,14 @@ internal object CgiGeom {
         out[2] = kotlin.math.sin(angle) * bend * gust
     }
 
+    /** Local vertex positions with sculpting (and water waves) applied, then moved into the world. */
     fun worldVerts(
         o: CgiObj, mesh: CgiMesh, x: CgiXform, time: Float, out: FloatArray,
         wind: Float = 0f, windAngle: Float = 0f
     ) {
         val off = o.edits?.offsets?.takeIf { it.size == mesh.pos.size }
+        // Painted water runs downhill; it is worked out once per call from the sculpted surface
+        val flow = if (o.kind == CgiKind.WATER) CgiWater.analyse(mesh, off, o.edits?.paint) else null
         val m = x.m
         val t = x.t
         // How much each kind bends in the wind: grass most, tree crowns least
@@ -100,7 +102,10 @@ internal object CgiGeom {
             }
             // Water falls: a wave runs down the sheet
             if (o.kind == CgiKind.WATERFALL) pz += sin(py * 4f + time * 3f) * 0.05f
-            if (o.kind == CgiKind.WATER) py += waveHeight(px, pz, time)
+            if (o.kind == CgiKind.WATER) {
+                py += waveHeight(px, pz, time)
+                if (flow != null) py += CgiWater.wave(flow, v, px, pz, time)
+            }
             out[v * 3] = m[0] * px + m[1] * py + m[2] * pz + t.x
             out[v * 3 + 1] = m[3] * px + m[4] * py + m[5] * pz + t.y
             out[v * 3 + 2] = m[6] * px + m[7] * py + m[8] * pz + t.z
