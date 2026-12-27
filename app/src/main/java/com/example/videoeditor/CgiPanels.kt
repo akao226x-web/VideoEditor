@@ -28,6 +28,14 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
         renderPanel()
     }
 
+    // Object-edit panels can add a new object too, without going back to the add menu
+    if (p == CgiPanel.TRANSFORM || p == CgiPanel.SCULPT || p == CgiPanel.PAINT || p == CgiPanel.MATERIAL) {
+        val anchor = arrayOfNulls<View>(1)
+        val add = iconButton(R.drawable.ic_add, "افزودن جسم", 36) { anchor[0]?.let { showAddMenu(it) } }
+        anchor[0] = add
+        gap(add)
+    }
+
     when (p) {
         CgiPanel.TRANSFORM -> {
             if (o == null) return
