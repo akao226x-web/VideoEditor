@@ -248,6 +248,49 @@ internal object CgiEdit {
     }
 
     /** Adds an object standing on the ground at (x, z). */
+    /**
+     * Cuts the painted part of [o] out as a new object: the triangles whose three corners are all painted,
+     * with their paint colours. The new object sits beside the original. Returns null when nothing is painted.
+     */
+    fun paintedPiece(s: CgiScene, o: CgiObj, frame: Int): CgiObj? {
+        val paint = o.edits?.paint ?: return null
+        val mesh = CgiGeom.editMesh(o)
+        if (paint.size < mesh.vertexCount) return null
+        val off = o.edits?.offsets?.takeIf { it.size == mesh.pos.size }
+        val keep = (0 until mesh.triCount).filter { t ->
+            paint[mesh.tri[t * 3]] != 0 && paint[mesh.tri[t * 3 + 1]] != 0 && paint[mesh.tri[t * 3 + 2]] != 0
+        }
+        if (keep.isEmpty()) return null
+        // Renumber only the corners that are used, keeping their order
+        val remap = IntArray(mesh.vertexCount) { -1 }
+        var count = 0
+        for (t in keep) for (k in 0..2) {
+            val v = mesh.tri[t * 3 + k]
+            if (remap[v] == -1) remap[v] = count++
+        }
+        val pos = FloatArray(count * 3)
+        val colours = IntArray(count)
+        for (v in remap.indices) {
+            val n = remap[v]
+            if (n < 0) continue
+            for (k in 0..2) pos[n * 3 + k] = mesh.pos[v * 3 + k] + (off?.get(v * 3 + k) ?: 0f)
+            colours[n] = paint[v]
+        }
+        val tri = IntArray(keep.size * 3)
+        val part = IntArray(keep.size)
+        val smooth = BooleanArray(keep.size)
+        for ((i, t) in keep.withIndex()) {
+            for (k in 0..2) tri[i * 3 + k] = remap[mesh.tri[t * 3 + k]]
+            part[i] = mesh.part[t]
+            smooth[i] = mesh.smooth[t]
+        }
+        val pose = o.pose(frame)
+        val piece = CgiObj(s.nextId++, "${o.name} (نقاشی)", o.kind, o.material, pose.copy(pos = pose.pos + CgiVec(1.5f, 0f, 0f)))
+        piece.custom = CgiMesh(pos, tri, part, smooth, mesh.twoSided)
+        piece.edits = CgiEdits(null, colours)
+        return piece
+    }
+
     fun add(s: CgiScene, kind: CgiKind, name: String, x: Float, z: Float): CgiObj {
         if (kind.lamp) {
             // The sun starts high and to the side; a point light starts at the given place, a little above the ground

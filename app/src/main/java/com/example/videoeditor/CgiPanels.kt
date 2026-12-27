@@ -242,6 +242,18 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
             add(colorBlock(paintColor) { c -> paintColor = c })
             live("اندازه قلم", 0.1f, 1f, brushSize) { v -> brushSize = v }
             live("قدرت", 0.05f, 1f, brushStrength) { v -> brushStrength = v }
+            // Cuts the painted part out as its own object, so it can be moved and kept apart
+            if (o != null && o.custom == null && o.kind.editable && o.edits?.paint != null) {
+                gap(wideButton(R.drawable.ic_cut, "جدا کردن نقاشی به جسم جدا") {
+                    if (scene.lockedDeep(o)) {
+                        lockedNotice()
+                        return@wideButton
+                    }
+                    var made: CgiObj? = null
+                    edit { made = CgiEdit.paintedPiece(scene, o, frameNo)?.also { scene.objects.add(it) } }
+                    made?.let { select(it.id) }
+                })
+            }
             if (o != null && o.kind.editable) {
                 gap(iconButton(R.drawable.ic_reset, "پاک کردن رنگ", 36) {
                     once { o.edits = CgiEdits(o.edits?.offsets, null) }

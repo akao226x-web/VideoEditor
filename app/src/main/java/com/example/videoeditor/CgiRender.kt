@@ -51,11 +51,10 @@ internal class CgiCamera(pose: CgiPose, fov: Float, val cx: Float, val cy: Float
 internal object CgiGeom {
     /** The mesh an object is drawn with: edited objects keep the full mesh their edits were made on. */
     /** The mesh an item is drawn with. A sculpted or painted item uses the finer one, which keeps its points. */
-    fun meshOf(o: CgiObj, low: Boolean): CgiMesh =
-        if (o.edits != null && o.kind.editable) CgiMeshes.refined(o.kind) else CgiMeshes.get(o.kind, low && o.edits == null)
+    fun meshOf(o: CgiObj, low: Boolean): CgiMesh = o.custom ?: if (o.edits != null && o.kind.editable) CgiMeshes.refined(o.kind) else CgiMeshes.get(o.kind, low && o.edits == null)
 
     /** The mesh that edit data is sized to. A first edit uses the finer mesh too. */
-    fun editMesh(o: CgiObj): CgiMesh = if (o.kind.editable) CgiMeshes.refined(o.kind) else CgiMeshes.get(o.kind, false)
+    fun editMesh(o: CgiObj): CgiMesh = o.custom ?: if (o.kind.editable) CgiMeshes.refined(o.kind) else CgiMeshes.get(o.kind, false)
 
     fun waveHeight(x: Float, z: Float, time: Float): Float =
         0.012f * (sin(x * 9f + time * 1.6f) + sin(z * 13f - time * 1.1f) + sin((x + z) * 6f + time * 0.7f))
@@ -421,7 +420,7 @@ internal class CgiPipeline {
         ensure(full.pos.size)
         CgiGeom.worldVerts(o, full, x, time, world, scene.world.wind, scene.world.windAngle)
         toCamera(camera, full.vertexCount)
-        val mesh = if (coarseFar && ghost == null && isFar(o, full, x, camera)) CgiMeshes.get(o.kind, false) else full
+        val mesh = if (coarseFar && ghost == null && o.custom == null && isFar(o, full, x, camera)) CgiMeshes.get(o.kind, false) else full
         vertexNormals(mesh)
         val layer = when {
             ghost != null -> CgiFrame.MAIN

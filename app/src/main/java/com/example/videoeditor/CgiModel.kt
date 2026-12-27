@@ -128,6 +128,8 @@ internal class CgiObj(
     /** A group shows its children in the layers list and timeline when open. */
     var open = true
     var edits: CgiEdits? = null
+    /** A shape cut out of another object by painting; it replaces the kind's own mesh. Never edited in place. */
+    var custom: CgiMesh? = null
 
     var color: Int
         get() = material.color
@@ -139,6 +141,7 @@ internal class CgiObj(
     fun pose(f: Float): CgiPose = CgiPose.sample(keys, base, f)
 
     fun copy(newId: Int = id, newName: String = name): CgiObj = CgiObj(newId, newName, kind, material, base, keys).also {
+        it.custom = custom
         it.visible = visible
         it.locked = locked
         it.opacity = opacity

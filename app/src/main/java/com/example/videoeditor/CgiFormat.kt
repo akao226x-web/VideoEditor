@@ -87,6 +87,15 @@ internal object CgiFormat {
             for (v in paint.indices) if (paint[v] != 0) sparse.put(v).put(paint[v])
             j.put("paintSize", paint.size).put("paint", sparse)
         }
+        o.custom?.let { m ->
+            j.put("custom", JSONObject().apply {
+                put("pos", JSONArray().apply { for (v in m.pos) put(v.toDouble()) })
+                put("tri", JSONArray().apply { for (v in m.tri) put(v) })
+                put("part", JSONArray().apply { for (v in m.part) put(v) })
+                put("smooth", JSONArray().apply { for (v in m.smooth) put(v) })
+                put("twoSided", m.twoSided)
+            })
+        }
         return j
     }
 
@@ -154,7 +163,29 @@ internal object CgiFormat {
             }
         }
         if (offsets != null || paint != null) obj.edits = CgiEdits(offsets, paint)
+        o.optJSONObject("custom")?.let { c -> customFrom(c)?.let { obj.custom = it } }
         return obj
+    }
+
+    /** A cut-out shape from a project file. Anything that does not add up is skipped, so the project still opens. */
+    private fun customFrom(c: JSONObject): CgiMesh? {
+        val p = c.optJSONArray("pos") ?: return null
+        val t = c.optJSONArray("tri") ?: return null
+        val pt = c.optJSONArray("part") ?: return null
+        val sm = c.optJSONArray("smooth") ?: return null
+        val n = p.length() / 3
+        if (n == 0 || n > MAX_VERTS || p.length() % 3 != 0 || t.length() % 3 != 0) return null
+        val tris = t.length() / 3
+        if (pt.length() != tris || sm.length() != tris) return null
+        val tri = IntArray(t.length()) { t.getInt(it) }
+        if (tri.any { it < 0 || it >= n }) return null
+        return CgiMesh(
+            FloatArray(p.length()) { p.getDouble(it).toFloat() },
+            tri,
+            IntArray(tris) { pt.getInt(it) },
+            BooleanArray(tris) { sm.getBoolean(it) },
+            c.optBoolean("twoSided", false)
+        )
     }
 
     private const val MAX_VERTS = 20000
