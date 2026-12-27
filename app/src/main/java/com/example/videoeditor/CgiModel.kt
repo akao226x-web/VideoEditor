@@ -45,7 +45,8 @@ internal data class CgiVec(val x: Float, val y: Float, val z: Float) {
 }
 
 /** How the value moves from one key to the next. */
-internal enum class CgiEase { SMOOTH, LINEAR, HOLD }
+/** How a key moves to the next one: smooth (both ends slow), linear, ease in, ease out, or step (holds, then jumps). */
+internal enum class CgiEase { SMOOTH, LINEAR, HOLD, IN, OUT }
 
 /** A position, Euler rotation in degrees, and scale. A camera pose is (yaw, pitch, distance) and a target. */
 internal data class CgiPose(val pos: CgiVec, val rot: CgiVec, val scl: CgiVec) {
@@ -65,7 +66,12 @@ internal data class CgiPose(val pos: CgiVec, val rot: CgiVec, val scl: CgiVec) {
                 if (f >= a.frame && f <= b.frame) {
                     if (a.ease == CgiEase.HOLD) return if (f >= b.frame) b.pose else a.pose
                     val t = (f - a.frame) / max(1, b.frame - a.frame)
-                    val e = if (a.ease == CgiEase.LINEAR) t else t * t * (3f - 2f * t)
+                    val e = when (a.ease) {
+                        CgiEase.LINEAR -> t
+                        CgiEase.IN -> t * t
+                        CgiEase.OUT -> 1f - (1f - t) * (1f - t)
+                        else -> t * t * (3f - 2f * t)
+                    }
                     return a.pose.lerp(b.pose, e)
                 }
             }
@@ -81,7 +87,7 @@ internal data class CgiKey(val frame: Int, val pose: CgiPose, val ease: CgiEase 
 /** What an object is. [editable] shapes can be sculpted and painted. */
 internal enum class CgiKind(val editable: Boolean = false) {
     CUBE(true), SPHERE(true), PYRAMID(true), PLANE(true), CYLINDER(true), CONE(true), TORUS(true),
-    ROCK(true), MOON(true), WATER(true), TREE(true), TORII(true), LANTERN(true), GRASS, WATERFALL, BUSH(true), PINE(true), ROUND_TREE(true), SMOKE, GROUP, SUN, LIGHT;
+    ROCK(true), MOON(true), WATER(true), TREE(true), TORII(true), LANTERN(true), GRASS, WATERFALL, BUSH(true), PINE(true), ROUND_TREE(true), PEBBLE(true), SLAB(true), SMOKE, GROUP, SUN, LIGHT;
 
     val hasMesh: Boolean get() = this != SMOKE && this != GROUP && !lamp
 

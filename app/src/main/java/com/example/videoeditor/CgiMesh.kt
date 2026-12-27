@@ -313,6 +313,17 @@ internal object CgiMeshes {
                 val r = H * (1f + 0.28f * n)
                 Pair(CgiVec(d.x * r, d.y * r * 0.72f, d.z * r), 0)
             }
+            CgiKind.PEBBLE -> icosphere(b, if (low) 1 else 2, smooth = false) { d ->
+                // Small and round, with a few bumps
+                val n = sin(4.7f * d.x + 2.3f * d.z) * 0.25f + sin(6.1f * d.y + 1.1f * d.x) * 0.12f
+                Pair(d * (H * 0.42f * (1f + n)), 0)
+            }
+            CgiKind.SLAB -> icosphere(b, if (low) 1 else 2, smooth = false) { d ->
+                // Wide and flat, like a stone slab
+                val n = sin(3.6f * d.x + 2.1f * d.z) * 0.2f + sin(5.2f * d.z + 1.4f * d.y) * 0.1f
+                val r = H * (1f + 0.2f * n)
+                Pair(CgiVec(d.x * r * 1.5f, d.y * r * 0.3f, d.z * r * 1.1f), 0)
+            }
             CgiKind.MOON -> icosphere(b, if (low) 2 else 3, smooth = true) { d ->
                 val c = sin(7f * d.x + 2f * d.y) * sin(6f * d.y + 3f * d.z) * sin(5f * d.z + d.x)
                 Pair(d * H, if (c > 0.18f) 1 else 0)

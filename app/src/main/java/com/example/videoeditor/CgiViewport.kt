@@ -81,7 +81,12 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
         shotRect.set(cx - w / 2f, cy - h / 2f, cx + w / 2f, cy + h / 2f)
     }
 
+    // How long a picture takes, averaged over recent frames; the high setting drops to low when it gets slow
+    private var frameMs = 16f
+    private var autoLow = false
+
     override fun onDraw(cv: Canvas) {
+        val started = System.nanoTime()
         val s = host.scene
         if (width <= 0 || height <= 0) return
         layoutShot()
@@ -89,7 +94,7 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
         val c = CgiCamera(pose, s.fov, shotRect.centerX(), shotRect.centerY(), shotRect.width(), shotRect.height())
         cam = c
         val t = host.frameNo.toFloat()
-        val low = host.quality == 0 || (host.quality == 1 && host.playing)
+        val low = host.quality == 0 || (host.quality == 1 && host.playing) || (host.quality == 2 && autoLow)
         pipeline.build(s, t, c, low, frame, ghosts(), coarseFar = true)
         if (busy() && width >= 240) {
             drawSmall(cv, s, pose, c)
@@ -98,6 +103,13 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
             drawer.draw(cv, s, frame, whole, whole, pose.pos.x, host.wire, afterFloor = helpers(c))
         }
         overlays(cv, c, t)
+        // Only the picture on screen changes; the project and the saved video keep their quality
+        val took = (System.nanoTime() - started) / 1_000_000f
+        frameMs += (took - frameMs) * 0.1f
+        if (host.quality == 2) {
+            if (!autoLow && frameMs > 45f) autoLow = true
+            else if (autoLow && frameMs < 25f) autoLow = false
+        }
     }
 
     /**

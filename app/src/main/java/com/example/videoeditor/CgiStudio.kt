@@ -305,6 +305,8 @@ class CgiActivity : AppCompatActivity() {
         CgiKind.LANTERN -> "فانوس"
         CgiKind.SMOKE -> "دود"
         CgiKind.GRASS -> "علف"
+        CgiKind.PEBBLE -> "حصا"
+        CgiKind.SLAB -> "تخته‌سنگ"
         CgiKind.WATERFALL -> "آبشار"
         CgiKind.BUSH -> "بوته"
         CgiKind.PINE -> "کاج"
@@ -330,6 +332,7 @@ class CgiActivity : AppCompatActivity() {
         CgiKind.LANTERN -> R.drawable.ic_cgi_lantern
         CgiKind.SMOKE -> R.drawable.ic_cgi_smoke
         CgiKind.GRASS -> R.drawable.ic_cgi_plane
+        CgiKind.PEBBLE, CgiKind.SLAB -> R.drawable.ic_cgi_rock
         CgiKind.WATERFALL -> R.drawable.ic_cgi_water
         CgiKind.BUSH, CgiKind.PINE, CgiKind.ROUND_TREE -> R.drawable.ic_cgi_tree
         CgiKind.GROUP -> R.drawable.ic_import

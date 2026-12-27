@@ -97,8 +97,8 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
             }
             val here = keys.firstOrNull { it.frame == frameNo }
             if (here != null) {
-                val eases = listOf(CgiEase.SMOOTH, CgiEase.LINEAR, CgiEase.HOLD)
-                gap(segmented(listOf("نرم", "خطی", "ثابت"), eases.indexOf(here.ease)) { i ->
+                val eases = listOf(CgiEase.SMOOTH, CgiEase.LINEAR, CgiEase.HOLD, CgiEase.IN, CgiEase.OUT)
+                gap(segmented(listOf("نرم", "خطی", "ثابت", "ورودی", "خروجی"), eases.indexOf(here.ease)) { i ->
                     once {
                         if (selId == -2) scene.camKeys = CgiEdit.setEase(scene.camKeys, frameNo, eases[i])
                         else selected()?.let { it.keys = CgiEdit.setEase(it.keys, frameNo, eases[i]) }

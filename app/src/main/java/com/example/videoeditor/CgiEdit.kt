@@ -220,7 +220,7 @@ internal object CgiEdit {
     }
 
     fun defaultMaterial(kind: CgiKind): CgiMaterial = when (kind) {
-        CgiKind.ROCK -> CgiMaterial(0xFF5C5270.toInt(), gloss = 0.05f)
+        CgiKind.ROCK, CgiKind.PEBBLE, CgiKind.SLAB -> CgiMaterial(0xFF5C5270.toInt(), gloss = 0.05f)
         CgiKind.MOON -> CgiMaterial(0xFFF2ECFF.toInt(), gloss = 0f, glow = 0.75f)
         CgiKind.WATER -> CgiMaterial(0xFF34286A.toInt(), metallic = 0.3f, gloss = 0.85f)
         CgiKind.TREE -> CgiMaterial(0xFFEE72D2.toInt(), gloss = 0.05f, glow = 0.18f)
