@@ -167,7 +167,59 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
         }
     }
 
+    /** Where the end of axis [axis] (0 x, 1 y, 2 z) of the small indicator is, for sign +1 or -1. */
+    private fun axisEnd(c: CgiCamera, axis: Int, sign: Int, out: FloatArray) {
+        val a = CgiVec.axis(axis) * sign.toFloat()
+        out[0] = width - dp(40f) + a.dot(c.r) * dp(20f)
+        out[1] = dp(40f) - a.dot(c.u) * dp(20f)
+    }
+
+    /** The axis indicator in the top-right corner: its ends show the directions of the world axes on screen. */
+    private fun axes(cv: Canvas, c: CgiCamera) {
+        val cx = width - dp(40f)
+        val cy = dp(40f)
+        val p = FloatArray(2)
+        for (axis in 0..2) {
+            val colour = AXIS_COLOURS[axis]
+            axisEnd(c, axis, 1, p)
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = dp(2f)
+            paint.color = colour
+            cv.drawLine(cx, cy, p[0], p[1], paint)
+            paint.style = Paint.Style.FILL
+            cv.drawCircle(p[0], p[1], dp(4.5f), paint)
+            axisEnd(c, axis, -1, p)
+            paint.style = Paint.Style.STROKE
+            cv.drawCircle(p[0], p[1], dp(3.5f), paint)
+        }
+        paint.style = Paint.Style.FILL
+    }
+
+    /** A tap on an end of the indicator turns the camera to look from that side. Returns false when nothing was hit. */
+    private fun viewAt(x: Float, y: Float, c: CgiCamera): Boolean {
+        if (x < width - dp(90f) || y > dp(90f)) return false
+        val p = FloatArray(2)
+        for (axis in 0..2) for (sign in intArrayOf(1, -1)) {
+            axisEnd(c, axis, sign, p)
+            val dx = x - p[0]
+            val dy = y - p[1]
+            if (kotlin.math.sqrt(dx * dx + dy * dy) > dp(18f)) continue
+            // Yaw and pitch of the camera for each side: the eye sits on the side that was tapped
+            val pose = cameraPose()
+            val (yaw, pitch) = when (axis) {
+                0 -> (if (sign > 0) PI_HALF else -PI_HALF) to 0f
+                1 -> 0f to (if (sign > 0) 1.45f else -1.45f)
+                else -> (if (sign > 0) 0f else Math.PI.toFloat()) to 0f
+            }
+            host.gestureChange()
+            applyCamera(pose.copy(pos = CgiVec(yaw, pitch, pose.pos.z)))
+            return true
+        }
+        return false
+    }
+
     private fun overlays(cv: Canvas, c: CgiCamera, t: Float) {
+        axes(cv, c)
         val s = host.scene
         val o = host.selected()
         if (host.motionPath && o != null && o.kind.hasMesh) {
@@ -560,7 +612,8 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
                 lastY = e.getY(keep)
             }
             MotionEvent.ACTION_UP -> {
-                if (!moved && !pinch && drag != Drag.SCULPT && drag != Drag.PAINT && e.eventTime - downT < 350L) tap(e.x, e.y, c, e.eventTime)
+                val quick = !moved && !pinch && drag != Drag.SCULPT && drag != Drag.PAINT && e.eventTime - downT < 350L
+                if (quick && !viewAt(e.x, e.y, c)) tap(e.x, e.y, c, e.eventTime)
                 end()
             }
             MotionEvent.ACTION_CANCEL -> end()
@@ -574,6 +627,8 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
         const val FAST = 0.5f
         const val DOUBLE_TAP_MS = 300L
         const val FOCUS_DISTANCE = 6f
+        const val PI_HALF = 1.5707964f
+        val AXIS_COLOURS = intArrayOf(CgiTheme.RED, Color.WHITE, CgiTheme.ACCENT)
 
         /** The camera's starting view, as set in a new scene. */
         val HOME = CgiPose(CgiVec(0.6f, 0.45f, 9f), CgiVec(0f, 0.5f, 0f), CgiVec.ONE)
