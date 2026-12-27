@@ -173,6 +173,16 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
                     scene.world = scene.world.copy(skyTop = p.skyTop, skyBottom = p.skyBottom, fogColor = p.fogColor, stars = p.stars)
                 }
             })
+            // One choice sets the sky, fog, rain and snow together; the sliders below still fine-tune them
+            add(dropdown(listOf("آفتابی", "ابری", "بارانی", "برفی", "مه‌آلود"), 0, "هوا: ") { i ->
+                once {
+                    val p = weathers[i]
+                    scene.world = scene.world.copy(
+                        skyTop = p.skyTop, skyBottom = p.skyBottom, fogColor = p.fogColor, stars = p.stars,
+                        fog = p.fog, rain = p.rain, snow = p.snow
+                    )
+                }
+            })
             add(colorBlock(w.fogColor) { c -> once { scene.world = scene.world.copy(fogColor = c) } })
             live("مه", 0f, 1f, w.fog) { v -> scene.world = scene.world.copy(fog = v) }
             live("درخشش", 0f, 1f, w.glow) { v -> scene.world = scene.world.copy(glow = v) }
@@ -323,6 +333,15 @@ private val skyMoods = listOf(
     CgiWorld(skyTop = 0xFF2B1B4A.toInt(), skyBottom = 0xFFFF9A6B.toInt(), fogColor = 0xFFB5708A.toInt(), stars = 0f),
     CgiWorld(skyTop = 0xFF5AA8FF.toInt(), skyBottom = 0xFFD8F0FF.toInt(), fogColor = 0xFFBFDFF5.toInt(), stars = 0f),
     CgiWorld(skyTop = 0xFF8A8F9C.toInt(), skyBottom = 0xFFC9CDD6.toInt(), fogColor = 0xFFA9AEB8.toInt(), stars = 0f)
+)
+
+/** Weather presets: the sky and how much fog, rain or snow falls. Wind is kept as it is. */
+private val weathers = listOf(
+    CgiWorld(skyTop = 0xFF5AA8FF.toInt(), skyBottom = 0xFFD8F0FF.toInt(), fogColor = 0xFFBFDFF5.toInt(), fog = 0f, rain = 0f, snow = 0f),
+    CgiWorld(skyTop = 0xFF8A8F9C.toInt(), skyBottom = 0xFFC9CDD6.toInt(), fogColor = 0xFFA9AEB8.toInt(), fog = 0.15f, rain = 0f, snow = 0f),
+    CgiWorld(skyTop = 0xFF4A4F5C.toInt(), skyBottom = 0xFF7D838F.toInt(), fogColor = 0xFF6A707C.toInt(), fog = 0.3f, rain = 0.8f, snow = 0f),
+    CgiWorld(skyTop = 0xFFB8C4D4.toInt(), skyBottom = 0xFFEEF3F8.toInt(), fogColor = 0xFFDDE4EE.toInt(), fog = 0.25f, rain = 0f, snow = 0.8f),
+    CgiWorld(skyTop = 0xFFA9AEB8.toInt(), skyBottom = 0xFFC9CDD6.toInt(), fogColor = 0xFFBDC2CC.toInt(), fog = 0.9f, rain = 0f, snow = 0f)
 )
 
 /** Surface presets: a colour, how metallic and how glossy it looks. Glass stays solid; it is shiny, not see-through. */
