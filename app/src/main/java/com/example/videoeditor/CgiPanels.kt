@@ -106,6 +106,21 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
                 })
             }
             gap(wideButton(R.drawable.ic_key, "کلید این فریم") { toggleKey() })
+            gap(wideButton(R.drawable.ic_copy, "کپی کلید") {
+                // Copies the pose at this frame, and the ease of its key if it has one
+                keyClip = if (selId == -2) (freeView ?: scene.camPose(frameNo.toFloat())) else selected()?.pose(frameNo)
+                keyClipEase = here?.ease ?: keyClipEase
+            })
+            gap(wideButton(R.drawable.ic_key_add, "چسباندن کلید") {
+                val clip = keyClip ?: return@wideButton
+                once {
+                    if (selId == -2) {
+                        scene.camKeys = CgiEdit.setEase(CgiEdit.addKey(scene.camKeys, scene.camBase, frameNo, clip), frameNo, keyClipEase)
+                    } else selected()?.let { o ->
+                        if (!scene.lockedDeep(o)) o.keys = CgiEdit.setEase(CgiEdit.addKey(o.keys, o.base, frameNo, clip), frameNo, keyClipEase)
+                    }
+                }
+            })
         }
 
         CgiPanel.ONION -> {

@@ -74,6 +74,10 @@ class CgiActivity : AppCompatActivity() {
 
     internal var scene = CgiScene()
     internal val history = CgiHistory()
+
+    /** A key copied from the keyframe panel, and its ease. */
+    internal var keyClip: CgiPose? = null
+    internal var keyClipEase: CgiEase = CgiEase.SMOOTH
     internal var projectId: String? = null
     internal var projectTitle = "پروژه سه‌بعدی"
     internal var dirty = false
