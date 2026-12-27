@@ -50,10 +50,14 @@ internal enum class CgiTool(val label: String, val icon: Int) {
     EFFECTS("افکت", R.drawable.ic_effect)
 }
 
-internal enum class CgiPanel(val title: String) {
-    TRANSFORM("تبدیل"), KEYFRAME("کلیدفریم"), ONION("پوسته پیاز"), MASK("ماسک"), BLEND("حالت ترکیب"),
-    CAMERA("دوربین"), EFFECTS("افکت‌ها"), ADJUST("تنظیم رنگ"), SCULPT("تراش"), PAINT("رنگ‌آمیزی"),
-    MATERIAL("متریال"), LIGHT("نور"), AUDIO("صدا")
+internal enum class CgiPanel(val title: String, val icon: Int) {
+    TRANSFORM("تبدیل", R.drawable.ic_cgi_select), KEYFRAME("کلیدفریم", R.drawable.ic_key),
+    ONION("پوسته پیاز", R.drawable.ic_cgi_onion), MASK("ماسک", R.drawable.ic_mask_rect),
+    BLEND("حالت ترکیب", R.drawable.ic_cgi_blend), CAMERA("دوربین", R.drawable.ic_camera),
+    EFFECTS("افکت‌ها", R.drawable.ic_effect), ADJUST("تنظیم رنگ", R.drawable.ic_adjust),
+    SCULPT("تراش", R.drawable.ic_cgi_sculpt), PAINT("رنگ‌آمیزی", R.drawable.ic_cgi_paint),
+    MATERIAL("متریال", R.drawable.ic_cgi_material), LIGHT("نور", R.drawable.ic_cgi_light),
+    AUDIO("صدا", R.drawable.ic_music)
 }
 
 private class CgiMaxScroll(c: Context) : ScrollView(c) {
@@ -126,6 +130,7 @@ class CgiActivity : AppCompatActivity() {
     private lateinit var timeLabel: TextView
     private lateinit var panelCard: LinearLayout
     private lateinit var panelTitle: TextView
+    private lateinit var panelIcon: ImageView
     private lateinit var panelBody: LinearLayout
     private lateinit var panelScroll: CgiMaxScroll
     private lateinit var fpsBox: FrameLayout
@@ -574,6 +579,8 @@ class CgiActivity : AppCompatActivity() {
         }
         panelCard.visibility = View.VISIBLE
         panelTitle.text = p.title
+        panelIcon.setImageResource(p.icon)
+        panelIcon.contentDescription = p.title
         val at = panelScroll.scrollY
         panelBody.removeAllViews()
         panelContent(p, panelBody)
@@ -748,6 +755,8 @@ class CgiActivity : AppCompatActivity() {
             isClickable = true
         }
         val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        panelIcon = icon(R.drawable.ic_cgi_select, 22)
+        head.addView(panelIcon, LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginEnd = dp(8) })
         panelTitle = text("", 13.5f, CgiTheme.ACCENT)
         head.addView(panelTitle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         head.addView(iconButton(R.drawable.ic_close, "بستن", 32) { openPanel(null) })

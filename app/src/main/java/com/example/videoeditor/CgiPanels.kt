@@ -45,21 +45,22 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
             }
             val f = frameNo
             val cur = o.pose(f)
-            val groups = listOf(Triple("ج", 0, -6f to 6f), Triple("چ", 1, -180f to 180f), Triple("م", 2, 0.05f to 5f))
             val names = listOf("X", "Y", "Z")
-            for ((_, kind, range) in groups) {
+            val kinds = listOf(
+                Triple(R.drawable.ic_cgi_move, "جابه‌جایی", -6f to 6f),
+                Triple(R.drawable.ic_rotate, "چرخش", -180f to 180f),
+                Triple(R.drawable.ic_cgi_scale, "مقیاس", 0.05f to 5f)
+            )
+            for ((kind, group) in kinds.withIndex()) {
+                val (res, groupName, range) = group
+                gap(sectionHead(res, groupName))
                 for (axis in 0..2) {
                     val value = when (kind) {
                         0 -> cur.pos.at(axis)
                         1 -> cur.rot.at(axis)
                         else -> cur.scl.at(axis)
                     }
-                    val title = when (kind) {
-                        0 -> "جابه‌جایی ${names[axis]}"
-                        1 -> "چرخش ${names[axis]}"
-                        else -> "مقیاس ${names[axis]}"
-                    }
-                    live(title, range.first, range.second, value) { v ->
+                    live(names[axis], range.first, range.second, value) { v ->
                         val now = o.pose(f)
                         val next = when (kind) {
                             0 -> now.copy(pos = now.pos.setAt(axis, v))
@@ -70,13 +71,14 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
                     }
                 }
             }
-            live("شفافیت", 0f, 1f, o.opacity) { v -> o.opacity = v }
+            gap(sectionHead(R.drawable.ic_eye, "شفافیت"))
+            live("میزان", 0f, 1f, o.opacity) { v -> o.opacity = v }
         }
 
         CgiPanel.KEYFRAME -> {
             val keys = selectedKeys()
             if (o == null && selId != -2) return
-            add(text("کلیدهای این شیء", 11.5f, CgiTheme.DIM))
+            add(sectionHead(R.drawable.ic_key, "کلیدهای این شیء"))
             val row = LinearLayout(this@panelContent)
             row.orientation = LinearLayout.HORIZONTAL
             for (k in keys) {
@@ -98,6 +100,7 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
             val here = keys.firstOrNull { it.frame == frameNo }
             if (here != null) {
                 val eases = listOf(CgiEase.SMOOTH, CgiEase.LINEAR, CgiEase.HOLD, CgiEase.IN, CgiEase.OUT)
+                gap(sectionHead(R.drawable.ic_cgi_path, "نوع حرکت"))
                 gap(segmented(listOf("نرم", "خطی", "ثابت", "ورودی", "خروجی"), eases.indexOf(here.ease)) { i ->
                     once {
                         if (selId == -2) scene.camKeys = CgiEdit.setEase(scene.camKeys, frameNo, eases[i])
@@ -105,22 +108,24 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
                     }
                 })
             }
-            gap(wideButton(R.drawable.ic_key, "کلید این فریم") { toggleKey() })
-            gap(wideButton(R.drawable.ic_copy, "کپی کلید") {
-                // Copies the pose at this frame, and the ease of its key if it has one
-                keyClip = if (selId == -2) (freeView ?: scene.camPose(frameNo.toFloat())) else selected()?.pose(frameNo)
-                keyClipEase = here?.ease ?: keyClipEase
-            })
-            gap(wideButton(R.drawable.ic_key_add, "چسباندن کلید") {
-                val clip = keyClip ?: return@wideButton
-                once {
-                    if (selId == -2) {
-                        scene.camKeys = CgiEdit.setEase(CgiEdit.addKey(scene.camKeys, scene.camBase, frameNo, clip), frameNo, keyClipEase)
-                    } else selected()?.let { o ->
-                        if (!scene.lockedDeep(o)) o.keys = CgiEdit.setEase(CgiEdit.addKey(o.keys, o.base, frameNo, clip), frameNo, keyClipEase)
+            gap(actionRow(
+                iconButton(R.drawable.ic_key, "کلید این فریم", 44) { toggleKey() },
+                iconButton(R.drawable.ic_copy, "کپی کلید", 44) {
+                    // Copies the pose at this frame, and the ease of its key if it has one
+                    keyClip = if (selId == -2) (freeView ?: scene.camPose(frameNo.toFloat())) else selected()?.pose(frameNo)
+                    keyClipEase = here?.ease ?: keyClipEase
+                },
+                iconButton(R.drawable.ic_key_add, "چسباندن کلید", 44) {
+                    val clip = keyClip ?: return@iconButton
+                    once {
+                        if (selId == -2) {
+                            scene.camKeys = CgiEdit.setEase(CgiEdit.addKey(scene.camKeys, scene.camBase, frameNo, clip), frameNo, keyClipEase)
+                        } else selected()?.let { o ->
+                            if (!scene.lockedDeep(o)) o.keys = CgiEdit.setEase(CgiEdit.addKey(o.keys, o.base, frameNo, clip), frameNo, keyClipEase)
+                        }
                     }
                 }
-            })
+            ))
         }
 
         CgiPanel.ONION -> {
@@ -153,11 +158,14 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
         }
 
         CgiPanel.CAMERA -> {
+            gap(sectionHead(R.drawable.ic_camera, "حالت"))
             gap(segmented(listOf("دوربین", "نمای آزاد"), if (freeView == null) 0 else 1) { i ->
                 freeView = if (i == 0) null else scene.camPose(frameNo.toFloat())
                 refresh()
             })
+            gap(sectionHead(R.drawable.ic_cgi_view_persp, "عدسی"))
             live("زاویه دید", 15f, 110f, scene.fov) { v -> scene.fov = v }
+            gap(sectionHead(R.drawable.ic_cgi_view_top, "نماها"))
             val presets = listOf(
                 Triple(R.drawable.ic_cgi_view_persp, "پرسپکتیو", 0.6f to 0.45f),
                 Triple(R.drawable.ic_cgi_view_top, "نمای بالا", 0f to 1.45f),
@@ -182,6 +190,7 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
 
         CgiPanel.EFFECTS -> {
             val w = scene.world
+            gap(sectionHead(R.drawable.ic_globe, "آسمان و هوا"))
             add(dropdown(listOf("شب", "غروب", "روز", "ابری"), 2, "آسمان: ") { i ->
                 once {
                     val p = skyMoods[i]
@@ -198,11 +207,14 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
                     )
                 }
             })
+            gap(sectionHead(R.drawable.ic_cgi_smoke, "مه و درخشش"))
             add(colorBlock(w.fogColor) { c -> once { scene.world = scene.world.copy(fogColor = c) } })
             live("مه", 0f, 1f, w.fog) { v -> scene.world = scene.world.copy(fog = v) }
             live("درخشش", 0f, 1f, w.glow) { v -> scene.world = scene.world.copy(glow = v) }
+            gap(sectionHead(R.drawable.ic_speed, "باد"))
             live("باد", 0f, 1f, w.wind) { v -> scene.world = scene.world.copy(wind = v) }
             live("جهت باد", 0f, 6.2832f, w.windAngle) { v -> scene.world = scene.world.copy(windAngle = v) }
+            gap(sectionHead(R.drawable.ic_sticker, "ذرات"))
             live("گلبرگ", 0f, 1f, w.petals) { v -> scene.world = scene.world.copy(petals = v) }
             live("برف", 0f, 1f, w.snow) { v -> scene.world = scene.world.copy(snow = v) }
             live("باران", 0f, 1f, w.rain) { v -> scene.world = scene.world.copy(rain = v) }
@@ -216,6 +228,7 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
 
         CgiPanel.ADJUST -> {
             val a = scene.adjust
+            add(sectionHead(R.drawable.ic_palette, "رنگ"))
             live("روشنایی", -1f, 1f, a.brightness) { v -> scene.adjust = scene.adjust.copy(brightness = v) }
             live("کنتراست", -1f, 1f, a.contrast) { v -> scene.adjust = scene.adjust.copy(contrast = v) }
             live("اشباع", -1f, 1f, a.saturation) { v -> scene.adjust = scene.adjust.copy(saturation = v) }
@@ -225,6 +238,7 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
 
         CgiPanel.SCULPT -> {
             val modes = CgiSculpt.values().toList()
+            add(sectionHead(R.drawable.ic_cgi_sculpt, "قلم"))
             add(segmented(listOf("کشیدن", "فشردن", "صاف", "جابه‌جا"), modes.indexOf(brushMode)) { i -> brushMode = modes[i] })
             live("اندازه قلم", 0.1f, 1f, brushSize) { v -> brushSize = v }
             live("قدرت", 0.05f, 1f, brushStrength) { v -> brushStrength = v }
@@ -239,15 +253,16 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
         }
 
         CgiPanel.PAINT -> {
+            add(sectionHead(R.drawable.ic_palette, "رنگ"))
             add(colorBlock(paintColor) { c -> paintColor = c })
             live("اندازه قلم", 0.1f, 1f, brushSize) { v -> brushSize = v }
             live("قدرت", 0.05f, 1f, brushStrength) { v -> brushStrength = v }
             // Cuts the painted part out as its own object, so it can be moved and kept apart
             if (o != null && o.custom == null && o.kind.editable && o.edits?.paint != null) {
-                gap(wideButton(R.drawable.ic_cut, "جدا کردن نقاشی به جسم جدا") {
+                gap(iconButton(R.drawable.ic_cut, "جدا کردن نقاشی به جسم جدا", 44) {
                     if (scene.lockedDeep(o)) {
                         lockedNotice()
-                        return@wideButton
+                        return@iconButton
                     }
                     var made: CgiObj? = null
                     edit { made = CgiEdit.paintedPiece(scene, o, frameNo)?.also { scene.objects.add(it) } }
@@ -263,6 +278,7 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
 
         CgiPanel.MATERIAL -> {
             if (o == null || !(o.kind.hasMesh || o.kind == CgiKind.LIGHT)) return
+            add(sectionHead(R.drawable.ic_palette, "رنگ"))
             add(colorBlock(o.material.color) { c ->
                 once {
                     o.material = o.material.copy(color = c)
@@ -278,6 +294,7 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
                 live("شدت", 0f, 4f, m.emit) { v -> o.material = o.material.copy(emit = v) }
                 return
             }
+            add(sectionHead(R.drawable.ic_cgi_material, "سطح"))
             add(dropdown(surfaces.map { it.first }, 0, "جنس: ") { i ->
                 val p = surfaces[i].second
                 once { o.material = o.material.copy(color = p.color, metallic = p.metallic, gloss = p.gloss) }
@@ -295,11 +312,12 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
         }
 
         CgiPanel.LIGHT -> {
-            add(text("خورشید", 11.5f, CgiTheme.DIM))
+            add(sectionHead(R.drawable.ic_cgi_sun, "خورشید"))
             add(colorBlock(s.sunColor, listOf(0xFFFFFFFF.toInt(), 0xFFE7DAFF.toInt(), 0xFFFFD6A0.toInt(), 0xFFFF9BC2.toInt(), 0xFFA9C4FF.toInt())) { c ->
                 once { scene.sunColor = c }
             })
             live("قدرت", 0f, 2f, s.sunPower) { v -> scene.sunPower = v }
+            add(sectionHead(R.drawable.ic_globe, "محیط"))
             live("نور محیط", 0f, 1f, s.ambient) { v -> scene.ambient = v }
             gap(segmented(listOf("سایه روشن", "سایه خاموش"), if (scene.shadows) 0 else 1) { i ->
                 once { scene.shadows = i == 0 }
@@ -310,7 +328,7 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
         CgiPanel.AUDIO -> {
             val a = s.audio
             if (a == null) {
-                gap(wideButton(R.drawable.ic_import, "انتخاب صدا", filled = true) { chooseAudio() })
+                gap(iconButton(R.drawable.ic_import, "انتخاب صدا", 44) { chooseAudio() })
                 return
             }
             add(text(a.title, 12.5f, CgiTheme.TEXT))
@@ -380,3 +398,18 @@ private val surfaces = listOf(
     "خاک" to CgiMaterial(0xFF5B4330.toInt(), metallic = 0f, gloss = 0f),
     "علف" to CgiMaterial(0xFF5C9E3A.toInt(), metallic = 0f, gloss = 0.06f)
 )
+
+/** A heading inside a panel: the group's own icon and name. */
+internal fun CgiActivity.sectionHead(res: Int, name: String): View = LinearLayout(this).apply {
+    gravity = Gravity.CENTER_VERTICAL
+    addView(icon(res, 16, CgiTheme.DIM), LinearLayout.LayoutParams(dp(16), dp(16)))
+    addView(text(name, 11.5f, CgiTheme.DIM).apply { setPadding(dp(6), 0, 0, 0) })
+}
+
+/** Icon-only buttons in one row. Each button's name shows as its long-press label. */
+internal fun CgiActivity.actionRow(vararg buttons: View): LinearLayout = LinearLayout(this).apply {
+    orientation = LinearLayout.HORIZONTAL
+    buttons.forEachIndexed { i, b ->
+        addView(b, LinearLayout.LayoutParams(dp(44), dp(44)).apply { if (i > 0) marginStart = dp(8) })
+    }
+}
