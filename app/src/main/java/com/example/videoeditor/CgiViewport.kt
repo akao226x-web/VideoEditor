@@ -86,7 +86,7 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
         cam = c
         val t = host.frameNo.toFloat()
         val low = host.quality == 0 || (host.quality == 1 && host.playing)
-        pipeline.build(s, t, c, low, frame, ghosts())
+        pipeline.build(s, t, c, low, frame, ghosts(), coarseFar = true)
         if (busy() && width >= 240) {
             drawSmall(cv, s, pose, c)
         } else {
@@ -115,7 +115,7 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
         inner.drawColor(Color.BLACK)
         inner.save()
         inner.scale(FAST, FAST)
-        drawer.draw(inner, s, frame, whole, whole, pose.pos.x, host.wire) { canvas ->
+        drawer.draw(inner, s, frame, whole, whole, pose.pos.x, host.wire, scale = FAST) { canvas ->
             if (host.showGrid) grid(canvas, c)
         }
         inner.restore()

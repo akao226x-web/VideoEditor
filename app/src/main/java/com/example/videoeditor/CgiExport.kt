@@ -68,7 +68,7 @@ internal class CgiVideoExport(
         } catch (e: Throwable) {
             silent.delete()
             mixed.delete()
-            finish(if (cancelled) "لغو شد" else (e.message ?: "خطای نامشخص"))
+            finish(if (cancelled) "لغو شد" else (e.message ?: e.javaClass.simpleName))
         }
     }
 
@@ -77,6 +77,7 @@ internal class CgiVideoExport(
         val (w, h) = r.size()
         val fps = r.fps
         val frames = scene.durSec * fps
+        if (frames <= 0) error("مدت ویدیو صفر است")
         val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, w, h).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Flexible)
             setInteger(MediaFormat.KEY_BIT_RATE, bitrate(w, h, fps, r.fine))
@@ -121,10 +122,10 @@ internal class CgiVideoExport(
             codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             codec.start()
             codecStarted = true
-            val low = !r.fine
             for (i in 0 until frames) {
                 if (cancelled) break
-                shot.render(scene, i * scene.fps / fps.toFloat(), bitmap, low)
+                // Saved video always uses the full mesh, whatever the preview quality is
+                shot.render(scene, i * scene.fps / fps.toFloat(), bitmap, false)
                 val last = i == frames - 1
                 var input: Int
                 while (true) {
@@ -251,7 +252,7 @@ internal class CgiVideoExport(
                         transformer = null
                         silent.delete()
                         mixed.delete()
-                        finish(exportException.message ?: "خطای نامشخص")
+                        finish(exportException.message ?: exportException.javaClass.simpleName)
                     }
                 })
                 .build()
@@ -266,7 +267,7 @@ internal class CgiVideoExport(
                 CgiFiles.saveVideo(context, file)
                 finish(null)
             } catch (e: Exception) {
-                finish(e.message ?: "ذخیره نشد")
+                finish(e.message ?: e.javaClass.simpleName)
             } finally {
                 mixed.delete()
             }

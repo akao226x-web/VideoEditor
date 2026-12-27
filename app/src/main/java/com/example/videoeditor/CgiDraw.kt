@@ -17,6 +17,7 @@ import kotlin.math.asin
 import kotlin.math.floor
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /** Puts a [CgiFrame] on an Android canvas: sky, triangles, glows and particles, then the lens effects. */
@@ -34,13 +35,18 @@ internal class CgiDrawer(private val density: Float) {
     private var sky: LinearGradient? = null
     private var skyKey = ""
 
+    private val raster = CgiRaster()
+    private val composePaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private var target: Bitmap? = null
+
     /**
      * [view] is the whole drawing area and [shot] the part that will be exported.
+     * [scale] is the size of the picture inside [view] in pixels (0.5 draws at half size and is stretched).
      * [afterFloor] draws editor helpers (the grid) above the ground and below the objects.
      */
     fun draw(
         cv: Canvas, scene: CgiScene, frame: CgiFrame, view: RectF, shot: RectF, yaw: Float,
-        wire: Boolean = false, afterFloor: ((Canvas) -> Unit)? = null
+        wire: Boolean = false, scale: Float = 1f, afterFloor: ((Canvas) -> Unit)? = null
     ) {
         val adjusted = !scene.adjust.isNeutral
         if (adjusted) {
@@ -49,9 +55,76 @@ internal class CgiDrawer(private val density: Float) {
             cv.saveLayer(view, layerPaint)
         }
         drawSky(cv, scene.world, view, yaw)
-        geometry(cv, frame, view, wire, afterFloor)
+        if (wire) geometry(cv, frame, view, true, afterFloor) else solid(cv, scene, frame, view, scale, afterFloor)
         if (adjusted) cv.restore()
         lens(cv, scene, shot)
+    }
+
+    private fun index(f: CgiFrame, i: Int): Int = (f.order[i] and CgiFrame.INDEX_MASK).toInt()
+
+    /**
+     * Solid triangles with a depth buffer: the nearest surface shows, whatever order the items were built in.
+     * Ground and shadows are drawn first, then the grid, then the objects, then the glows and particles,
+     * and last the blend layers (add, screen, ...).
+     */
+    private fun solid(cv: Canvas, s: CgiScene, f: CgiFrame, view: RectF, scale: Float, afterFloor: ((Canvas) -> Unit)?) {
+        val w = max(1, (view.width() * scale).roundToInt())
+        val h = max(1, (view.height() * scale).roundToInt())
+        raster.reset(w, h)
+        var i = 0
+        while (i < f.count && f.layer[index(f, i)].toInt() <= CgiFrame.SHADOW) {
+            val t = index(f, i)
+            if (f.layer[t].toInt() == CgiFrame.FLOOR) raster.triangle(f, t, CgiRaster.MODE_OPAQUE, 1f)
+            else raster.triangle(f, t, CgiRaster.MODE_SHADOW, SHADOW_ALPHA)
+            i++
+        }
+        present(cv, view, null)
+        afterFloor?.invoke(cv)
+        raster.clearColor()
+        while (i < f.count && f.layer[index(f, i)].toInt() == CgiFrame.MAIN) {
+            raster.triangle(f, index(f, i), CgiRaster.MODE_OPAQUE, 1f)
+            i++
+        }
+        present(cv, view, null)
+        var sprite = 0
+        while (sprite < f.sprites.size) {
+            val sp = f.sprites[sprite++]
+            if (spriteVisible(sp, view, scale)) drawSprite(cv, sp)
+        }
+        while (i < f.count) {
+            val layer = f.layer[index(f, i)].toInt()
+            raster.clearColor()
+            raster.clearLayerDepth()
+            while (i < f.count && f.layer[index(f, i)].toInt() == layer) {
+                raster.triangle(f, index(f, i), CgiRaster.MODE_LAYER, 1f)
+                i++
+            }
+            present(cv, view, blendMode(f.blends[layer - CgiFrame.BLEND_BASE]))
+        }
+    }
+
+    /** Copies the picture so far onto the canvas. */
+    private fun present(cv: Canvas, view: RectF, mode: BlendMode?) {
+        val w = raster.w
+        val h = raster.h
+        val current = target
+        val bmp = if (current != null && current.width == w && current.height == h) current else {
+            current?.recycle()
+            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { target = it }
+        }
+        bmp.setPixels(raster.pix, 0, w, 0, 0, w, h)
+        composePaint.blendMode = mode
+        cv.drawBitmap(bmp, null, view, composePaint)
+    }
+
+    /** A glow or particle is hidden when the surface in front of it is nearer than it, by more than a quarter of its distance. */
+    private fun spriteVisible(s: CgiSprite, view: RectF, scale: Float): Boolean {
+        val x = ((s.x - view.left) * scale).toInt()
+        val y = ((s.y - view.top) * scale).toInt()
+        if (x < 0 || y < 0 || x >= raster.w || y >= raster.h) return true
+        val surface = raster.zb[y * raster.w + x]
+        if (surface <= 0f) return true
+        return s.depth <= (1f / surface) * 1.25f
     }
 
     private fun drawSky(cv: Canvas, w: CgiWorld, view: RectF, yaw: Float) {
@@ -329,6 +402,9 @@ internal class CgiDrawer(private val density: Float) {
     }
 
     private companion object {
+        /** Shadows are faint: the colour's alpha is scaled by this. */
+        const val SHADOW_ALPHA = 72f / 255f
+
         const val BATCH = 1500
     }
 }

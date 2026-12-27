@@ -185,6 +185,9 @@ internal class CgiFrame {
         private set
     var depth = FloatArray(4096)
         private set
+    /** 1/depth of each corner of a triangle, for the z-buffer. */
+    var invZ = FloatArray(3 * 4096)
+        private set
     var layer = ByteArray(4096)
         private set
     var count = 0
@@ -212,12 +215,13 @@ internal class CgiFrame {
 
     fun add(
         x0: Float, y0: Float, c0: Int, x1: Float, y1: Float, c1: Int, x2: Float, y2: Float, c2: Int,
-        d: Float, l: Int
+        d: Float, l: Int, z0: Float, z1: Float, z2: Float
     ) {
         if (count == depth.size) grow()
         val i = count * 6
         xy[i] = x0; xy[i + 1] = y0; xy[i + 2] = x1; xy[i + 3] = y1; xy[i + 4] = x2; xy[i + 5] = y2
         color[count * 3] = c0; color[count * 3 + 1] = c1; color[count * 3 + 2] = c2
+        invZ[count * 3] = z0; invZ[count * 3 + 1] = z1; invZ[count * 3 + 2] = z2
         depth[count] = d
         layer[count] = l.toByte()
         count++
@@ -228,6 +232,7 @@ internal class CgiFrame {
         xy = xy.copyOf(n * 6)
         color = color.copyOf(n * 3)
         depth = depth.copyOf(n)
+        invZ = invZ.copyOf(n * 3)
         layer = layer.copyOf(n)
         order = LongArray(n)
     }
@@ -280,7 +285,8 @@ internal class CgiPipeline {
         camera: CgiCamera,
         low: Boolean,
         out: CgiFrame,
-        ghosts: List<CgiGhost> = emptyList()
+        ghosts: List<CgiGhost> = emptyList(),
+        coarseFar: Boolean = false
     ) {
         out.clear()
         val time = frame / max(1, scene.fps)
@@ -307,7 +313,7 @@ internal class CgiPipeline {
                 smoke(scene, o, frame, time, camera, out)
                 continue
             }
-            addObject(scene, o, frame, time, camera, low, out, null)
+            addObject(scene, o, frame, time, camera, low, out, null, coarseFar)
         }
         for (g in ghosts) {
             val o = scene.byId(g.id) ?: continue
@@ -317,6 +323,11 @@ internal class CgiPipeline {
         if (scene.world.glow > 0f) halos(scene, frame, camera, out)
         particles(scene, time, camera, out)
         out.sort()
+    }
+
+    private companion object {
+        /** Below this size relative to the distance (radius over distance) a sculpted item is drawn coarse in the preview. */
+        const val COARSE_RATIO = 0.12f
     }
 
     private fun ensure(n: Int) {
@@ -344,15 +355,29 @@ internal class CgiPipeline {
         return up.y > 0.98f && camera.eye.y > x.t.y && x.t.y < 0.05f
     }
 
+    /**
+     * A sculpted item that is small on screen is drawn with its coarse mesh. The coarse mesh uses the first
+     * points of the fine one, so the sculpting still applies. Only the preview asks for this; export never does.
+     */
+    private fun isFar(o: CgiObj, full: CgiMesh, x: CgiXform, camera: CgiCamera): Boolean {
+        if (o.edits == null || !o.kind.editable) return false
+        val centre = x.point((full.min + full.max) * 0.5f)
+        val d = (centre - camera.eye).length()
+        if (d <= 1e-3f) return false
+        val radius = (full.max - full.min).length() * 0.5f * x.vector(CgiVec(1f, 0f, 0f)).length()
+        return radius < COARSE_RATIO * d
+    }
+
     private fun addObject(
         scene: CgiScene, o: CgiObj, frame: Float, time: Float, camera: CgiCamera, low: Boolean,
-        out: CgiFrame, ghost: CgiGhost?
+        out: CgiFrame, ghost: CgiGhost?, coarseFar: Boolean = false
     ) {
-        val mesh = CgiGeom.meshOf(o, low)
+        val full = CgiGeom.meshOf(o, low)
         val x = scene.world(o, frame)
-        ensure(mesh.pos.size)
-        CgiGeom.worldVerts(o, mesh, x, time, world)
-        toCamera(camera, mesh.vertexCount)
+        ensure(full.pos.size)
+        CgiGeom.worldVerts(o, full, x, time, world)
+        toCamera(camera, full.vertexCount)
+        val mesh = if (coarseFar && ghost == null && isFar(o, full, x, camera)) CgiMeshes.get(o.kind, false) else full
         vertexNormals(mesh)
         val layer = when {
             ghost != null -> CgiFrame.MAIN
@@ -360,7 +385,7 @@ internal class CgiPipeline {
             o.blend != CgiBlend.NORMAL -> out.blendLayer(o.blend)
             else -> CgiFrame.MAIN
         }
-        val paint = o.edits?.paint?.takeIf { it.size == mesh.vertexCount }
+        val paint = o.edits?.paint?.takeIf { it.size >= mesh.vertexCount }
         val alpha = ((ghost?.alpha ?: o.opacity) * 255f).toInt().coerceIn(0, 255)
         if (alpha == 0) return
         val m = o.material
@@ -421,9 +446,9 @@ internal class CgiPipeline {
             val nx = e1y * e2z - e1z * e2y
             val ny = e1z * e2x - e1x * e2z
             val nz = e1x * e2y - e1y * e2x
-            for (v in intArrayOf(a, b, c)) {
-                normals[v] += nx; normals[v + 1] += ny; normals[v + 2] += nz
-            }
+            normals[a] += nx; normals[a + 1] += ny; normals[a + 2] += nz
+            normals[b] += nx; normals[b + 1] += ny; normals[b + 2] += nz
+            normals[c] += nx; normals[c + 1] += ny; normals[c + 2] += nz
         }
     }
 
@@ -467,7 +492,8 @@ internal class CgiPipeline {
                 c.cx + c.focal * p[0] / p[2], c.cy - c.focal * p[1] / p[2], clipColOut[0],
                 c.cx + c.focal * q[0] / q[2], c.cy - c.focal * q[1] / q[2], clipColOut[i],
                 c.cx + c.focal * s[0] / s[2], c.cy - c.focal * s[1] / s[2], clipColOut[i + 1],
-                (p[2] + q[2] + s[2]) / 3f, layer
+                (p[2] + q[2] + s[2]) / 3f, layer,
+                1f / p[2], 1f / q[2], 1f / s[2]
             )
         }
     }

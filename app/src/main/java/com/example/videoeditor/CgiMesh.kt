@@ -161,17 +161,25 @@ private class MeshBuilder(private val step: Float) {
 }
 
 internal object CgiMeshes {
-    private val cache = HashMap<String, CgiMesh>()
+    /** Three slots per kind: full, light and refined. Indexed, so a lookup costs no string work. */
+    private val cache = arrayOfNulls<CgiMesh>(CgiKind.values().size * 3)
     private const val H = 0.5f
 
     /** [low] is a lighter version for fast preview; sculpted and painted objects always use the full one. */
     @Synchronized
-    fun get(kind: CgiKind, low: Boolean = false): CgiMesh =
-        cache.getOrPut(kind.name + low) { build(kind, low) }
+    fun get(kind: CgiKind, low: Boolean = false): CgiMesh {
+        val slot = kind.ordinal * 3 + if (low) 1 else 0
+        cache[slot]?.let { return it }
+        return build(kind, low).also { cache[slot] = it }
+    }
 
     /** The finer mesh of a sculptable item: every triangle split in four. Its first points are the normal ones. */
     @Synchronized
-    fun refined(kind: CgiKind): CgiMesh = cache.getOrPut(kind.name + "refined") { get(kind, false).subdivided() }
+    fun refined(kind: CgiKind): CgiMesh {
+        val slot = kind.ordinal * 3 + 2
+        cache[slot]?.let { return it }
+        return get(kind, false).subdivided().also { cache[slot] = it }
+    }
 
     fun partColor(kind: CgiKind, part: Int, base: Int): Int = when (kind) {
         CgiKind.TREE -> when (part) {

@@ -987,7 +987,7 @@ class CgiActivity : AppCompatActivity() {
         thread {
             val result = runCatching {
                 val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-                CgiShot(density).render(copy, at, bitmap, low = !copy.render.fine)
+                CgiShot(density).render(copy, at, bitmap, low = false)
                 try {
                     CgiFiles.savePicture(applicationContext, bitmap)
                 } finally {
