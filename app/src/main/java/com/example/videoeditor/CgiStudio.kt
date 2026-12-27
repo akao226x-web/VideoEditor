@@ -117,9 +117,6 @@ class CgiActivity : AppCompatActivity() {
     private lateinit var playBtn: ImageView
     private lateinit var pauseBtn: ImageView
     private lateinit var keyBtn: ImageView
-    private lateinit var cutBtn: ImageView
-    private lateinit var copyBtn: ImageView
-    private lateinit var delBtn: ImageView
     private lateinit var loopBtn: ImageView
     private lateinit var infoChip: TextView
     private lateinit var timeLabel: TextView
@@ -469,12 +466,6 @@ class CgiActivity : AppCompatActivity() {
     }
 
     internal fun updateChips() {
-        if (::cutBtn.isInitialized) {
-            val on = if (timeline.hasSegment()) 1f else 0.35f
-            cutBtn.alpha = on
-            copyBtn.alpha = on
-            delBtn.alpha = on
-        }
         val (w, h) = scene.render.size()
         infoChip.text = "FOV ${scene.fov.roundToInt()}°  |  $w × $h"
     }
@@ -825,10 +816,6 @@ class CgiActivity : AppCompatActivity() {
         head.addView(keyBtn, gap(keyBtn))
         head.addView(iconButton(R.drawable.ic_key_prev, "کلید قبلی", 32) { jumpKey(-1) }, gap(keyBtn))
         head.addView(iconButton(R.drawable.ic_key_next, "کلید بعدی", 32) { jumpKey(1) }, gap(keyBtn))
-        cutBtn = iconButton(R.drawable.ic_cut, "برش نوار در محل نشانگر", 32) { timeline.cutSelected(); refresh() }
-        copyBtn = iconButton(R.drawable.ic_copy, "کپی نوار به محل نشانگر", 32) { timeline.copySelected(); refresh() }
-        delBtn = iconButton(R.drawable.ic_delete, "حذف نوار", 32) { timeline.deleteSelected(); refresh() }
-        for (b in listOf(cutBtn, copyBtn, delBtn)) head.addView(b, gap(keyBtn))
         timeLabel = text("", 11.5f, Color.WHITE).apply { setPadding(dp(8), 0, dp(8), 0) }
         head.addView(timeLabel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         head.addView(iconButton(R.drawable.ic_zoom_out, "کوچک‌نمایی", 32) { timeline.zoomTo(timeline.zoom - 1f) }, gap(keyBtn))

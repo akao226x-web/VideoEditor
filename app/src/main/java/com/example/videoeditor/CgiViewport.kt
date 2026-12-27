@@ -13,7 +13,7 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.sin
 
-private enum class Drag { NONE, ORBIT, OBJECT, SCULPT, PAINT, LIGHT }
+private enum class Drag { NONE, ORBIT, OBJECT, FREE, SCULPT, PAINT, LIGHT }
 
 /**
  * The 3D view. One finger orbits or moves the selected object (with the tool), two fingers zoom and pan.
@@ -46,6 +46,7 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
     private var lastY = 0f
     private var downT = 0L
     private var lastTapT = 0L
+    private var pinchA = 0f
     private var lastTapX = 0f
     private var lastTapY = 0f
     private var moved = false
@@ -356,6 +357,10 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
                 if (grab >= 0) {
                     target = o
                     drag = Drag.OBJECT
+                } else if (CgiGeom.rayHit(host.scene, o, f.toFloat(), c.eye, c.ray(x, y)) != null) {
+                    // Dragging the body of the selected object moves it across the screen
+                    target = o
+                    drag = Drag.FREE
                 }
             }
             (host.tool == CgiTool.ROTATE || host.tool == CgiTool.SCALE) && o != null && !locked -> {
@@ -380,6 +385,10 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
         }
     }
 
+    /** Angle of the line between two fingers, in radians. */
+    private fun angle(e: MotionEvent): Float =
+        kotlin.math.atan2(e.getY(1) - e.getY(0), e.getX(1) - e.getX(0))
+
     private fun span(e: MotionEvent): Float {
         val dx = e.getX(0) - e.getX(1)
         val dy = e.getY(0) - e.getY(1)
@@ -389,11 +398,25 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
     private fun moveDrag(e: MotionEvent, c: CgiCamera) {
         if (pinch && e.pointerCount >= 2) {
             val d = span(e)
+            val a = angle(e)
             val mx = (e.getX(0) + e.getX(1)) / 2f
             val my = (e.getY(0) + e.getY(1)) / 2f
-            if (d > 1f && pinchD > 1f) zoom(pinchD / d)
-            pan(mx - pinchX, my - pinchY)
+            val o = target
+            if (o != null && drag == Drag.OBJECT && host.tool == CgiTool.ROTATE) {
+                // With the rotate tool, two fingers turn the object instead of the camera
+                var turn = a - pinchA
+                if (turn > kotlin.math.PI) turn -= (2 * kotlin.math.PI).toFloat()
+                if (turn < -kotlin.math.PI) turn += (2 * kotlin.math.PI).toFloat()
+                changeObject(o) { p -> p.copy(rot = CgiEdit.rotateAbout(p.rot, 1, Math.toDegrees(turn.toDouble()).toFloat())) }
+            } else if (o != null && drag == Drag.OBJECT && host.tool == CgiTool.SCALE) {
+                // With the scale tool, pinching scales the object instead of the camera
+                if (d > 1f && pinchD > 1f) changeObject(o) { p -> p.copy(scl = (p.scl * (d / pinchD)).floorAt(0.05f)) }
+            } else {
+                if (d > 1f && pinchD > 1f) zoom(pinchD / d)
+                pan(mx - pinchX, my - pinchY)
+            }
             pinchD = d
+            pinchA = a
             pinchX = mx
             pinchY = my
             return
@@ -433,6 +456,7 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
                     }
                 }
             }
+            Drag.FREE -> if (o != null) freeMove(o, dx, dy, c)
             Drag.LIGHT -> {
                 host.gestureChange()
                 val sun = host.scene.sun() ?: return
@@ -452,6 +476,15 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
             }
         }
         host.refresh()
+    }
+
+    /** Moves the object across the screen, at its own distance from the camera. */
+    private fun freeMove(o: CgiObj, dx: Float, dy: Float, c: CgiCamera) {
+        val f = host.frameNo
+        val cur = o.pose(f)
+        val k = (cur.pos - c.eye).dot(c.f) / c.focal
+        host.gestureChange()
+        CgiEdit.setPose(o, f, cur.copy(pos = cur.pos + c.r * (dx * k) - c.u * (dy * k)))
     }
 
     /** A sun or point light near the tap. Those have no mesh to hit, so their dot is the target. */
@@ -514,6 +547,7 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
                 moved = true
                 if (drag == Drag.SCULPT || drag == Drag.PAINT) end()
                 pinchD = span(e)
+                pinchA = angle(e)
                 pinchX = (e.getX(0) + e.getX(1)) / 2f
                 pinchY = (e.getY(0) + e.getY(1)) / 2f
             }

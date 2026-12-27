@@ -46,6 +46,19 @@ internal class CgiTimeline(private val host: CgiActivity) : View(host) {
     private var grabBar = 0
     private var grabDelta = 0
     private var barOrigin: List<CgiKey> = emptyList()
+    private var lastBarTapT = 0L
+    private var lastBarTapLane = -99
+    private var lastBarTapIndex = -1
+
+    /** A long press on the selected bar copies it to the playhead. */
+    private val longPress = Runnable {
+        if (mode == MODE_BAR && !moved) {
+            copySelected()
+            mode = MODE_NONE
+            host.refresh()
+            invalidate()
+        }
+    }
 
     private fun px(v: Float) = v * resources.displayMetrics.density
     private fun labelW() = px(34f)
@@ -77,7 +90,7 @@ internal class CgiTimeline(private val host: CgiActivity) : View(host) {
     private fun baseOf(id: Int): CgiPose? = if (id == -2) host.scene.camBase else host.scene.byId(id)?.base
 
     private fun clampScroll() {
-        val contentH = rulerH() + lanes().size * rowH()
+        val contentH = rulerH() + (lanes().size + (if (host.scene.audio != null) 1 else 0)) * rowH()
         scrollY = scrollY.coerceIn(0f, max(0f, contentH - height + px(8f)))
     }
 
@@ -187,6 +200,28 @@ internal class CgiTimeline(private val host: CgiActivity) : View(host) {
             }
         }
 
+        // The sound of the project, as a waveform row under the lanes
+        val audio = s.audio
+        val peaks = host.peaks
+        val soundTop = rowTop(lanes().size)
+        if (audio != null && peaks != null && soundTop < height) {
+            box.set(left, soundTop + px(3f), width.toFloat() - px(4f), soundTop + rowH() - px(3f))
+            paint.style = Paint.Style.FILL
+            paint.color = 0xFF1F1830.toInt()
+            cv.drawRoundRect(box, px(6f), px(6f), paint)
+            icon(cv, R.drawable.ic_music, labelW() / 2f, soundTop + rowH() / 2f, px(16f), CgiTheme.DIM)
+            val mid = soundTop + rowH() / 2f
+            val amp = rowH() / 2f - px(5f)
+            paint.color = CgiTheme.ACCENT
+            for (i in peaks.indices) {
+                val ms = i * Media.BUCKET_MS + audio.offsetMs
+                val x = xOf(ms * fps / 1000f)
+                if (x < left || x > width) continue
+                val h = peaks[i].coerceIn(0f, 1f) * amp
+                cv.drawRect(x - px(0.5f), mid - h, x + px(0.5f), mid + h, paint)
+            }
+        }
+
         // The white line stays in the middle; the red dot marks it on the ruler
         val playX = centreX()
         paint.style = Paint.Style.FILL
@@ -248,7 +283,10 @@ internal class CgiTimeline(private val host: CgiActivity) : View(host) {
             MotionEvent.ACTION_DOWN -> begin(e)
             MotionEvent.ACTION_MOVE -> drag(e)
             MotionEvent.ACTION_UP -> finish(e)
-            MotionEvent.ACTION_CANCEL -> mode = MODE_NONE
+            MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(longPress)
+                mode = MODE_NONE
+            }
         }
         invalidate()
         return true
@@ -301,6 +339,8 @@ internal class CgiTimeline(private val host: CgiActivity) : View(host) {
                 grabIndex = b
                 barOrigin = keys
                 grabDelta = 0
+                // Holding the selected bar copies it to the playhead
+                if (segLane == lane && segIndex == b) postDelayed(longPress, LONG_PRESS_MS)
             }
         }
     }
@@ -320,13 +360,17 @@ internal class CgiTimeline(private val host: CgiActivity) : View(host) {
                 host.seek(focus.roundToInt())
             }
             MODE_KEY -> if (moved) moveKey(frameAt(e.x).roundToInt())
-            MODE_BAR -> if (moved) moveBar(((e.x - downX) / pxPerFrame()).roundToInt())
+            MODE_BAR -> if (moved) {
+                removeCallbacks(longPress)
+                moveBar(((e.x - downX) / pxPerFrame()).roundToInt())
+            }
         }
         lastX = e.x
         lastY = e.y
     }
 
     private fun finish(e: MotionEvent) {
+        removeCallbacks(longPress)
         when (mode) {
             MODE_SCRUB -> host.seek(frameAt(e.x).roundToInt())
             MODE_PAN -> if (!moved) selectLane(lanes().getOrNull(rowAt(e.y)) ?: -1)
@@ -336,8 +380,23 @@ internal class CgiTimeline(private val host: CgiActivity) : View(host) {
                 if (grabBar >= 0) selectBar(grabBar)
             }
             MODE_BAR -> if (!moved) {
+                val wasSelected = segLane == grabLane && segIndex == grabBar
                 selectLane(grabLane)
                 selectBar(grabBar)
+                // A second tap on the selected bar: cut it if the playhead is inside, otherwise delete it
+                val again = wasSelected && lastBarTapLane == grabLane && lastBarTapIndex == grabBar && e.eventTime - lastBarTapT < DOUBLE_TAP_MS
+                if (again) {
+                    lastBarTapT = 0L
+                    val keys = keysOf(grabLane)
+                    val a = keys.getOrNull(grabBar)?.frame
+                    val b = keys.getOrNull(grabBar + 1)?.frame
+                    if (a != null && b != null && host.frameNo > a && host.frameNo < b) cutSelected() else deleteSelected()
+                    host.refresh()
+                } else {
+                    lastBarTapT = e.eventTime
+                    lastBarTapLane = grabLane
+                    lastBarTapIndex = grabBar
+                }
             }
         }
         mode = MODE_NONE
@@ -399,12 +458,6 @@ internal class CgiTimeline(private val host: CgiActivity) : View(host) {
         host.dirty = true
     }
 
-    /** Whether a bar is selected, so the cut, copy and delete buttons can act. */
-    fun hasSegment(): Boolean {
-        val lane = segLane ?: return false
-        return segIndex >= 0 && keysOf(lane).size > segIndex + 1
-    }
-
     /** Splits the selected bar at the playhead: a key is added there, so the motion stays the same. */
     fun cutSelected() {
         val lane = segLane ?: return
@@ -453,5 +506,7 @@ internal class CgiTimeline(private val host: CgiActivity) : View(host) {
         const val MODE_PAN = 2
         const val MODE_KEY = 3
         const val MODE_BAR = 4
+        const val DOUBLE_TAP_MS = 300L
+        const val LONG_PRESS_MS = 450L
     }
 }
