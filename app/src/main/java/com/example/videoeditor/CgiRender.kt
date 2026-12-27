@@ -61,16 +61,36 @@ internal object CgiGeom {
         0.012f * (sin(x * 9f + time * 1.6f) + sin(z * 13f - time * 1.1f) + sin((x + z) * 6f + time * 0.7f))
 
     /** Local vertex positions with sculpting (and water waves) applied, then moved into the world. */
-    fun worldVerts(o: CgiObj, mesh: CgiMesh, x: CgiXform, time: Float, out: FloatArray) {
+    /** Offset of a point of a tree crown in the wind, in object space. Points at the base do not move. */
+    fun sway(x: Float, y: Float, z: Float, time: Float, wind: Float, angle: Float, out: FloatArray) {
+        out[0] = 0f
+        out[1] = 0f
+        out[2] = 0f
+        if (wind <= 0f || y <= 0f) return
+        val bend = wind * 0.12f * y * y
+        val gust = 0.6f + 0.4f * kotlin.math.sin(time * 1.3f + x * 0.9f + z * 0.7f)
+        out[0] = kotlin.math.cos(angle) * bend * gust
+        out[2] = kotlin.math.sin(angle) * bend * gust
+    }
+
+    fun worldVerts(
+        o: CgiObj, mesh: CgiMesh, x: CgiXform, time: Float, out: FloatArray,
+        wind: Float = 0f, windAngle: Float = 0f
+    ) {
         val off = o.edits?.offsets?.takeIf { it.size == mesh.pos.size }
         val m = x.m
         val t = x.t
+        val bent = if (wind > 0f && o.kind == CgiKind.TREE) FloatArray(3) else null
         for (v in 0 until mesh.vertexCount) {
             var px = mesh.pos[v * 3]
             var py = mesh.pos[v * 3 + 1]
             var pz = mesh.pos[v * 3 + 2]
             if (off != null) {
                 px += off[v * 3]; py += off[v * 3 + 1]; pz += off[v * 3 + 2]
+            }
+            if (bent != null) {
+                sway(px, py, pz, time, wind, windAngle, bent)
+                px += bent[0]; pz += bent[2]
             }
             if (o.kind == CgiKind.WATER) py += waveHeight(px, pz, time)
             out[v * 3] = m[0] * px + m[1] * py + m[2] * pz + t.x
@@ -279,6 +299,10 @@ internal class CgiPipeline {
     private var sun = FloatArray(3)
     private var fogColor = FloatArray(3)
     private var fog = 0f
+
+    // Time of the picture and how fast the fog drifts (it drifts faster in wind)
+    private var clock = 0f
+    private var driftSpeed = 0.25f
     private var ambient = 0.38f
     private var lights: List<CgiLight> = emptyList()
 
@@ -304,6 +328,8 @@ internal class CgiPipeline {
         for (i in 0..2) sun[i] *= scene.sunPower
         rgb(scene.world.fogColor, fogColor)
         fog = scene.world.fog
+        clock = time
+        driftSpeed = 0.25f + scene.world.wind * 0.9f
         ambient = scene.ambient
         lights = scene.lights
         // Objects that give light are lights at their centre, so the scene around them is lit by their colour
@@ -383,7 +409,7 @@ internal class CgiPipeline {
         val full = CgiGeom.meshOf(o, low)
         val x = scene.world(o, frame)
         ensure(full.pos.size)
-        CgiGeom.worldVerts(o, full, x, time, world)
+        CgiGeom.worldVerts(o, full, x, time, world, scene.world.wind, scene.world.windAngle)
         toCamera(camera, full.vertexCount)
         val mesh = if (coarseFar && ghost == null && isFar(o, full, x, camera)) CgiMeshes.get(o.kind, false) else full
         vertexNormals(mesh)
@@ -574,7 +600,9 @@ internal class CgiPipeline {
         }
         if (fog > 0f) {
             // Glowing things cut through fog better
-            val f = (1f - exp(-fog * 0.1f * depth)) * (1f - 0.6f * glow)
+            // The fog is thicker in some places and thinner in others, and the patches drift with the wind
+            val patch = 0.65f + 0.35f * (kotlin.math.sin(px * 0.35f - clock * driftSpeed) * kotlin.math.cos(pz * 0.3f + clock * 0.2f) * 0.5f + 0.5f)
+            val f = (1f - exp(-fog * 0.1f * depth * patch)) * (1f - 0.6f * glow)
             r += (fogColor[0] - r) * f
             g += (fogColor[1] - g) * f
             b += (fogColor[2] - b) * f
@@ -597,7 +625,7 @@ internal class CgiPipeline {
             if (!scene.shown(o) || !o.kind.hasMesh || o.kind == CgiKind.PLANE || o.kind == CgiKind.WATER || o.kind == CgiKind.MOON) continue
             val mesh = CgiGeom.meshOf(o, low)
             ensure(mesh.pos.size)
-            CgiGeom.worldVerts(o, mesh, scene.world(o, frame), time, world)
+            CgiGeom.worldVerts(o, mesh, scene.world(o, frame), time, world, scene.world.wind, scene.world.windAngle)
             for (v in 0 until mesh.vertexCount) {
                 val h = max(0f, world[v * 3 + 1])
                 world[v * 3] -= lx * h / ly

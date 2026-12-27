@@ -158,7 +158,11 @@ internal data class CgiWorld(
     val stars: Float = 0f,
     val vignette: Float = 0f,
     val rain: Float = 0f,
-    val leaves: Float = 0f
+    val leaves: Float = 0f,
+    /** Wind strength, 0 = still air. Bends tree crowns and moves the fog. */
+    val wind: Float = 0f,
+    /** Direction the wind blows, in radians around the vertical axis. */
+    val windAngle: Float = 0f
 )
 
 internal data class CgiAdjust(

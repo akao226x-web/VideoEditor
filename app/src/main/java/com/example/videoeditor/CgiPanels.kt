@@ -176,6 +176,8 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
             add(colorBlock(w.fogColor) { c -> once { scene.world = scene.world.copy(fogColor = c) } })
             live("مه", 0f, 1f, w.fog) { v -> scene.world = scene.world.copy(fog = v) }
             live("درخشش", 0f, 1f, w.glow) { v -> scene.world = scene.world.copy(glow = v) }
+            live("باد", 0f, 1f, w.wind) { v -> scene.world = scene.world.copy(wind = v) }
+            live("جهت باد", 0f, 6.2832f, w.windAngle) { v -> scene.world = scene.world.copy(windAngle = v) }
             live("گلبرگ", 0f, 1f, w.petals) { v -> scene.world = scene.world.copy(petals = v) }
             live("برف", 0f, 1f, w.snow) { v -> scene.world = scene.world.copy(snow = v) }
             live("باران", 0f, 1f, w.rain) { v -> scene.world = scene.world.copy(rain = v) }
