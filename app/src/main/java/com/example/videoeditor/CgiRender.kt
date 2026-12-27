@@ -279,8 +279,8 @@ internal class CgiPipeline {
     ) {
         out.clear()
         val time = frame / max(1, scene.fps)
-        val cp = cos(scene.lightPitch)
-        lx = cp * sin(scene.lightYaw); ly = sin(scene.lightPitch); lz = cp * cos(scene.lightYaw)
+        val dir = scene.sunDir(frame)
+        lx = dir.x; ly = dir.y; lz = dir.z
         rgb(scene.sunColor, sun)
         for (i in 0..2) sun[i] *= scene.sunPower
         rgb(scene.world.fogColor, fogColor)
@@ -297,7 +297,7 @@ internal class CgiPipeline {
         emitters?.let { lights = lights + it }
 
         for (o in scene.objects) {
-            if (!scene.shown(o) || o.kind == CgiKind.GROUP) continue
+            if (!scene.shown(o) || o.kind == CgiKind.GROUP || o.kind.lamp) continue
             if (o.kind == CgiKind.SMOKE) {
                 smoke(scene, o, frame, time, camera, out)
                 continue

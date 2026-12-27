@@ -210,6 +210,7 @@ internal object CgiFormat {
         // A new object must never reuse an id that is already in the file
         val maxId = maxOf(s.objects.maxOfOrNull { it.id } ?: 0, s.lights.maxOfOrNull { it.id } ?: 0)
         s.nextId = maxOf(j.getInt("nextId"), maxId + 1)
+        s.migrateLights()
         return s to j.optString("title", "پروژه سه‌بعدی")
     }
 }

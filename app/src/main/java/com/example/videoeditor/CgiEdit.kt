@@ -242,6 +242,12 @@ internal object CgiEdit {
 
     /** Adds an object standing on the ground at (x, z). */
     fun add(s: CgiScene, kind: CgiKind, name: String, x: Float, z: Float): CgiObj {
+        if (kind.lamp) {
+            // The sun starts high and to the side; a point light starts at the given place, a little above the ground
+            val at = if (kind == CgiKind.SUN) CgiVec(-4f, 6f, -4f) else CgiVec(x, 1.6f, z)
+            val mat = if (kind == CgiKind.LIGHT) CgiMaterial(0xFFFFD6A0.toInt(), emit = 1.2f) else CgiMaterial(0xFFFFFFFF.toInt())
+            return CgiObj(s.nextId++, name, kind, mat, CgiPose(at, CgiVec.ZERO, CgiVec.ONE)).also { s.objects.add(it) }
+        }
         val scl = if (kind == CgiKind.GROUP) CgiVec.ONE else defaultScale(kind)
         val y = when (kind) {
             CgiKind.PLANE, CgiKind.WATER, CgiKind.GROUP -> 0f
@@ -380,6 +386,7 @@ internal object CgiDemo {
     fun blank(cubeName: String): CgiScene {
         val s = CgiScene()
         CgiEdit.add(s, CgiKind.CUBE, cubeName, 0f, 0f)
+        s.migrateLights()
         return s
     }
 
@@ -437,6 +444,7 @@ internal object CgiDemo {
         s.lightPitch = 0.75f
         s.shadows = true
         s.lights = listOf(CgiLight(s.nextId++, 0xFFFFB066.toInt(), 1.4f, CgiVec(2.6f, 1.35f, 1.5f)))
+        s.migrateLights()
         s.durSec = 8
         s.fov = 45f
         val target = CgiVec(0.1f, 1.75f, 0f)

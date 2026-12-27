@@ -81,9 +81,12 @@ internal data class CgiKey(val frame: Int, val pose: CgiPose, val ease: CgiEase 
 /** What an object is. [editable] shapes can be sculpted and painted. */
 internal enum class CgiKind(val editable: Boolean = false) {
     CUBE(true), SPHERE(true), PYRAMID(true), PLANE(true), CYLINDER(true), CONE(true), TORUS(true),
-    ROCK(true), MOON(true), WATER(true), TREE(true), TORII(true), LANTERN(true), SMOKE, GROUP;
+    ROCK(true), MOON(true), WATER(true), TREE(true), TORII(true), LANTERN(true), SMOKE, GROUP, SUN, LIGHT;
 
-    val hasMesh: Boolean get() = this != SMOKE && this != GROUP
+    val hasMesh: Boolean get() = this != SMOKE && this != GROUP && !lamp
+
+    /** The sun and the point lights: items that light the scene, with no mesh of their own. */
+    val lamp: Boolean get() = this == SUN || this == LIGHT
 }
 
 internal enum class CgiBlend { NORMAL, ADD, SCREEN, MULTIPLY, OVERLAY }
@@ -237,6 +240,38 @@ internal class CgiScene {
 
     /** An object is shown when it and its group are both shown. */
     fun shown(o: CgiObj): Boolean = o.visible && (o.parent == 0 || byId(o.parent)?.visible != false)
+
+    /** The sun item, if the scene has one. Its place sets the direction of the light. */
+    fun sun(): CgiObj? = objects.firstOrNull { it.kind == CgiKind.SUN }
+
+    /** Direction from the ground toward the sun. Without a sun item, the saved angles are used. */
+    fun sunDir(frame: Float): CgiVec {
+        val sun = sun()
+        if (sun != null) {
+            val p = world(sun, frame).point(CgiVec.ZERO)
+            val len = p.length()
+            if (len > 0.001f) {
+                val d = p * (1f / len)
+                val v = CgiVec(d.x, kotlin.math.max(0.05f, d.y), d.z)
+                return v * (1f / v.length())
+            }
+        }
+        val cp = kotlin.math.cos(lightPitch)
+        return CgiVec(cp * kotlin.math.sin(lightYaw), kotlin.math.sin(lightPitch), cp * kotlin.math.cos(lightYaw))
+    }
+
+    /** Older files kept one sun angle and a list of lamps: they become items. */
+    fun migrateLights() {
+        if (sun() == null) {
+            val h = kotlin.math.cos(lightPitch) * 8f
+            val at = CgiVec(h * kotlin.math.sin(lightYaw), kotlin.math.sin(lightPitch) * 8f, h * kotlin.math.cos(lightYaw))
+            objects.add(CgiObj(nextId++, "خورشید", CgiKind.SUN, CgiMaterial(0xFFFFFFFF.toInt()), CgiPose(at, CgiVec.ZERO, CgiVec.ONE)))
+        }
+        for (l in lights) {
+            objects.add(CgiObj(nextId++, "نور نقطه‌ای", CgiKind.LIGHT, CgiMaterial(l.color, emit = l.intensity), CgiPose(l.pos, CgiVec.ZERO, CgiVec.ONE)))
+        }
+        lights = emptyList()
+    }
 
     fun lockedDeep(o: CgiObj): Boolean = o.locked || (o.parent != 0 && byId(o.parent)?.locked == true)
 

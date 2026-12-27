@@ -202,11 +202,15 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
         }
 
         CgiPanel.MATERIAL -> {
-            if (o == null || !o.kind.hasMesh) return
+            if (o == null || !(o.kind.hasMesh || o.kind == CgiKind.LIGHT)) return
             add(colorBlock(o.material.color) { c ->
                 once { o.material = o.material.copy(color = c) }
             })
             val m = o.material
+            if (o.kind == CgiKind.LIGHT) {
+                live("شدت", 0f, 4f, m.emit) { v -> o.material = o.material.copy(emit = v) }
+                return
+            }
             live("فلزی", 0f, 1f, m.metallic) { v -> o.material = o.material.copy(metallic = v) }
             live("براقی", 0f, 1f, m.gloss) { v -> o.material = o.material.copy(gloss = v) }
             live("تابش", 0f, 1f, m.glow) { v -> o.material = o.material.copy(glow = v) }
@@ -214,36 +218,16 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
         }
 
         CgiPanel.LIGHT -> {
-            add(text("نور خورشید", 11.5f, CgiTheme.DIM))
+            add(text("خورشید", 11.5f, CgiTheme.DIM))
             add(colorBlock(s.sunColor, listOf(0xFFFFFFFF.toInt(), 0xFFE7DAFF.toInt(), 0xFFFFD6A0.toInt(), 0xFFFF9BC2.toInt(), 0xFFA9C4FF.toInt())) { c ->
                 once { scene.sunColor = c }
             })
             live("قدرت", 0f, 2f, s.sunPower) { v -> scene.sunPower = v }
             live("نور محیط", 0f, 1f, s.ambient) { v -> scene.ambient = v }
-            live("جهت افقی", -PI.toFloat(), PI.toFloat(), s.lightYaw) { v -> scene.lightYaw = v }
-            live("ارتفاع", 0.05f, 1.45f, s.lightPitch) { v -> scene.lightPitch = v }
             gap(segmented(listOf("سایه روشن", "سایه خاموش"), if (scene.shadows) 0 else 1) { i ->
                 once { scene.shadows = i == 0 }
             })
-            add(text("نورهای نقطه‌ای", 11.5f, CgiTheme.DIM).apply { setPadding(0, dp(10), 0, 0) })
-            for ((i, l) in s.lights.withIndex()) {
-                add(text("نور ${i + 1}", 12f, CgiTheme.ACCENT).apply { setPadding(0, dp(6), 0, 0) })
-                live("شدت", 0f, 4f, l.intensity) { v ->
-                    scene.lights = scene.lights.map { if (it.id == l.id) it.copy(intensity = v) else it }
-                }
-                for (axis in 0..2) {
-                    live("مکان ${listOf("X", "Y", "Z")[axis]}", -6f, 6f, l.pos.at(axis)) { v ->
-                        scene.lights = scene.lights.map { if (it.id == l.id) it.copy(pos = it.pos.setAt(axis, v)) else it }
-                    }
-                }
-                gap(iconButton(R.drawable.ic_delete, "حذف نور", 32) { once { scene.lights = scene.lights.filter { it.id != l.id } } })
-            }
-            gap(wideButton(R.drawable.ic_add, "نور تازه") {
-                once {
-                    val id = scene.nextId++
-                    scene.lights = scene.lights + CgiLight(id, 0xFFFFD6A0.toInt(), 1.2f, CgiVec(2f, 2f, 2f))
-                }
-            })
+            if (s.sun() == null) gap(iconButton(R.drawable.ic_add, "افزودن خورشید", 36) { addObject(CgiKind.SUN) })
         }
 
         CgiPanel.AUDIO -> {

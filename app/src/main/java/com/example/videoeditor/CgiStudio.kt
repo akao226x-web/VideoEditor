@@ -305,6 +305,8 @@ class CgiActivity : AppCompatActivity() {
         CgiKind.LANTERN -> "فانوس"
         CgiKind.SMOKE -> "دود"
         CgiKind.GROUP -> "پوشه"
+        CgiKind.SUN -> "خورشید"
+        CgiKind.LIGHT -> "نور نقطه‌ای"
     }
 
     internal fun kindIcon(k: CgiKind): Int = when (k) {
@@ -323,11 +325,14 @@ class CgiActivity : AppCompatActivity() {
         CgiKind.LANTERN -> R.drawable.ic_cgi_lantern
         CgiKind.SMOKE -> R.drawable.ic_cgi_smoke
         CgiKind.GROUP -> R.drawable.ic_import
+        CgiKind.SUN -> R.drawable.ic_cgi_sun
+        CgiKind.LIGHT -> R.drawable.ic_cgi_light
     }
 
     internal fun showAddMenu(anchor: View) {
         val menu = PopupMenu(this, anchor)
-        val kinds = CgiKind.values()
+        // There is one sun; a second one is not offered
+        val kinds = CgiKind.values().filter { it != CgiKind.SUN || scene.sun() == null }
         kinds.forEachIndexed { i, k -> menu.menu.add(0, i, i, kindName(k)) }
         menu.setOnMenuItemClickListener {
             addObject(kinds[it.itemId])

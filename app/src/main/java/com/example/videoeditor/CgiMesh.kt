@@ -293,7 +293,7 @@ internal object CgiMeshes {
             CgiKind.TREE -> return tree(low)
             CgiKind.TORII -> torii(b)
             CgiKind.LANTERN -> lantern(b)
-            CgiKind.SMOKE, CgiKind.GROUP -> {}
+            CgiKind.SMOKE, CgiKind.GROUP, CgiKind.SUN, CgiKind.LIGHT -> {}
         }
         return b.build(false)
     }

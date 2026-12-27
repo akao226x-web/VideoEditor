@@ -91,7 +91,7 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
             drawSmall(cv, s, pose, c)
         } else {
             cv.drawColor(Color.BLACK)
-            drawer.draw(cv, s, frame, whole, shotRect, pose.pos.x, host.wire) { canvas ->
+            drawer.draw(cv, s, frame, whole, whole, pose.pos.x, host.wire) { canvas ->
                 if (host.showGrid) grid(canvas, c)
             }
         }
@@ -115,7 +115,7 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
         inner.drawColor(Color.BLACK)
         inner.save()
         inner.scale(FAST, FAST)
-        drawer.draw(inner, s, frame, whole, shotRect, pose.pos.x, host.wire) { canvas ->
+        drawer.draw(inner, s, frame, whole, whole, pose.pos.x, host.wire) { canvas ->
             if (host.showGrid) grid(canvas, c)
         }
         inner.restore()
@@ -186,11 +186,23 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
                 for ((a, b) in edges) line(cv, c, corners[a], corners[b], CgiTheme.ACCENT, dp(1.2f))
             }
         }
-        if (host.tool == CgiTool.LIGHT) {
-            val cp = cos(s.lightPitch)
-            val dir = CgiVec(cp * sin(s.lightYaw), sin(s.lightPitch), cp * cos(s.lightYaw))
-            line(cv, c, CgiVec.ZERO, dir * 2.6f, CgiTheme.TEXT, dp(1.5f))
-            c.project(dir * 2.6f)?.let { dot(cv, it, dp(5f), CgiTheme.TEXT) }
+        // Lamps: the sun is a disc, and a line with arrows shows where its light goes; a point light is a dot in its colour
+        for (lamp in s.objects) {
+            if (!lamp.kind.lamp || !s.shown(lamp)) continue
+            val p = s.world(lamp, t).point(CgiVec.ZERO)
+            if (lamp.kind == CgiKind.LIGHT) {
+                c.project(p)?.let { dot(cv, it, dp(5f), lamp.material.color) }
+                continue
+            }
+            val len = kotlin.math.max(0.001f, p.length())
+            val back = p * (-1f / len)
+            val end = back * (len + 2f)
+            val mid = (p + end) * 0.5f
+            val side = CgiVec(-back.z, 0f, back.x) * 0.3f
+            line(cv, c, p, end, CgiTheme.TEXT, dp(1.5f))
+            line(cv, c, mid, mid - back * 0.5f + side, CgiTheme.TEXT, dp(1.5f))
+            line(cv, c, mid, mid - back * 0.5f - side, CgiTheme.TEXT, dp(1.5f))
+            c.project(p)?.let { dot(cv, it, dp(9f), s.sunColor) }
         }
         if (o != null && host.tool == CgiTool.MOVE && !s.lockedDeep(o)) {
             val base = s.world(o, t).point(CgiVec.ZERO)
@@ -414,8 +426,17 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
             }
             Drag.LIGHT -> {
                 host.gestureChange()
-                host.scene.lightYaw += dx * 0.01f
-                host.scene.lightPitch = (host.scene.lightPitch + dy * 0.01f).coerceIn(0.1f, 1.45f)
+                val sun = host.scene.sun() ?: return
+                val f = host.frameNo
+                val pose = sun.pose(f)
+                val p = pose.pos
+                val len = kotlin.math.max(0.001f, p.length())
+                val yaw = kotlin.math.atan2(p.x, p.z) + dx * 0.01f
+                val pitch = (kotlin.math.asin((p.y / len).coerceIn(-1f, 1f)) + dy * 0.01f).coerceIn(0.05f, 1.45f)
+                val cp = kotlin.math.cos(pitch)
+                val np = CgiVec(cp * kotlin.math.sin(yaw), kotlin.math.sin(pitch), cp * kotlin.math.cos(yaw)) * len
+                CgiEdit.setPose(sun, f, CgiPose(np, pose.rot, pose.scl))
+                host.dirty = true
             }
             else -> {
                 if (drag == Drag.ORBIT && e.pointerCount == 1) orbit(dx, dy)
@@ -424,8 +445,21 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
         host.refresh()
     }
 
+    /** A sun or point light near the tap. Those have no mesh to hit, so their dot is the target. */
+    private fun lampAt(x: Float, y: Float, c: CgiCamera): Int {
+        val s = host.scene
+        val f = host.frameNo.toFloat()
+        for (o in s.objects) {
+            if (!o.kind.lamp || !s.shown(o)) continue
+            val p = c.project(s.world(o, f).point(CgiVec.ZERO)) ?: continue
+            if (kotlin.math.abs(p[0] - x) < dp(22f) && kotlin.math.abs(p[1] - y) < dp(22f)) return o.id
+        }
+        return -1
+    }
+
     private fun tap(x: Float, y: Float, c: CgiCamera) {
-        val id = CgiGeom.pick(host.scene, c, host.frameNo.toFloat(), x, y)
+        val hit = CgiGeom.pick(host.scene, c, host.frameNo.toFloat(), x, y)
+        val id = if (hit != -1) hit else lampAt(x, y, c)
         host.select(if (id != -1) id else if (host.selId == -2) -2 else -1)
     }
 
