@@ -600,32 +600,26 @@ class CgiActivity : AppCompatActivity() {
         val body = LinearLayout(this)
         body.addView(buildRail(), LinearLayout.LayoutParams(dp(railWidth()), ViewGroup.LayoutParams.MATCH_PARENT))
 
-        val right = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val dock = if (widthDp >= 1100) 270 else 232
         val stageRow = LinearLayout(this)
         stageRow.addView(buildStage(), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
         if (wide) {
             stageRow.addView(layers, LinearLayout.LayoutParams(dp(dock), ViewGroup.LayoutParams.MATCH_PARENT).apply { marginStart = dp(6) })
-        }
-        right.addView(stageRow, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
-
-        val bottom = LinearLayout(this)
-        val bottomHeight = if (short) 150 else if (wide) 262 else 228
-        bottom.addView(buildTimeline(), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
-        if (wide) {
             val render = ScrollView(this).apply {
                 background = shape(CgiTheme.PANEL, 12f, CgiTheme.LINE)
                 addView(renderSettings(docked = true))
             }
-            bottom.addView(render, LinearLayout.LayoutParams(dp(dock), ViewGroup.LayoutParams.MATCH_PARENT).apply { marginStart = dp(6) })
+            stageRow.addView(render, LinearLayout.LayoutParams(dp(dock), ViewGroup.LayoutParams.MATCH_PARENT).apply { marginStart = dp(6) })
         }
-        right.addView(
-            bottom,
-            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, if (tracksOpen) dp(bottomHeight) else ViewGroup.LayoutParams.WRAP_CONTENT)
-                .apply { topMargin = dp(5) }
-        )
-        body.addView(right, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(4) })
+        body.addView(stageRow, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = dp(4) })
         root.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { bottomMargin = dp(4) })
+
+        // The bottom bar (tools, keys, time, zoom). The timeline opens under it, across the whole width
+        val bottomHeight = if (short) 150 else if (wide) 262 else 228
+        root.addView(
+            buildTimeline(),
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, if (tracksOpen) dp(bottomHeight) else ViewGroup.LayoutParams.WRAP_CONTENT)
+        )
         return root
     }
 
@@ -638,6 +632,7 @@ class CgiActivity : AppCompatActivity() {
             setPadding(dp(4), dp(2), dp(6), dp(2))
         }
         fun spacer(r: LinearLayout) = r.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        fun gap() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)).apply { marginStart = dp(6) }
 
         val back = iconButton(R.drawable.ic_chevron, "برگشت", small) { finish() }
         val brand = LinearLayout(this).apply {
@@ -660,55 +655,40 @@ class CgiActivity : AppCompatActivity() {
         pauseBtn.setColorFilter(CgiTheme.TEXT)
         val stopBtn = iconButton(R.drawable.ic_cgi_stop, "توقف", small) { stop() }
         stopBtn.setColorFilter(CgiTheme.TEXT)
+        val add = iconButton(R.drawable.ic_add, "افزودن جسم", small) { showAddMenu(it) }
         val save = pillButton(R.drawable.ic_save, null, "ذخیره پروژه", false) { save(announce = true) }
-        val settings = pillButton(R.drawable.ic_settings, null, "تنظیمات", false) { showSettings() }
+        val settings = iconButton(R.drawable.ic_settings, "تنظیمات", small) { showSettings() }
         val exportBtn = pillButton(R.drawable.ic_export, null, "خروجی", true) { showExport() }
-        fun gap() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)).apply { marginStart = dp(6) }
 
         layers = CgiLayers(this, closable = !wide)
         val layersBtn = iconButton(R.drawable.ic_layers, "لایه‌ها", small) { toggleLayers() }
 
+        val one = row()
+        one.addView(brand)
+        spacer(one)
+        one.addView(undoBtn, gap())
+        one.addView(pauseBtn, gap())
+        one.addView(playBtn, gap())
+        one.addView(stopBtn, gap())
+        one.addView(redoBtn, gap())
+        one.addView(add, gap())
+        one.addView(layersBtn, gap())
+        one.addView(settings, gap())
+        spacer(one)
+        one.addView(project, gap())
+        one.addView(save, gap())
+        one.addView(exportBtn, gap())
+        one.addView(back, gap())
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(CgiTheme.PANEL)
         }
         if (narrow) {
-            val first = row()
-            first.addView(back)
-            first.addView(brand)
-            spacer(first)
-            first.addView(save, gap())
-            first.addView(settings, gap())
-            first.addView(exportBtn, gap())
-            val second = row()
-            second.addView(project)
-            second.addView(undoBtn)
-            second.addView(redoBtn)
-            spacer(second)
-            second.addView(playBtn)
-            second.addView(pauseBtn)
-            second.addView(stopBtn)
-            spacer(second)
-            second.addView(layersBtn)
-            bar.addView(first)
-            bar.addView(second)
+            bar.addView(HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(one)
+            })
         } else {
-            val one = row()
-            one.addView(back)
-            one.addView(brand)
-            one.addView(project)
-            spacer(one)
-            one.addView(undoBtn)
-            one.addView(redoBtn)
-            one.addView(View(this).apply { setBackgroundColor(CgiTheme.LINE) }, LinearLayout.LayoutParams(dp(1), dp(22)).apply { setMargins(dp(8), 0, dp(8), 0) })
-            one.addView(playBtn)
-            one.addView(pauseBtn)
-            one.addView(stopBtn)
-            spacer(one)
-            if (!wide) one.addView(layersBtn)
-            one.addView(save, gap())
-            one.addView(settings, gap())
-            one.addView(exportBtn, gap())
             bar.addView(one)
         }
         return bar
@@ -721,23 +701,12 @@ class CgiActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(3), dp(4), dp(3), dp(4))
         }
-        val groups = listOf(
-            "انتخاب" to listOf(CgiTool.SELECT, CgiTool.MOVE, CgiTool.ROTATE, CgiTool.SCALE, CgiTool.CAMERA),
-            "ساخت" to listOf(CgiTool.SCULPT, CgiTool.PAINT, CgiTool.MATERIAL, CgiTool.LIGHT, CgiTool.EFFECTS)
-        )
-        for ((title, tools) in groups) {
-            val box = LinearLayout(this).apply {
-                orientation = LinearLayout.VERTICAL
-                gravity = Gravity.CENTER_HORIZONTAL
-                background = shape(CgiTheme.SURFACE, 12f, CgiTheme.LINE)
-                setPadding(0, dp(3), 0, dp(5))
-            }
-            if (!short) box.addView(text(title, 9f, CgiTheme.DIM).apply { gravity = Gravity.CENTER; setPadding(0, dp(2), 0, dp(2)) })
-            for (t in tools) {
-                val b = CgiToolButton(this, t.icon, t.label, false, railWidth() - 14, if (short) 40 else 50) { pickTool(t) }
-                railButtons[t] = b
-                box.addView(b)
-            }
+        val tools = listOf(CgiTool.SELECT, CgiTool.MOVE, CgiTool.ROTATE, CgiTool.SCALE, CgiTool.CAMERA, CgiTool.PAINT)
+        for (t in tools) {
+            val b = CgiToolButton(this, t.icon, t.label, false, railWidth() - 14, if (short) 40 else 50) { pickTool(t) }
+            railButtons[t] = b
+            val box = FrameLayout(this).apply { background = shape(CgiTheme.SURFACE, 12f, CgiTheme.LINE) }
+            box.addView(b)
             col.addView(box, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(6) })
         }
         return ScrollView(this).apply {
@@ -824,8 +793,13 @@ class CgiActivity : AppCompatActivity() {
             setPadding(dp(6), dp(2), dp(6), dp(2))
         }
         // Frame rate and length, keys, the bar actions, then time, zoom, loop, sound and the height
+        for (t in listOf(CgiTool.EFFECTS, CgiTool.MATERIAL, CgiTool.LIGHT, CgiTool.SCULPT)) {
+            val b = CgiToolButton(this, t.icon, t.label, false, 40, 36) { pickTool(t) }
+            railButtons[t] = b
+            head.addView(b, gap(head))
+        }
         fpsBox = FrameLayout(this)
-        head.addView(fpsBox)
+        head.addView(fpsBox, gap(head))
         fillTimeChoices()
         keyBtn = iconButton(R.drawable.ic_key, "افزودن یا حذف کلید", 32) { toggleKey() }
         head.addView(keyBtn, gap(keyBtn))
