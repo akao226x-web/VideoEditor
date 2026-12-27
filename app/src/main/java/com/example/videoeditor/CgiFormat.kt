@@ -10,6 +10,7 @@ import org.json.JSONObject
 internal object CgiFormat {
     fun sceneJson(s: CgiScene, title: String): JSONObject = JSONObject()
         .put("version", 2)
+        .put("lightItems", true)
         .put("title", title)
         .put("objects", JSONArray().apply { for (o in s.objects) put(objectJson(o)) })
         .put("camBase", poseJson(s.camBase))
@@ -210,7 +211,8 @@ internal object CgiFormat {
         // A new object must never reuse an id that is already in the file
         val maxId = maxOf(s.objects.maxOfOrNull { it.id } ?: 0, s.lights.maxOfOrNull { it.id } ?: 0)
         s.nextId = maxOf(j.getInt("nextId"), maxId + 1)
-        s.migrateLights()
+        // Files from before the lights were items get them now; newer files already have them
+        if (!j.optBoolean("lightItems", false)) s.migrateLights()
         return s to j.optString("title", "پروژه سه‌بعدی")
     }
 }
