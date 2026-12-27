@@ -353,17 +353,81 @@ class CgiActivity : AppCompatActivity() {
         CgiKind.LIGHT -> R.drawable.ic_cgi_light
     }
 
+    /** The add picker: a search box and a compact grid. Each item shows its shape and its name. */
     internal fun showAddMenu(anchor: View) {
-        val menu = PopupMenu(this, anchor)
-        // There is one sun; a second one is not offered
         val kinds = CgiKind.values().filter { it != CgiKind.SUN || scene.sun() == null }
-        kinds.forEachIndexed { i, k -> menu.menu.add(0, i, i, kindName(k)) }
-        menu.setOnMenuItemClickListener {
-            addObject(kinds[it.itemId])
-            true
+        var dialog: AlertDialog? = null
+        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        fun fill(query: String) {
+            grid.removeAllViews()
+            val q = query.trim().lowercase()
+            val shown = kinds.filter { q.isEmpty() || kindSearchText(it).contains(q) }
+            shown.chunked(4).forEach { row ->
+                val line = LinearLayout(this)
+                for (k in row) {
+                    line.addView(
+                        kindTile(kindIcon(k), kindName(k)) { dialog?.dismiss(); addObject(k) },
+                        LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) }
+                    )
+                }
+                for (i in row.size until 4) line.addView(View(this), LinearLayout.LayoutParams(0, 0, 1f))
+                grid.addView(line)
+            }
         }
-        menu.show()
+        val field = EditText(this).apply {
+            setSingleLine()
+            setTextColor(CgiTheme.TEXT)
+            background = shape(CgiTheme.PANEL, 10f, CgiTheme.LINE)
+            setPadding(dp(10), dp(8), dp(10), dp(8))
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) { fill(s?.toString() ?: "") }
+                override fun afterTextChanged(s: android.text.Editable?) {}
+            })
+        }
+        fill("")
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(6))
+            addView(field, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(
+                ScrollView(this@CgiActivity).apply { addView(grid) },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(340)).apply { topMargin = dp(8) }
+            )
+        }
+        dialog = AlertDialog.Builder(this).setView(box).create().also { style(it) }
+        dialog.show()
     }
+
+    /** One item in the add picker: its shape on top, its name under it. */
+    private fun kindTile(res: Int, name: String, onClick: () -> Unit): LinearLayout = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_HORIZONTAL
+        background = shape(CgiTheme.PANEL, 12f, CgiTheme.LINE)
+        setPadding(dp(4), dp(8), dp(4), dp(6))
+        addView(icon(res, 36), LinearLayout.LayoutParams(dp(36), dp(36)))
+        addView(text(name, 11f, CgiTheme.TEXT).apply { gravity = Gravity.CENTER; setPadding(0, dp(4), 0, 0) })
+        setOnClickListener { onClick() }
+    }
+
+    /** Words the search matches for an item: its Persian and English names, and a few alternatives. */
+    private fun kindSearchText(k: CgiKind): String =
+        (kindName(k) + " " + k.name + " " + kindAliases[k].orEmpty()).lowercase()
+
+    private val kindAliases = mapOf(
+        CgiKind.CUBE to "جعبه box block", CgiKind.SPHERE to "توپ ball orb",
+        CgiKind.PYRAMID to "هرمی", CgiKind.PLANE to "زمین ground floor زمین",
+        CgiKind.CYLINDER to "لوله pipe column ستون", CgiKind.CONE to "مخروطی",
+        CgiKind.TORUS to "حلقه ring donut", CgiKind.ROCK to "stone rock کوه",
+        CgiKind.MOON to "ماه moon", CgiKind.WATER to "رودخانه دریاچه river lake",
+        CgiKind.TREE to "tree درخت", CgiKind.TORII to "gate دروازه",
+        CgiKind.LANTERN to "lamp چراغ فانوس", CgiKind.SMOKE to "fog مه ابر",
+        CgiKind.GRASS to "fur موی hair blade", CgiKind.PEBBLE to "stone pebble سنگریزه",
+        CgiKind.SLAB to "stone slab rock", CgiKind.WATERFALL to "fall آب",
+        CgiKind.BUSH to "shrub plant گیاه", CgiKind.PINE to "fir کاج tree",
+        CgiKind.ROUND_TREE to "oak tree درخت", CgiKind.GROUP to "folder پوشه",
+        CgiKind.SUN to "light نور", CgiKind.LIGHT to "lamp point نور نقطه‌ای"
+    )
 
     internal fun askName(title: String, current: String, done: (String) -> Unit) {
         val field = EditText(this).apply {
@@ -682,10 +746,12 @@ class CgiActivity : AppCompatActivity() {
         one.addView(playBtn, gap())
         one.addView(stopBtn, gap())
         one.addView(redoBtn, gap())
+        one.addView(barDivider(), LinearLayout.LayoutParams(dp(1), dp(22)).apply { marginStart = dp(10) })
         one.addView(add, gap())
         one.addView(layersBtn, gap())
         one.addView(settings, gap())
         spacer(one)
+        one.addView(barDivider(), LinearLayout.LayoutParams(dp(1), dp(22)).apply { marginStart = dp(10) })
         one.addView(project, gap())
         one.addView(save, gap())
         one.addView(exportBtn, gap())
@@ -794,6 +860,9 @@ class CgiActivity : AppCompatActivity() {
         return stage
     }
 
+    /** A thin line between the groups of a bar. */
+    private fun barDivider(): View = View(this).apply { setBackgroundColor(CgiTheme.LINE) }
+
     private fun buildTimeline(): View {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -811,25 +880,26 @@ class CgiActivity : AppCompatActivity() {
             railButtons[t] = b
             head.addView(b, gap(head))
         }
+        head.addView(barDivider(), LinearLayout.LayoutParams(dp(1), dp(22)).apply { marginStart = dp(8) })
         fpsBox = FrameLayout(this)
         head.addView(fpsBox, gap(head))
         fillTimeChoices()
-        keyBtn = iconButton(R.drawable.ic_key, "افزودن یا حذف کلید", 32) { toggleKey() }
+        keyBtn = iconButton(R.drawable.ic_key, "افزودن یا حذف کلید", 36) { toggleKey() }
         head.addView(keyBtn, gap(keyBtn))
-        head.addView(iconButton(R.drawable.ic_key_prev, "کلید قبلی", 32) { jumpKey(-1) }, gap(keyBtn))
-        head.addView(iconButton(R.drawable.ic_key_next, "کلید بعدی", 32) { jumpKey(1) }, gap(keyBtn))
+        head.addView(iconButton(R.drawable.ic_key_prev, "کلید قبلی", 36) { jumpKey(-1) }, gap(keyBtn))
+        head.addView(iconButton(R.drawable.ic_key_next, "کلید بعدی", 36) { jumpKey(1) }, gap(keyBtn))
         timeLabel = text("", 11.5f, Color.WHITE).apply { setPadding(dp(8), 0, dp(8), 0) }
         head.addView(timeLabel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        head.addView(iconButton(R.drawable.ic_zoom_out, "کوچک‌نمایی", 32) { timeline.zoomTo(timeline.zoom - 1f) }, gap(keyBtn))
-        head.addView(iconButton(R.drawable.ic_zoom_in, "بزرگ‌نمایی", 32) { timeline.zoomTo(timeline.zoom + 1f) }, gap(keyBtn))
-        loopBtn = iconButton(R.drawable.ic_cgi_loop, "تکرار", 32) {
+        head.addView(iconButton(R.drawable.ic_zoom_out, "کوچک‌نمایی", 36) { timeline.zoomTo(timeline.zoom - 1f) }, gap(keyBtn))
+        head.addView(iconButton(R.drawable.ic_zoom_in, "بزرگ‌نمایی", 36) { timeline.zoomTo(timeline.zoom + 1f) }, gap(keyBtn))
+        loopBtn = iconButton(R.drawable.ic_cgi_loop, "تکرار", 36) {
             scene.loop = !scene.loop
             dirty = true
             refresh()
         }
         head.addView(loopBtn, gap(keyBtn))
-        head.addView(iconButton(R.drawable.ic_music, "صدا", 32) { if (scene.audio == null) chooseAudio() else togglePanel(CgiPanel.AUDIO) }, gap(keyBtn))
-        head.addView(iconButton(R.drawable.ic_up, "باز و بسته کردن تایم‌لاین", 32) {
+        head.addView(iconButton(R.drawable.ic_music, "صدا", 36) { if (scene.audio == null) chooseAudio() else togglePanel(CgiPanel.AUDIO) }, gap(keyBtn))
+        head.addView(iconButton(R.drawable.ic_up, "باز و بسته کردن تایم‌لاین", 36) {
             tracksOpen = !tracksOpen
             showUi()
             renderPanel()
