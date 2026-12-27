@@ -22,6 +22,21 @@ internal class CgiMesh(
     val vertexCount: Int get() = pos.size / 3
     val triCount: Int get() = tri.size / 3
 
+    /** True when every edge is walked as often one way as the other: the surface has no holes. */
+    val closed: Boolean by lazy {
+        val edges = HashMap<Long, Int>(tri.size)
+        for (t in 0 until triCount) {
+            for (k in 0..2) {
+                val a = tri[t * 3 + k]
+                val b = tri[t * 3 + (k + 1) % 3]
+                if (a == b) continue
+                val key = min(a, b).toLong() * vertexCount + max(a, b)
+                edges[key] = (edges[key] ?: 0) + if (a < b) 1 else -1
+            }
+        }
+        edges.values.all { it == 0 }
+    }
+
     val min: CgiVec
     val max: CgiVec
 

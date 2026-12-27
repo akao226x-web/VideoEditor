@@ -93,13 +93,16 @@ internal class CgiVideoExport(
         var started = false
         var codecStarted = false
 
+        val state = CgiDrain()
+
         fun drain(endOfStream: Boolean) {
-            var quiet = 0
             while (true) {
+                // After the last buffer nothing more comes out, so a second drain must not wait for it
+                if (state.done()) return
                 val index = codec.dequeueOutputBuffer(info, if (endOfStream) 10_000 else 0)
                 if (index == MediaCodec.INFO_TRY_AGAIN_LATER) {
                     if (!endOfStream) return
-                    if (++quiet > 600) error("encoder stopped answering")
+                    if (!state.silent()) error("encoder stopped answering")
                 } else if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     track = muxer.addTrack(codec.outputFormat)
                     muxer.start()
@@ -112,8 +115,10 @@ internal class CgiVideoExport(
                         buffer.limit(info.offset + info.size)
                         muxer.writeSampleData(track, buffer, info)
                     }
+                    val ended = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
+                    state.got(ended)
                     codec.releaseOutputBuffer(index, false)
-                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) return
+                    if (ended) return
                 }
             }
         }
@@ -128,15 +133,22 @@ internal class CgiVideoExport(
                 shot.render(scene, i * scene.fps / fps.toFloat(), bitmap, false)
                 val last = i == frames - 1
                 var input: Int
+                var waited = 0
                 while (true) {
                     input = codec.dequeueInputBuffer(10_000)
                     if (input >= 0) break
+                    if (++waited > 600) error("encoder does not take pictures")
                     drain(false)
                 }
                 val image = codec.getInputImage(input) ?: error("encoder does not accept pictures")
                 if (pixels.size != w * h) pixels = IntArray(w * h)
                 bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-                writeYuv(pixels, image, w, h)
+                CgiYuv.convert(
+                    pixels, w, h,
+                    CgiYuv.Plane(image.planes[0].buffer, image.planes[0].rowStride, image.planes[0].pixelStride),
+                    CgiYuv.Plane(image.planes[1].buffer, image.planes[1].rowStride, image.planes[1].pixelStride),
+                    CgiYuv.Plane(image.planes[2].buffer, image.planes[2].rowStride, image.planes[2].pixelStride)
+                )
                 val size = w * h * 3 / 2
                 codec.queueInputBuffer(
                     input, 0, size, i * 1_000_000L / fps,
@@ -146,52 +158,13 @@ internal class CgiVideoExport(
                 val percent = (i + 1) * 100 / frames
                 main.post { onProgress(percent) }
             }
-            if (!cancelled && frames > 0) drain(true)
+            if (!cancelled && frames > 0) drain(true)  // no-op when the last frame already ended the stream
         } finally {
             if (codecStarted) runCatching { codec.stop() }
             runCatching { codec.release() }
             if (started) runCatching { muxer.stop() }
             runCatching { muxer.release() }
             bitmap.recycle()
-        }
-    }
-
-    /** Converts the picture to the encoder's YUV 4:2:0 layout, using the planes the encoder gives. */
-    private fun writeYuv(argb: IntArray, image: Image, w: Int, h: Int) {
-        val yp = image.planes[0]
-        val up = image.planes[1]
-        val vp = image.planes[2]
-        val yBuf = yp.buffer
-        val uBuf = up.buffer
-        val vBuf = vp.buffer
-        for (y in 0 until h) {
-            val row = y * yp.rowStride
-            for (x in 0 until w) {
-                val c = argb[y * w + x]
-                val r = (c shr 16) and 255
-                val g = (c shr 8) and 255
-                val b = c and 255
-                val luma = ((66 * r + 129 * g + 25 * b + 128) shr 8) + 16
-                yBuf.put(row + x * yp.pixelStride, luma.coerceIn(0, 255).toByte())
-            }
-        }
-        for (y in 0 until h / 2) for (x in 0 until w / 2) {
-            var sr = 0
-            var sg = 0
-            var sb = 0
-            for (dy in 0..1) for (dx in 0..1) {
-                val c = argb[(y * 2 + dy) * w + x * 2 + dx]
-                sr += (c shr 16) and 255
-                sg += (c shr 8) and 255
-                sb += c and 255
-            }
-            val r = sr / 4
-            val g = sg / 4
-            val b = sb / 4
-            val u = ((-38 * r - 74 * g + 112 * b + 128) shr 8) + 128
-            val v = ((112 * r - 94 * g - 18 * b + 128) shr 8) + 128
-            uBuf.put(y * up.rowStride + x * up.pixelStride, u.coerceIn(0, 255).toByte())
-            vBuf.put(y * vp.rowStride + x * vp.pixelStride, v.coerceIn(0, 255).toByte())
         }
     }
 

@@ -37,7 +37,7 @@ internal class CgiDrawer(private val density: Float) {
 
     private val raster = CgiRaster()
     private val composePaint = Paint(Paint.FILTER_BITMAP_FLAG)
-    private var target: Bitmap? = null
+    private val targets = ArrayList<Bitmap?>()
 
     /**
      * [view] is the whole drawing area and [shot] the part that will be exported.
@@ -55,7 +55,7 @@ internal class CgiDrawer(private val density: Float) {
             cv.saveLayer(view, layerPaint)
         }
         drawSky(cv, scene.world, view, yaw)
-        if (wire) geometry(cv, frame, view, true, afterFloor) else solid(cv, scene, frame, view, scaleX, scaleY, afterFloor)
+        if (wire) geometry(cv, frame, view, true, afterFloor) else solid(cv, frame, view, scaleX, scaleY, afterFloor)
         if (adjusted) cv.restore()
         lens(cv, scene, shot)
     }
@@ -64,55 +64,49 @@ internal class CgiDrawer(private val density: Float) {
 
     /**
      * Solid triangles with a depth buffer: the nearest surface shows, whatever order the items were built in.
-     * Ground and shadows are drawn first, then the grid, then the objects, then the glows and particles,
-     * and last the blend layers (add, screen, ...).
+     * Ground and shadows are drawn first, then the helpers ([afterFloor]), the objects, the glows and
+     * particles, and last the blend layers (add, screen, ...).
      */
     private fun solid(
-        cv: Canvas, s: CgiScene, f: CgiFrame, view: RectF, scaleX: Float, scaleY: Float, afterFloor: ((Canvas) -> Unit)?
+        cv: Canvas, f: CgiFrame, view: RectF, scaleX: Float, scaleY: Float, afterFloor: ((Canvas) -> Unit)?
     ) {
         val w = max(1, (view.width() * scaleX).roundToInt())
         val h = max(1, (view.height() * scaleY).roundToInt())
         raster.reset(w, h, view.left, view.top, scaleX, scaleY)
-        var i = 0
-        while (i < f.count && f.layer[index(f, i)].toInt() <= CgiFrame.SHADOW) {
-            val t = index(f, i)
-            if (f.layer[t].toInt() == CgiFrame.FLOOR) raster.triangle(f, t, CgiRaster.MODE_OPAQUE, 1f)
-            else raster.triangle(f, t, CgiRaster.MODE_SHADOW, SHADOW_ALPHA)
-            i++
+        var i = raster.ground(f, SHADOW_ALPHA)
+        // Without helpers the objects go straight onto the ground, and the picture is copied once
+        if (afterFloor != null) {
+            if (i > 0) present(cv, view, null, 0)
+            afterFloor(cv)
+            raster.clearColor()
         }
-        present(cv, view, null)
-        afterFloor?.invoke(cv)
-        raster.clearColor()
-        while (i < f.count && f.layer[index(f, i)].toInt() == CgiFrame.MAIN) {
-            raster.triangle(f, index(f, i), CgiRaster.MODE_OPAQUE, 1f)
-            i++
-        }
-        present(cv, view, null)
+        i = raster.objects(f, i)
+        present(cv, view, null, 1)
         var sprite = 0
         while (sprite < f.sprites.size) {
             val sp = f.sprites[sprite++]
             if (spriteVisible(sp, view, scaleX, scaleY)) drawSprite(cv, sp)
         }
+        var slot = 2
         while (i < f.count) {
             val layer = f.layer[index(f, i)].toInt()
-            raster.clearColor()
-            raster.clearLayerDepth()
-            while (i < f.count && f.layer[index(f, i)].toInt() == layer) {
-                raster.triangle(f, index(f, i), CgiRaster.MODE_LAYER, 1f)
-                i++
-            }
-            present(cv, view, blendMode(f.blends[layer - CgiFrame.BLEND_BASE]))
+            i = raster.blendLayer(f, i)
+            present(cv, view, blendMode(f.blends[layer - CgiFrame.BLEND_BASE]), slot++)
         }
     }
 
-    /** Copies the picture so far onto the canvas. */
-    private fun present(cv: Canvas, view: RectF, mode: BlendMode?) {
+    /**
+     * Copies the picture so far onto the canvas. Every pass of a frame has its own bitmap ([slot]): a view's
+     * canvas reads a bitmap only after onDraw returns, so one bitmap drawn twice would show its last content twice.
+     */
+    private fun present(cv: Canvas, view: RectF, mode: BlendMode?, slot: Int) {
         val w = raster.w
         val h = raster.h
-        val current = target
+        while (targets.size <= slot) targets.add(null)
+        val current = targets[slot]
         val bmp = if (current != null && current.width == w && current.height == h) current else {
             current?.recycle()
-            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { target = it }
+            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { targets[slot] = it }
         }
         bmp.setPixels(raster.pix, 0, w, 0, 0, w, h)
         composePaint.blendMode = mode
@@ -404,8 +398,8 @@ internal class CgiDrawer(private val density: Float) {
     }
 
     private companion object {
-        /** Shadows are faint: the colour's alpha is scaled by this. */
-        const val SHADOW_ALPHA = 72f / 255f
+        /** Shadows are faint: the alpha (of 255) of the black tint they leave. */
+        const val SHADOW_ALPHA = 72
 
         const val BATCH = 1500
     }

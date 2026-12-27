@@ -7,6 +7,13 @@ android {
     namespace = "com.example.videoeditor"
     compileSdk = 36
 
+    buildTypes {
+        debug {
+            // Optimised code: the render engine runs much faster than the debuggable build
+            isDebuggable = false
+        }
+    }
+
     defaultConfig {
         applicationId = "com.example.videoeditor"
         minSdk = 29

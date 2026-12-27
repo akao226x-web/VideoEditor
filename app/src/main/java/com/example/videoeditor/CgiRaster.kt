@@ -5,10 +5,13 @@ import kotlin.math.max
 import kotlin.math.min
 
 // A software z-buffer for the CGI triangles. Each pixel keeps the nearest surface as 1/depth, so the
-// order triangles arrive in no longer decides what is seen: items inside or behind others stay hidden.
-// No Android types here, so the rules can be tested on the JVM. One instance is used by one thread.
+// order triangles arrive in does not decide what is seen: items inside or behind others stay hidden.
+// The picture is cut into bands of rows that several threads fill at once. A pixel belongs to one band,
+// so the result is the same as with one thread. No Android types here, so the rules are tested on the JVM.
 
-internal class CgiRaster {
+internal class CgiRaster(threads: Int = CgiWorkers.lanes) {
+    private val threads = threads.coerceAtLeast(1)
+
     /** Width and height of the picture in pixels. */
     var w = 0
         private set
@@ -26,19 +29,21 @@ internal class CgiRaster {
     /** Depth of the blend layer being drawn. */
     private var zl = FloatArray(0)
 
-    // One triangle: three vertices, each with x, y, colour and 1/depth
-    private val sx = FloatArray(3)
-    private val sy = FloatArray(3)
-    private val sa = FloatArray(15)
-    private val el = FloatArray(5)
-    private val es = FloatArray(5)
-    private val st = FloatArray(5)
+    /** Pixels in shadow, so overlapping shadow triangles darken a pixel only once. */
+    private var mask = ByteArray(0)
 
     // Maps view coordinates to pixels of this picture: pixel = (view - origin) * scale
     private var ox = 0f
     private var oy = 0f
     private var kx = 1f
     private var ky = 1f
+
+    /** The triangles of the pass being drawn, in drawing order, and the rows each one can touch. */
+    private var list = IntArray(4096)
+    private var first = IntArray(4096)
+    private var last = IntArray(4096)
+
+    private val scans = Array(this.threads) { Scan() }
 
     /**
      * Starts a new picture of [width] by [height] pixels: the colour and depth of every pixel are cleared.
@@ -66,140 +71,304 @@ internal class CgiRaster {
         java.util.Arrays.fill(pix, 0, w * h, 0)
     }
 
-    /** Clears the depth of the blend layer, before its triangles are drawn. */
-    fun clearLayerDepth() {
-        val n = w * h
-        if (zl.size < n) zl = FloatArray(n)
-        java.util.Arrays.fill(zl, 0, n, 0f)
+    /**
+     * Draws the ground and then the shadows, which are one flat tint of [shadowAlpha] (0..255) however many
+     * shadow triangles overlap. Returns the position in [CgiFrame.order] of the first triangle after them.
+     */
+    fun ground(f: CgiFrame, shadowAlpha: Int): Int {
+        ensureList(f.count)
+        var i = 0
+        var n = 0
+        while (i < f.count && layerAt(f, i) == CgiFrame.FLOOR) list[n++] = indexAt(f, i++)
+        draw(f, n, MODE_OPAQUE)
+        n = 0
+        while (i < f.count && layerAt(f, i) == CgiFrame.SHADOW) list[n++] = indexAt(f, i++)
+        shadows(f, n, shadowAlpha)
+        return i
+    }
+
+    /** Draws the objects, which start at position [from]. Returns the position of the first triangle after them. */
+    fun objects(f: CgiFrame, from: Int): Int {
+        ensureList(f.count)
+        var end = from
+        while (end < f.count && layerAt(f, end) == CgiFrame.MAIN) end++
+        var n = 0
+        // Solid ones nearest first, so what lies behind them is rejected before its colour is worked out
+        for (i in end - 1 downTo from) {
+            val t = indexAt(f, i)
+            if (isSolid(f, t)) list[n++] = t
+        }
+        // See-through ones afterwards, farthest first, so they blend in the right order
+        for (i in from until end) {
+            val t = indexAt(f, i)
+            if (!isSolid(f, t)) list[n++] = t
+        }
+        draw(f, n, MODE_OPAQUE)
+        return end
     }
 
     /**
-     * Fills triangle [t] of [f] with the given [mode].
-     * - [MODE_OPAQUE]: hidden where something nearer is drawn; a solid pixel becomes the nearest surface.
-     * - [MODE_SHADOW]: blended over what is there, no depth test (shadows lie on the ground).
-     * - [MODE_LAYER]: a blend layer; hidden behind the layer's own nearer pixels and behind opaque surfaces.
-     * [alphaMul] scales the colour's alpha (shadows are faint).
+     * Draws the blend layer that starts at position [from] onto a clear picture: it is hidden behind the solid
+     * surfaces drawn so far and behind its own nearer parts. Returns the position of the first triangle after it.
      */
-    fun triangle(f: CgiFrame, t: Int, mode: Int, alphaMul: Float) {
-        if (pix.isEmpty()) return
-        val xy = f.xy
-        val col = f.color
-        val iz = f.invZ
-        val b = t * 6
+    fun blendLayer(f: CgiFrame, from: Int): Int {
+        ensureList(f.count)
+        clearColor()
+        val size = w * h
+        if (zl.size < size) zl = FloatArray(size)
+        java.util.Arrays.fill(zl, 0, size, 0f)
+        val layer = layerAt(f, from)
+        var i = from
+        var n = 0
+        while (i < f.count && layerAt(f, i) == layer) list[n++] = indexAt(f, i++)
+        draw(f, n, MODE_LAYER)
+        return i
+    }
+
+    private fun indexAt(f: CgiFrame, i: Int): Int = (f.order[i] and CgiFrame.INDEX_MASK).toInt()
+    private fun layerAt(f: CgiFrame, i: Int): Int = f.layer[indexAt(f, i)].toInt()
+
+    private fun isSolid(f: CgiFrame, t: Int): Boolean {
         val c = t * 3
-        put(0, xy[b], xy[b + 1], col[c], iz[c])
-        put(1, xy[b + 2], xy[b + 3], col[c + 1], iz[c + 1])
-        put(2, xy[b + 4], xy[b + 5], col[c + 2], iz[c + 2])
-        if (sy[0] > sy[1]) swap(0, 1)
-        if (sy[0] > sy[2]) swap(0, 2)
-        if (sy[1] > sy[2]) swap(1, 2)
-        fillSorted(mode, alphaMul)
+        return (f.color[c] and f.color[c + 1] and f.color[c + 2]) ushr 24 == 255
     }
 
-    private fun put(k: Int, x: Float, y: Float, color: Int, invZ: Float) {
-        sx[k] = (x - ox) * kx
-        sy[k] = (y - oy) * ky
-        val b = k * 5
-        sa[b] = invZ
-        sa[b + 1] = (color ushr 24).toFloat()
-        sa[b + 2] = ((color shr 16) and 0xFF).toFloat()
-        sa[b + 3] = ((color shr 8) and 0xFF).toFloat()
-        sa[b + 4] = (color and 0xFF).toFloat()
+    private fun ensureList(n: Int) {
+        if (list.size >= n) return
+        val size = max(n, list.size * 2)
+        list = IntArray(size)
+        first = IntArray(size)
+        last = IntArray(size)
     }
 
-    private fun swap(a: Int, b: Int) {
-        val x = sx[a]; sx[a] = sx[b]; sx[b] = x
-        val y = sy[a]; sy[a] = sy[b]; sy[b] = y
-        for (k in 0..4) {
-            val v = sa[a * 5 + k]
-            sa[a * 5 + k] = sa[b * 5 + k]
-            sa[b * 5 + k] = v
-        }
-    }
-
-    /** Scanline fill of a triangle whose vertices are sorted by y (index 0 is the top one). */
-    private fun fillSorted(mode: Int, alphaMul: Float) {
-        val top = sy[0]
-        val mid = sy[1]
-        val bot = sy[2]
-        if (bot - top < 1e-4f) return
-        // Half-open: a pixel belongs to a triangle when its centre is at or after the top and before the bottom,
-        // so a pixel on a edge shared by two triangles is drawn once, not twice
-        val row0 = max(0, ceil(top - 0.5f).toInt())
-        val row1 = min(h - 1, ceil(bot - 0.5f).toInt() - 1)
-        for (row in row0..row1) {
-            val cy = row + 0.5f
-            // The long edge runs from the top vertex to the bottom one
-            val tl = (cy - top) / (bot - top)
-            val xl = sx[0] + (sx[2] - sx[0]) * tl
-            for (k in 0..4) el[k] = sa[k] + (sa[10 + k] - sa[k]) * tl
-            // The short edge is the upper half (top to middle) or the lower half (middle to bottom)
-            val upper = cy < mid
-            val s0 = if (upper) 0 else 1
-            val s1 = if (upper) 1 else 2
-            val len = if (upper) mid - top else bot - mid
-            val from = if (upper) top else mid
-            val ts = if (len > 1e-6f) ((cy - from) / len).coerceIn(0f, 1f) else 0f
-            val xs = sx[s0] + (sx[s1] - sx[s0]) * ts
-            for (k in 0..4) es[k] = sa[s0 * 5 + k] + (sa[s1 * 5 + k] - sa[s0 * 5 + k]) * ts
-            if (xs < xl) span(row, xs, es, xl, el, mode, alphaMul)
-            else span(row, xl, el, xs, es, mode, alphaMul)
-        }
-    }
-
-    private fun span(row: Int, xa: Float, la: FloatArray, xb: Float, lb: FloatArray, mode: Int, alphaMul: Float) {
-        val x0 = max(0, ceil(xa - 0.5f).toInt())
-        val x1 = min(w - 1, ceil(xb - 0.5f).toInt() - 1)
-        if (x0 > x1) return
-        val dx = xb - xa
-        val inv = if (dx > 1e-6f) 1f / dx else 0f
-        for (k in 0..4) st[k] = (lb[k] - la[k]) * inv
-        val base = row * w
-        for (x in x0..x1) {
-            val tx = x + 0.5f - xa
-            val i = base + x
-            val depth = la[0] + st[0] * tx
-            when (mode) {
-                MODE_OPAQUE -> if (depth <= zb[i]) continue
-                MODE_LAYER -> if (depth <= zl[i] || depth <= zb[i]) continue
+    /** Finds the rows each listed triangle can touch, so a band skips the others at once. */
+    private fun measure(f: CgiFrame, n: Int) {
+        val xy = f.xy
+        for (k in 0 until n) {
+            val b = list[k] * 6
+            val left = (minOf(xy[b], xy[b + 2], xy[b + 4]) - ox) * kx
+            val right = (maxOf(xy[b], xy[b + 2], xy[b + 4]) - ox) * kx
+            if (right <= 0f || left >= w) {
+                first[k] = h
+                last[k] = -1
+                continue
             }
-            val alpha = clamp(alphaMul * (la[1] + st[1] * tx))
-            if (alpha == 0) continue
-            val r = clamp(la[2] + st[2] * tx)
-            val g = clamp(la[3] + st[3] * tx)
-            val bl = clamp(la[4] + st[4] * tx)
-            pix[i] = if (alpha == 255) (0xFF shl 24) or (r shl 16) or (g shl 8) or bl
-            else over(pix[i], r, g, bl, alpha)
-            if (alpha >= SOLID) {
-                if (mode == MODE_OPAQUE) zb[i] = depth
-                if (mode == MODE_LAYER) zl[i] = depth
+            val top = (minOf(xy[b + 1], xy[b + 3], xy[b + 5]) - oy) * ky
+            val bottom = (maxOf(xy[b + 1], xy[b + 3], xy[b + 5]) - oy) * ky
+            first[k] = max(0, ceil(top - 0.5f).toInt())
+            last[k] = min(h - 1, ceil(bottom - 0.5f).toInt() - 1)
+        }
+    }
+
+    /** Cuts the rows into bands, a few per thread so a fast core takes more of them. */
+    private fun bands(work: (scan: Scan, from: Int, to: Int) -> Unit) {
+        val count = if (threads == 1) 1 else min(h, threads * 4)
+        CgiWorkers.run(count, threads) { i, lane -> work(scans[lane], h * i / count, h * (i + 1) / count) }
+    }
+
+    private fun draw(f: CgiFrame, n: Int, mode: Int) {
+        if (n == 0) return
+        measure(f, n)
+        bands { scan, from, to ->
+            for (k in 0 until n) if (first[k] < to && last[k] >= from) scan.triangle(f, list[k], mode, from, to)
+        }
+    }
+
+    private fun shadows(f: CgiFrame, n: Int, alpha: Int) {
+        if (n == 0) return
+        val size = w * h
+        if (mask.size < size) mask = ByteArray(size)
+        measure(f, n)
+        bands { scan, from, to ->
+            for (k in 0 until n) if (first[k] < to && last[k] >= from) scan.triangle(f, list[k], MODE_COVER, from, to)
+            for (i in from * w until to * w) {
+                if (mask[i].toInt() == 0) continue
+                mask[i] = 0
+                pix[i] = over(pix[i], 0, 0, 0, alpha)
+            }
+        }
+    }
+
+    /** Fills triangles inside one band of rows. Each thread has its own. */
+    private inner class Scan {
+        // Colour of the three corners and of the two ends of a row: alpha, red, green, blue
+        private val corner = FloatArray(12)
+        private val start = FloatArray(4)
+        private val end = FloatArray(4)
+
+        fun triangle(f: CgiFrame, t: Int, mode: Int, from: Int, to: Int) {
+            val xy = f.xy
+            val b = t * 6
+            val c = t * 3
+            // Corners sorted from top to bottom
+            var i0 = 0
+            var i1 = 1
+            var i2 = 2
+            if (xy[b + i0 * 2 + 1] > xy[b + i1 * 2 + 1]) { val s = i0; i0 = i1; i1 = s }
+            if (xy[b + i0 * 2 + 1] > xy[b + i2 * 2 + 1]) { val s = i0; i0 = i2; i2 = s }
+            if (xy[b + i1 * 2 + 1] > xy[b + i2 * 2 + 1]) { val s = i1; i1 = i2; i2 = s }
+            val x0 = (xy[b + i0 * 2] - ox) * kx
+            val y0 = (xy[b + i0 * 2 + 1] - oy) * ky
+            val x1 = (xy[b + i1 * 2] - ox) * kx
+            val y1 = (xy[b + i1 * 2 + 1] - oy) * ky
+            val x2 = (xy[b + i2 * 2] - ox) * kx
+            val y2 = (xy[b + i2 * 2 + 1] - oy) * ky
+            if (y2 - y0 < 1e-4f) return
+            // Half-open: a pixel belongs to a triangle when its centre is at or after the top and before the
+            // bottom, so a pixel on an edge shared by two triangles is drawn once, not twice
+            val row0 = max(from, ceil(y0 - 0.5f).toInt())
+            val row1 = min(to - 1, ceil(y2 - 0.5f).toInt() - 1)
+            if (row0 > row1) return
+
+            val color0 = f.color[c + i0]
+            val color1 = f.color[c + i1]
+            val color2 = f.color[c + i2]
+            val solid = mode == MODE_OPAQUE && (color0 and color1 and color2) ushr 24 == 255
+            val flat = solid && color0 == color1 && color1 == color2
+            if (mode != MODE_COVER && !flat) {
+                for (k in 0..3) {
+                    val shift = 24 - k * 8
+                    corner[k] = ((color0 ushr shift) and 0xFF).toFloat()
+                    corner[4 + k] = ((color1 ushr shift) and 0xFF).toFloat()
+                    corner[8 + k] = ((color2 ushr shift) and 0xFF).toFloat()
+                }
+            }
+            val z0 = f.invZ[c + i0]
+            val z1 = f.invZ[c + i1]
+            val z2 = f.invZ[c + i2]
+
+            val tall = 1f / (y2 - y0)
+            val upperHeight = y1 - y0
+            val lowerHeight = y2 - y1
+            for (row in row0..row1) {
+                val cy = row + 0.5f
+                // The long edge runs from the top corner to the bottom one; the other side is one of two short edges
+                val tl = (cy - y0) * tall
+                val upper = cy < y1
+                val height = if (upper) upperHeight else lowerHeight
+                val ts = if (height > 1e-6f) ((cy - (if (upper) y0 else y1)) / height).coerceIn(0f, 1f) else 0f
+                val xa = x0 + (x2 - x0) * tl
+                val xb = if (upper) x0 + (x1 - x0) * ts else x1 + (x2 - x1) * ts
+                val swapped = xb < xa
+                val left = if (swapped) xb else xa
+                val right = if (swapped) xa else xb
+                val px0 = max(0, ceil(left - 0.5f).toInt())
+                val px1 = min(w - 1, ceil(right - 0.5f).toInt() - 1)
+                if (px0 > px1) continue
+                val at = row * w + px0
+                val n = px1 - px0
+                if (mode == MODE_COVER) {
+                    java.util.Arrays.fill(mask, at, at + n + 1, 1)
+                    continue
+                }
+                val inv = if (right - left > 1e-6f) 1f / (right - left) else 0f
+                val za = z0 + (z2 - z0) * tl
+                val zs = if (upper) z0 + (z1 - z0) * ts else z1 + (z2 - z1) * ts
+                val zLeft = if (swapped) zs else za
+                val dz = ((if (swapped) za else zs) - zLeft) * inv
+                val z = zLeft + dz * (px0 + 0.5f - left)
+                if (flat) {
+                    flatRow(at, n, z, dz, color0)
+                    continue
+                }
+                for (k in 0..3) {
+                    val long = corner[k] + (corner[8 + k] - corner[k]) * tl
+                    val short = if (upper) corner[k] + (corner[4 + k] - corner[k]) * ts
+                    else corner[4 + k] + (corner[8 + k] - corner[4 + k]) * ts
+                    start[k] = if (swapped) short else long
+                    end[k] = if (swapped) long else short
+                }
+                val t0 = ((px0 + 0.5f - left) * inv).coerceIn(0f, 1f)
+                if (solid) {
+                    // Fixed point (16 bits of fraction). Both ends lie inside the triangle, so no clamping is needed
+                    val t1 = ((px1 + 0.5f - left) * inv).coerceIn(0f, 1f)
+                    val r = fixed(1, t0)
+                    val g = fixed(2, t0)
+                    val bl = fixed(3, t0)
+                    val dr = if (n > 0) (fixed(1, t1) - r) / n else 0
+                    val dg = if (n > 0) (fixed(2, t1) - g) / n else 0
+                    val db = if (n > 0) (fixed(3, t1) - bl) / n else 0
+                    smoothRow(at, n, z, dz, r, dr, g, dg, bl, db)
+                } else {
+                    blendedRow(at, n, z, dz, px0 + 0.5f - left, inv, mode)
+                }
+            }
+        }
+
+        private fun fixed(k: Int, t: Float): Int = ((start[k] + (end[k] - start[k]) * t) * 65536f).toInt()
+
+        private fun flatRow(at: Int, n: Int, z: Float, dz: Float, color: Int) {
+            val depth = zb
+            val out = pix
+            for (k in 0..n) {
+                val d = z + dz * k
+                if (d > depth[at + k]) {
+                    depth[at + k] = d
+                    out[at + k] = color
+                }
+            }
+        }
+
+        private fun smoothRow(at: Int, n: Int, z: Float, dz: Float, r0: Int, dr: Int, g0: Int, dg: Int, b0: Int, db: Int) {
+            val depth = zb
+            val out = pix
+            var r = r0
+            var g = g0
+            var b = b0
+            for (k in 0..n) {
+                val d = z + dz * k
+                if (d > depth[at + k]) {
+                    depth[at + k] = d
+                    out[at + k] = (0xFF shl 24) or (r and 0xFF0000) or ((g shr 8) and 0xFF00) or (b shr 16)
+                }
+                r += dr
+                g += dg
+                b += db
+            }
+        }
+
+        /** See-through pixels and blend layers: each pixel is tested, then blended over what is there. */
+        private fun blendedRow(at: Int, n: Int, z: Float, dz: Float, offset: Float, inv: Float, mode: Int) {
+            for (k in 0..n) {
+                val i = at + k
+                val d = z + dz * k
+                if (d <= zb[i] || (mode == MODE_LAYER && d <= zl[i])) continue
+                val t = ((offset + k) * inv).coerceIn(0f, 1f)
+                val alpha = clamp(start[0] + (end[0] - start[0]) * t)
+                if (alpha == 0) continue
+                val r = clamp(start[1] + (end[1] - start[1]) * t)
+                val g = clamp(start[2] + (end[2] - start[2]) * t)
+                val b = clamp(start[3] + (end[3] - start[3]) * t)
+                pix[i] = over(pix[i], r, g, b, alpha)
+                if (alpha >= SOLID) {
+                    if (mode == MODE_LAYER) zl[i] = d else zb[i] = d
+                }
             }
         }
     }
 
     /** Source-over of one colour onto a pixel, keeping the alpha of both. */
     private fun over(dst: Int, r: Int, g: Int, b: Int, a: Int): Int {
-        val inv = 255 - a
-        val dA = (dst ushr 24) * inv / 255
+        if (a >= 255) return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        val dA = (dst ushr 24) * (255 - a) / 255
         val outA = a + dA
         if (outA == 0) return 0
-        val dr = (dst shr 16) and 0xFF
-        val dg = (dst shr 8) and 0xFF
-        val db = dst and 0xFF
-        val orr = (r * a + dr * dA) / outA
-        val og = (g * a + dg * dA) / outA
-        val ob = (b * a + db * dA) / outA
+        val orr = (r * a + ((dst shr 16) and 0xFF) * dA) / outA
+        val og = (g * a + ((dst shr 8) and 0xFF) * dA) / outA
+        val ob = (b * a + (dst and 0xFF) * dA) / outA
         return (outA shl 24) or (orr shl 16) or (og shl 8) or ob
     }
 
     private fun clamp(v: Float): Int = if (v <= 0f) 0 else if (v >= 255f) 255 else v.toInt()
 
-    companion object {
+    private companion object {
         const val MODE_OPAQUE = 0
-        const val MODE_SHADOW = 1
-        const val MODE_LAYER = 2
+        const val MODE_LAYER = 1
+
+        /** Only marks the shadow mask. */
+        const val MODE_COVER = 2
 
         /** A pixel this opaque counts as solid and is written to the depth buffer. */
-        private const val SOLID = 250
+        const val SOLID = 250
     }
 }

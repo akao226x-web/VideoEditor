@@ -91,9 +91,7 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
             drawSmall(cv, s, pose, c)
         } else {
             cv.drawColor(Color.BLACK)
-            drawer.draw(cv, s, frame, whole, whole, pose.pos.x, host.wire) { canvas ->
-                if (host.showGrid) grid(canvas, c)
-            }
+            drawer.draw(cv, s, frame, whole, whole, pose.pos.x, host.wire, afterFloor = helpers(c))
         }
         overlays(cv, c, t)
     }
@@ -121,12 +119,14 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
         inner.drawColor(Color.BLACK)
         inner.save()
         inner.scale(sx, sy)
-        drawer.draw(inner, s, frame, whole, whole, pose.pos.x, host.wire, sx, sy) { canvas ->
-            if (host.showGrid) grid(canvas, c)
-        }
+        drawer.draw(inner, s, frame, whole, whole, pose.pos.x, host.wire, sx, sy, helpers(c))
         inner.restore()
         cv.drawBitmap(buf, null, whole, smallPaint)
     }
+
+    /** What is drawn between the ground and the objects: the grid, when it is on. */
+    private fun helpers(c: CgiCamera): ((Canvas) -> Unit)? =
+        { canvas: Canvas -> grid(canvas, c) }.takeIf { host.showGrid }
 
     private fun ghosts(): List<CgiGhost> {
         if (!host.onion) return emptyList()

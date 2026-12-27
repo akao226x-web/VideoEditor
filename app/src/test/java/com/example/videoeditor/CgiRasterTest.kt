@@ -1,8 +1,9 @@
 package com.example.videoeditor
 
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Random
 
 class CgiRasterTest {
     private val red = 0xFFFF0000.toInt()
@@ -20,66 +21,26 @@ class CgiRasterTest {
 
     private fun centre(r: CgiRaster) = r.pix[5 * r.w + 5]
 
+    /** Draws the objects of [f] (all on the MAIN layer) onto a picture of [w] by [h]. */
+    private fun objects(f: CgiFrame, w: Int = 10, h: Int = 10, threads: Int = 1): CgiRaster {
+        f.sort()
+        val raster = CgiRaster(threads)
+        raster.reset(w, h)
+        raster.objects(f, 0)
+        return raster
+    }
+
     @Test
     fun theNearerSurfaceWinsWhateverTheOrder() {
-        val raster = CgiRaster()
-
-        // Far first, then near
-        raster.reset(10, 10)
         val both = CgiFrame()
         square(both, green, 10f)
         square(both, red, 2f)
-        for (t in 0 until 4) raster.triangle(both, t, CgiRaster.MODE_OPAQUE, 1f)
-        assertEquals(red, centre(raster))
+        assertEquals(red, centre(objects(both)))
 
-        // Near first, then far: the far one must not overwrite it
-        raster.reset(10, 10)
         val reversed = CgiFrame()
         square(reversed, red, 2f)
         square(reversed, green, 10f)
-        for (t in 0 until 4) raster.triangle(reversed, t, CgiRaster.MODE_OPAQUE, 1f)
-        assertEquals(red, centre(raster))
-    }
-
-    @Test
-    fun aBlendLayerBehindAnOpaqueSurfaceStaysHidden() {
-        val opaque = CgiFrame()
-        square(opaque, red, 2f)
-        val layer = CgiFrame()
-        square(layer, blue, 5f, CgiFrame.BLEND_BASE)
-        val raster = CgiRaster()
-        raster.reset(10, 10)
-        for (t in 0 until 2) raster.triangle(opaque, t, CgiRaster.MODE_OPAQUE, 1f)
-        raster.clearLayerDepth()
-        for (t in 0 until 2) raster.triangle(layer, t, CgiRaster.MODE_LAYER, 1f)
-        assertEquals(red, centre(raster))
-    }
-
-    @Test
-    fun aShadowBlendsOverTheGround() {
-        val ground = CgiFrame()
-        square(ground, white, 10f, CgiFrame.FLOOR)
-        val shadow = CgiFrame()
-        square(shadow, black, 10f, CgiFrame.SHADOW)
-        val raster = CgiRaster()
-        raster.reset(10, 10)
-        for (t in 0 until 2) raster.triangle(ground, t, CgiRaster.MODE_OPAQUE, 1f)
-        for (t in 0 until 2) raster.triangle(shadow, t, CgiRaster.MODE_SHADOW, 0.5f)
-        val r = (centre(raster) shr 16) and 0xFF
-        assertEquals("a shadow on a shared edge must be applied once", 128, r)
-    }
-
-    @Test
-    fun aRightTriangleCoversAboutHalfTheSquare() {
-        val f = CgiFrame()
-        val iz = 0.1f
-        f.add(0f, 0f, red, 10f, 0f, red, 0f, 10f, red, 10f, CgiFrame.MAIN, iz, iz, iz)
-        val raster = CgiRaster()
-        raster.reset(10, 10)
-        raster.triangle(f, 0, CgiRaster.MODE_OPAQUE, 1f)
-        // Pixels whose centre lies inside the triangle: x + y < 10 for a pixel's top-left corner, 45 in all
-        val covered = raster.pix.take(100).count { it != 0 }
-        assertEquals(45, covered)
+        assertEquals(red, centre(objects(reversed)))
     }
 
     @Test
@@ -87,10 +48,57 @@ class CgiRasterTest {
         val f = CgiFrame()
         square(f, blue, 3f)
         square(f, green, 3.0001f)
+        assertEquals(blue, centre(objects(f)))
+    }
+
+    @Test
+    fun aBlendLayerBehindAnOpaqueSurfaceStaysHidden() {
+        val f = CgiFrame()
+        square(f, red, 2f)
+        square(f, blue, 5f, CgiFrame.BLEND_BASE)
+        f.sort()
         val raster = CgiRaster()
         raster.reset(10, 10)
-        for (t in 0 until 4) raster.triangle(f, t, CgiRaster.MODE_OPAQUE, 1f)
+        val end = raster.objects(f, 0)
+        raster.blendLayer(f, end)
+        assertEquals("nothing of the layer may show behind the surface", 0, centre(raster))
+    }
+
+    @Test
+    fun aBlendLayerInFrontShows() {
+        val f = CgiFrame()
+        square(f, red, 5f)
+        square(f, blue, 2f, CgiFrame.BLEND_BASE)
+        f.sort()
+        val raster = CgiRaster()
+        raster.reset(10, 10)
+        val end = raster.objects(f, 0)
+        raster.blendLayer(f, end)
         assertEquals(blue, centre(raster))
+    }
+
+    @Test
+    fun aShadowIsOneTintOnTheGroundAndNotStackedOnSharedEdges() {
+        val f = CgiFrame()
+        square(f, white, 10f, CgiFrame.FLOOR)
+        square(f, black, 10f, CgiFrame.SHADOW)
+        f.sort()
+        val raster = CgiRaster()
+        raster.reset(10, 10)
+        raster.ground(f, 128)
+        val r = (centre(raster) shr 16) and 0xFF
+        // White under a black tint of alpha 128/255 is about 127, applied once although two triangles share the edge
+        assertEquals(127.0, r.toDouble(), 1.0)
+    }
+
+    @Test
+    fun aRightTriangleCoversAboutHalfTheSquare() {
+        val f = CgiFrame()
+        val iz = 0.1f
+        f.add(0f, 0f, red, 10f, 0f, red, 0f, 10f, red, 10f, CgiFrame.MAIN, iz, iz, iz)
+        val covered = objects(f).pix.take(100).count { it != 0 }
+        // Pixels whose centre lies inside the triangle: 45 in all
+        assertEquals(45, covered)
     }
 
     /**
@@ -103,13 +111,11 @@ class CgiRasterTest {
         val iz = 0.2f
         f.add(50f, 50f, red, 100f, 50f, red, 100f, 100f, red, 5f, CgiFrame.MAIN, iz, iz, iz)
         f.add(50f, 50f, red, 100f, 100f, red, 50f, 100f, red, 5f, CgiFrame.MAIN, iz, iz, iz)
-        val full = CgiRaster()
-        full.reset(100, 100)
-        for (t in 0 until 2) full.triangle(f, t, CgiRaster.MODE_OPAQUE, 1f)
-        val fullCount = full.pix.take(100 * 100).count { it != 0 }
+        val fullCount = objects(f, 100, 100).pix.take(100 * 100).count { it != 0 }
+        f.sort()
         val half = CgiRaster()
         half.reset(50, 50, 0f, 0f, 0.5f, 0.5f)
-        for (t in 0 until 2) half.triangle(f, t, CgiRaster.MODE_OPAQUE, 1f)
+        half.objects(f, 0)
         val halfCount = half.pix.take(50 * 50).count { it != 0 }
         assertEquals(fullCount / 4.0, halfCount.toDouble(), fullCount / 4.0 * 0.05)
     }
@@ -121,9 +127,43 @@ class CgiRasterTest {
         val iz = 0.2f
         f.add(50f, 50f, red, 100f, 50f, red, 100f, 100f, red, 5f, CgiFrame.MAIN, iz, iz, iz)
         f.add(50f, 50f, red, 100f, 100f, red, 50f, 100f, red, 5f, CgiFrame.MAIN, iz, iz, iz)
+        f.sort()
         val raster = CgiRaster()
         raster.reset(50, 50, 50f, 50f, 1f, 1f)
-        for (t in 0 until 2) raster.triangle(f, t, CgiRaster.MODE_OPAQUE, 1f)
+        raster.objects(f, 0)
         assertEquals(2500, raster.pix.take(50 * 50).count { it != 0 })
+    }
+
+    /** Several threads must give exactly the picture one thread gives, for any mix of solid and see-through items. */
+    @Test
+    fun threadCountDoesNotChangeThePicture() {
+        val random = Random(7)
+        val f = CgiFrame()
+        repeat(300) {
+            val x = random.nextFloat() * 180f
+            val y = random.nextFloat() * 120f
+            val d = 1f + random.nextFloat() * 20f
+            val iz = 1f / d
+            val colour = (random.nextInt(256) shl 24) or (random.nextInt(0xFFFFFF))
+            val solid = if (random.nextBoolean()) colour or (0xFF shl 24) else (colour and 0x00FFFFFF) or (0x90 shl 24)
+            val layer = if (random.nextInt(10) == 0) CgiFrame.BLEND_BASE else CgiFrame.MAIN
+            f.add(x, y, solid, x + 30f, y + 5f, solid, x + 8f, y + 40f, solid, d, layer, iz, iz * 1.01f, iz * 0.99f)
+        }
+        f.sort()
+        fun picture(threads: Int): IntArray {
+            val raster = CgiRaster(threads)
+            raster.reset(200, 150)
+            val end = raster.objects(f, 0)
+            raster.blendLayer(f, end)
+            return raster.pix.copyOf(200 * 150)
+        }
+        assertArrayEquals(picture(1), picture(4))
+    }
+
+    @Test
+    fun workersRunEverySliceOnce() {
+        val counts = IntArray(50)
+        CgiWorkers.run(50, 4) { i, _ -> synchronized(counts) { counts[i]++ } }
+        assertArrayEquals(IntArray(50) { 1 }, counts)
     }
 }

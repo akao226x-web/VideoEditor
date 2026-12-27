@@ -264,6 +264,14 @@ internal class CgiPipeline {
     private var cam = FloatArray(3 * 2048)
     private var normals = FloatArray(3 * 2048)
 
+    // A smooth point is shared by about six triangles; its colour is worked out once per item
+    private var shadeColor = IntArray(2048)
+    private var shadeStamp = IntArray(2048)
+    private var shadeSerial = 0
+
+    /** Off only in tests, to compare against the full shadow. */
+    var cullShadows = true
+
     // Light and fog, prepared once per picture
     private var lx = 0f
     private var ly = 1f
@@ -391,6 +399,7 @@ internal class CgiPipeline {
         val m = o.material
         val tri = mesh.tri
         val ex = camera.eye.x; val ey = camera.eye.y; val ez = camera.eye.z
+        val serial = nextShadeSerial(mesh.vertexCount)
         for (t in 0 until mesh.triCount) {
             val a = tri[t * 3]; val b = tri[t * 3 + 1]; val c = tri[t * 3 + 2]
             val ax = world[a * 3]; val ay = world[a * 3 + 1]; val az = world[a * 3 + 2]
@@ -417,22 +426,48 @@ internal class CgiPipeline {
                     continue
                 }
                 var vx = nx; var vy = ny; var vz = nz
+                // The colour of a smooth point depends on the point, its part and which face is seen, not on the triangle
+                val stamp = (serial shl 8) or (part shl 1) or (if (flip) 1 else 0)
+                var shared = false
                 if (mesh.smooth[t]) {
+                    if (shadeStamp[v] == stamp) {
+                        clipColIn[k] = shadeColor[v]
+                        continue
+                    }
                     val sx = normals[v * 3]; val sy = normals[v * 3 + 1]; val sz = normals[v * 3 + 2]
                     val sl = sqrt(sx * sx + sy * sy + sz * sz)
                     if (sl > 1e-9f) {
                         val s = if (flip) -1f / sl else 1f / sl
                         vx = sx * s; vy = sy * s; vz = sz * s
+                        shared = true
                     }
                 }
                 val painted = paint?.get(v) ?: 0
-                clipColIn[k] = shade(
+                val color = shade(
                     if (painted != 0) painted else partBase, m, glow, alpha,
                     vx, vy, vz, world[v * 3], world[v * 3 + 1], world[v * 3 + 2], camera, cam[v * 3 + 2]
                 )
+                clipColIn[k] = color
+                if (shared) {
+                    shadeColor[v] = color
+                    shadeStamp[v] = stamp
+                }
             }
             emit(camera, layer, out)
         }
+    }
+
+    /** A new number for the next item, so colours kept for the one before are not reused. */
+    private fun nextShadeSerial(points: Int): Int {
+        if (shadeStamp.size < points) {
+            shadeColor = IntArray(points)
+            shadeStamp = IntArray(points)
+        }
+        if (++shadeSerial >= 1 shl 22) {
+            shadeStamp.fill(0)
+            shadeSerial = 1
+        }
+        return shadeSerial
     }
 
     private fun vertexNormals(mesh: CgiMesh) {
@@ -570,7 +605,10 @@ internal class CgiPipeline {
                 world[v * 3 + 1] = 0.004f
             }
             toCamera(camera, mesh.vertexCount)
+            // A shape without holes covers each shadow point from faces turned both ways, so one way is enough
+            val oneSide = cullShadows && mesh.closed
             for (t in 0 until mesh.triCount) {
+                if (oneSide && !turnedUp(mesh, t)) continue
                 for (k in 0..2) {
                     val v = mesh.tri[t * 3 + k]
                     clipIn[k][0] = cam[v * 3]; clipIn[k][1] = cam[v * 3 + 1]; clipIn[k][2] = cam[v * 3 + 2]
@@ -579,6 +617,14 @@ internal class CgiPipeline {
                 emit(camera, CgiFrame.SHADOW, out)
             }
         }
+    }
+
+    /** Whether triangle [t], flattened onto the ground, still has its points turning the upward way. */
+    private fun turnedUp(mesh: CgiMesh, t: Int): Boolean {
+        val a = mesh.tri[t * 3] * 3
+        val b = mesh.tri[t * 3 + 1] * 3
+        val c = mesh.tri[t * 3 + 2] * 3
+        return (world[b + 2] - world[a + 2]) * (world[c] - world[a]) - (world[b] - world[a]) * (world[c + 2] - world[a + 2]) > 0f
     }
 
     private fun halos(scene: CgiScene, frame: Float, camera: CgiCamera, out: CgiFrame) {
