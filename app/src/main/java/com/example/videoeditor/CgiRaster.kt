@@ -1,7 +1,6 @@
 package com.example.videoeditor
 
 import kotlin.math.ceil
-import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 
@@ -110,8 +109,10 @@ internal class CgiRaster {
         val mid = sy[1]
         val bot = sy[2]
         if (bot - top < 1e-4f) return
+        // Half-open: a pixel belongs to a triangle when its centre is at or after the top and before the bottom,
+        // so a pixel on a edge shared by two triangles is drawn once, not twice
         val row0 = max(0, ceil(top - 0.5f).toInt())
-        val row1 = min(h - 1, floor(bot - 0.5f).toInt())
+        val row1 = min(h - 1, ceil(bot - 0.5f).toInt() - 1)
         for (row in row0..row1) {
             val cy = row + 0.5f
             // The long edge runs from the top vertex to the bottom one
@@ -134,7 +135,7 @@ internal class CgiRaster {
 
     private fun span(row: Int, xa: Float, la: FloatArray, xb: Float, lb: FloatArray, mode: Int, alphaMul: Float) {
         val x0 = max(0, ceil(xa - 0.5f).toInt())
-        val x1 = min(w - 1, floor(xb - 0.5f).toInt())
+        val x1 = min(w - 1, ceil(xb - 0.5f).toInt() - 1)
         if (x0 > x1) return
         val dx = xb - xa
         val inv = if (dx > 1e-6f) 1f / dx else 0f

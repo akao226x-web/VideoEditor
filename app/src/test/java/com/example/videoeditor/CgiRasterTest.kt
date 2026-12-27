@@ -66,7 +66,7 @@ class CgiRasterTest {
         for (t in 0 until 2) raster.triangle(ground, t, CgiRaster.MODE_OPAQUE, 1f)
         for (t in 0 until 2) raster.triangle(shadow, t, CgiRaster.MODE_SHADOW, 0.5f)
         val r = (centre(raster) shr 16) and 0xFF
-        assertTrue("shadow should half-darken white, was $r", r in 120..135)
+        assertEquals("a shadow on a shared edge must be applied once", 128, r)
     }
 
     @Test
@@ -77,8 +77,9 @@ class CgiRasterTest {
         val raster = CgiRaster()
         raster.reset(10, 10)
         raster.triangle(f, 0, CgiRaster.MODE_OPAQUE, 1f)
+        // Pixels whose centre lies inside the triangle: x + y < 10 for a pixel's top-left corner, 45 in all
         val covered = raster.pix.take(100).count { it != 0 }
-        assertTrue("expected about 55 pixels, got $covered", covered in 50..60)
+        assertEquals(45, covered)
     }
 
     @Test
