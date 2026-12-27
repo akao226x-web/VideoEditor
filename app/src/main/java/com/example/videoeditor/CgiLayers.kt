@@ -6,6 +6,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.LinearLayout.LayoutParams
@@ -161,10 +162,41 @@ internal class CgiLayers(private val host: CgiActivity, closable: Boolean) : Lin
                 sync()
             }
             col.addView(actions, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            col.addView(toolRow(), LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         return LinearLayout(host).apply {
             orientation = VERTICAL
             addView(col, LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = px(3) })
+        }
+    }
+
+    /** The object tools, under the selected row: they change the selected object or the scene's look. */
+    private fun toolRow(): View {
+        val row = LinearLayout(host).apply { gravity = Gravity.CENTER_VERTICAL }
+        fun tool(res: Int, name: String, on: Boolean, run: () -> Unit) {
+            row.addView(
+                host.iconButton(res, name, 28) {
+                    run()
+                    invalidateRows()
+                    host.refresh()
+                }.apply {
+                    setPadding(px(5), px(5), px(5), px(5))
+                    setColorFilter(if (on) CgiTheme.ACCENT else CgiTheme.DIM)
+                },
+                LayoutParams(px(28), px(28))
+            )
+        }
+        val scene = host.scene
+        tool(R.drawable.ic_cgi_move, "جابه‌جایی", host.isPanel(CgiPanel.TRANSFORM)) { host.togglePanel(CgiPanel.TRANSFORM) }
+        tool(R.drawable.ic_key, "کلیدفریم", host.isPanel(CgiPanel.KEYFRAME)) { host.togglePanel(CgiPanel.KEYFRAME) }
+        tool(R.drawable.ic_cgi_onion, "پوسته پیاز", host.onion) { host.toggleOnion() }
+        tool(R.drawable.ic_mask_oval, "ماسک", host.isPanel(CgiPanel.MASK) || scene.mask.shape != CgiMaskShape.NONE) { host.togglePanel(CgiPanel.MASK) }
+        tool(R.drawable.ic_cgi_blend, "حالت ترکیب", host.isPanel(CgiPanel.BLEND)) { host.togglePanel(CgiPanel.BLEND) }
+        tool(R.drawable.ic_cgi_path, "مسیر حرکت", host.motionPath) { host.motionPath = !host.motionPath }
+        tool(R.drawable.ic_adjust, "تنظیم رنگ", host.isPanel(CgiPanel.ADJUST) || !scene.adjust.isNeutral) { host.togglePanel(CgiPanel.ADJUST) }
+        return HorizontalScrollView(host).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(row)
         }
     }
 

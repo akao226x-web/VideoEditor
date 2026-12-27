@@ -130,6 +130,10 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
         }
 
         CgiPanel.CAMERA -> {
+            gap(segmented(listOf("دوربین", "نمای آزاد"), if (freeView == null) 0 else 1) { i ->
+                freeView = if (i == 0) null else scene.camPose(frameNo.toFloat())
+                refresh()
+            })
             live("زاویه دید", 15f, 110f, scene.fov) { v -> scene.fov = v }
             val presets = listOf(
                 Triple(R.drawable.ic_cgi_view_persp, "پرسپکتیو", 0.6f to 0.45f),

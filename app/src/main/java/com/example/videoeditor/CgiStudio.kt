@@ -116,8 +116,10 @@ class CgiActivity : AppCompatActivity() {
     private lateinit var playBtn: ImageView
     private lateinit var pauseBtn: ImageView
     private lateinit var keyBtn: ImageView
+    private lateinit var cutBtn: ImageView
+    private lateinit var copyBtn: ImageView
+    private lateinit var delBtn: ImageView
     private lateinit var loopBtn: ImageView
-    private lateinit var viewChip: ImageView
     private lateinit var infoChip: TextView
     private lateinit var timeLabel: TextView
     private lateinit var panelCard: LinearLayout
@@ -126,7 +128,6 @@ class CgiActivity : AppCompatActivity() {
     private lateinit var panelScroll: CgiMaxScroll
     private lateinit var fpsBox: FrameLayout
     private val railButtons = HashMap<CgiTool, CgiToolButton>()
-    private val barButtons = HashMap<String, CgiToolButton>()
 
     private val pickAudio = registerForActivityResult(ActivityResultContracts.GetContent()) { uri -> uri?.let { importAudio(it) } }
     private val pickProject = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { importProject(it) } }
@@ -462,21 +463,16 @@ class CgiActivity : AppCompatActivity() {
         pauseBtn.alpha = if (playing) 1f else 0.4f
         loopBtn.setColorFilter(if (scene.loop) CgiTheme.ACCENT else CgiTheme.DIM)
         for ((t, b) in railButtons) b.mark(t == tool)
-        barButtons["transform"]?.mark(panel == CgiPanel.TRANSFORM)
-        barButtons["key"]?.mark(panel == CgiPanel.KEYFRAME)
-        barButtons["onion"]?.mark(onion)
-        barButtons["mask"]?.mark(panel == CgiPanel.MASK || scene.mask.shape != CgiMaskShape.NONE)
-        barButtons["blend"]?.mark(panel == CgiPanel.BLEND)
-        barButtons["path"]?.mark(motionPath)
-        barButtons["camera"]?.mark(panel == CgiPanel.CAMERA)
-        barButtons["effects"]?.mark(panel == CgiPanel.EFFECTS)
-        barButtons["adjust"]?.mark(panel == CgiPanel.ADJUST || !scene.adjust.isNeutral)
         updateChips()
     }
 
     internal fun updateChips() {
-        viewChip.setImageResource(if (freeView == null) R.drawable.ic_camera else R.drawable.ic_cgi_view_persp)
-        viewChip.background = shape(if (freeView == null) CgiTheme.OVERLAY else CgiTheme.VIOLET_DARK, 8f)
+        if (::cutBtn.isInitialized) {
+            val on = if (timeline.hasSegment()) 1f else 0.35f
+            cutBtn.alpha = on
+            copyBtn.alpha = on
+            delBtn.alpha = on
+        }
         val (w, h) = scene.render.size()
         infoChip.text = "FOV ${scene.fov.roundToInt()}°  |  $w × $h"
     }
@@ -551,7 +547,14 @@ class CgiActivity : AppCompatActivity() {
         refresh()
     }
 
-    private fun togglePanel(p: CgiPanel) = openPanel(if (panel == p) null else p)
+    internal fun togglePanel(p: CgiPanel) = openPanel(if (panel == p) null else p)
+
+    internal fun isPanel(p: CgiPanel): Boolean = panel == p
+
+    internal fun toggleOnion() {
+        onion = !onion
+        openPanel(if (onion) CgiPanel.ONION else null)
+    }
 
     /** Builds the open panel again, after the selection or the scene changed. */
     internal fun renderPanel() {
@@ -573,7 +576,6 @@ class CgiActivity : AppCompatActivity() {
 
     private fun buildUi(): View {
         railButtons.clear()
-        barButtons.clear()
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(CgiTheme.BG)
@@ -743,7 +745,7 @@ class CgiActivity : AppCompatActivity() {
         viewport = CgiViewport(this)
         stage.addView(viewport, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
-        // Top left: preview quality only (camera and add live in the timeline header)
+        // Top left: preview quality. The object tools are in the items panel; the camera is in the camera panel
         val chips = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         val qualities = listOf("پایین", "متوسط", "بالا")
         chips.addView(dropdown(qualities, quality, if (narrow) "" else "کیفیت: ") {
@@ -753,40 +755,12 @@ class CgiActivity : AppCompatActivity() {
         stage.addView(chips, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply { setMargins(dp(8), dp(8), 0, 0) })
 
         val barHeight = if (short) 42 else 54
-        viewport.bottomInset = dp(barHeight + 12).toFloat()
-        val strip = LinearLayout(this).apply { setPadding(dp(4), dp(3), dp(4), dp(3)) }
-        fun tool(id: String, icon: Int, name: String, action: () -> Unit) {
-            val b = CgiToolButton(this, icon, name, false, if (short) 42 else 60, barHeight - 6, action)
-            barButtons[id] = b
-            strip.addView(b)
-        }
-        tool("transform", R.drawable.ic_cgi_move, "تبدیل") { togglePanel(CgiPanel.TRANSFORM) }
-        tool("key", R.drawable.ic_key, "کلیدفریم") { togglePanel(CgiPanel.KEYFRAME) }
-        tool("onion", R.drawable.ic_cgi_onion, "پوسته پیاز") {
-            onion = !onion
-            openPanel(if (onion) CgiPanel.ONION else null)
-        }
-        tool("mask", R.drawable.ic_mask_oval, "ماسک") { togglePanel(CgiPanel.MASK) }
-        tool("blend", R.drawable.ic_cgi_blend, "ترکیب") { togglePanel(CgiPanel.BLEND) }
-        tool("path", R.drawable.ic_cgi_path, "مسیر حرکت") {
-            motionPath = !motionPath
-            refresh()
-        }
-        tool("camera", R.drawable.ic_camera, "دوربین") { togglePanel(CgiPanel.CAMERA) }
-        tool("effects", R.drawable.ic_effect, "افکت") { togglePanel(CgiPanel.EFFECTS) }
-        tool("adjust", R.drawable.ic_adjust, "تنظیم رنگ") { togglePanel(CgiPanel.ADJUST) }
-        val scroll = HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            background = shape(CgiTheme.OVERLAY, 14f, CgiTheme.LINE)
-            addView(strip)
-        }
-        stage.addView(scroll, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(barHeight), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { setMargins(dp(8), 0, dp(8), dp(6)) })
-
+        viewport.bottomInset = dp(12).toFloat()
         infoChip = text("", 10.5f, CgiTheme.TEXT).apply {
             background = shape(CgiTheme.OVERLAY, 7f)
             setPadding(dp(7), dp(4), dp(7), dp(4))
         }
-        stage.addView(infoChip, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START).apply { setMargins(dp(8), 0, 0, dp(barHeight + 12)) })
+        stage.addView(infoChip, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START).apply { setMargins(dp(8), 0, 0, dp(12)) })
 
         // The panel of the current tool
         panelCard = LinearLayout(this).apply {
@@ -841,7 +815,7 @@ class CgiActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(6), dp(2), dp(6), dp(2))
         }
-        // Frame rate and length, then keys, then the camera and add buttons, then zoom and the sound and loop
+        // Frame rate and length, keys, the bar actions, then time, zoom, loop, sound and the height
         fpsBox = FrameLayout(this)
         head.addView(fpsBox)
         fillTimeChoices()
@@ -849,15 +823,10 @@ class CgiActivity : AppCompatActivity() {
         head.addView(keyBtn, gap(keyBtn))
         head.addView(iconButton(R.drawable.ic_key_prev, "کلید قبلی", 32) { jumpKey(-1) }, gap(keyBtn))
         head.addView(iconButton(R.drawable.ic_key_next, "کلید بعدی", 32) { jumpKey(1) }, gap(keyBtn))
-        viewChip = iconButton(R.drawable.ic_camera, "نمای دوربین یا نمای آزاد", 32) {
-            freeView = if (freeView == null) scene.camPose(frameNo.toFloat()) else null
-            refresh()
-        }
-        head.addView(viewChip, gap(keyBtn))
-        head.addView(
-            iconButton(R.drawable.ic_add, "افزودن شیء", 32) { showAddMenu(it) }.apply { background = shape(CgiTheme.OVERLAY, 8f) },
-            gap(keyBtn)
-        )
+        cutBtn = iconButton(R.drawable.ic_cut, "برش نوار در محل نشانگر", 32) { timeline.cutSelected(); refresh() }
+        copyBtn = iconButton(R.drawable.ic_copy, "کپی نوار به محل نشانگر", 32) { timeline.copySelected(); refresh() }
+        delBtn = iconButton(R.drawable.ic_delete, "حذف نوار", 32) { timeline.deleteSelected(); refresh() }
+        for (b in listOf(cutBtn, copyBtn, delBtn)) head.addView(b, gap(keyBtn))
         timeLabel = text("", 11.5f, Color.WHITE).apply { setPadding(dp(8), 0, dp(8), 0) }
         head.addView(timeLabel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         head.addView(iconButton(R.drawable.ic_zoom_out, "کوچک‌نمایی", 32) { timeline.zoomTo(timeline.zoom - 1f) }, gap(keyBtn))
