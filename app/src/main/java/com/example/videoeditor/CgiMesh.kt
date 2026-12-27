@@ -320,9 +320,68 @@ internal object CgiMeshes {
             CgiKind.TREE -> return tree(low)
             CgiKind.TORII -> torii(b)
             CgiKind.LANTERN -> lantern(b)
+            CgiKind.GRASS -> grass(b, low)
+            CgiKind.WATERFALL -> {
+                // A standing sheet of water; it flows in worldVerts
+                b.grid(CgiVec(-H, -H, 0f), CgiVec(1f, 0f, 0f), CgiVec(0f, 1f, 0f), if (low) 6 else 16, if (low) 10 else 30, smooth = true)
+                return b.build(true)
+            }
+            CgiKind.BUSH -> {
+                blob(b, CgiVec(0f, 0f, 0f), 0.34f, low)
+                blob(b, CgiVec(0.26f, -0.08f, 0.1f), 0.24f, low)
+                blob(b, CgiVec(-0.2f, -0.1f, -0.12f), 0.22f, low)
+            }
+            CgiKind.PINE -> {
+                b.tube(listOf(CgiVec(0f, -H, 0f), CgiVec(0f, 0.2f, 0f), CgiVec(0f, 0.42f, 0f)), listOf(0.05f, 0.035f, 0.03f), if (low) 5 else 8, 1)
+                val sides = if (low) 6 else 10
+                cone(b, -0.1f, 0.42f, 0.2f, sides)
+                cone(b, 0.1f, 0.34f, 0.5f, sides)
+                cone(b, 0.28f, 0.25f, 0.75f, sides)
+                cone(b, 0.42f, 0.16f, 0.95f, sides)
+            }
+            CgiKind.ROUND_TREE -> {
+                b.tube(listOf(CgiVec(0f, -H, 0f), CgiVec(0f, -0.1f, 0f), CgiVec(0f, 0.15f, 0f)), listOf(0.07f, 0.05f, 0.04f), if (low) 5 else 8, 1)
+                blob(b, CgiVec(0f, 0.35f, 0f), 0.36f, low)
+                blob(b, CgiVec(0.22f, 0.22f, 0.05f), 0.22f, low)
+                blob(b, CgiVec(-0.2f, 0.25f, -0.08f), 0.2f, low)
+            }
             CgiKind.SMOKE, CgiKind.GROUP, CgiKind.SUN, CgiKind.LIGHT -> {}
         }
         return b.build(false)
+    }
+
+    /** A grass patch: thin blades standing on the ground, leaning in different directions. */
+    private fun grass(b: MeshBuilder, low: Boolean) {
+        val r = java.util.Random(11L)
+        val blades = if (low) 36 else 110
+        for (i in 0 until blades) {
+            val base = CgiVec((r.nextFloat() * 2f - 1f) * H, 0f, (r.nextFloat() * 2f - 1f) * H)
+            val height = 0.4f + r.nextFloat() * 0.4f
+            val width = 0.012f + r.nextFloat() * 0.01f
+            val lean = (r.nextFloat() * 2f - 1f) * 0.12f
+            val angle = r.nextFloat() * 2f * PI.toFloat()
+            val side = CgiVec(-sin(angle), 0f, cos(angle)) * width
+            val tip = CgiVec(base.x + lean, height, base.z + lean * 0.5f)
+            b.tri(base - side, base + side, tip)
+        }
+    }
+
+    /** A cone with [sides] sides, from a ring at [baseY] up to a point at [apexY]. */
+    private fun cone(b: MeshBuilder, baseY: Float, radius: Float, apexY: Float, sides: Int) {
+        val apex = CgiVec(0f, apexY, 0f)
+        val ring = Array(sides) { i ->
+            val a = 2f * PI.toFloat() * i / sides
+            CgiVec(radius * cos(a), baseY, radius * sin(a))
+        }
+        for (i in 0 until sides) b.tri(ring[i], ring[(i + 1) % sides], apex)
+    }
+
+    /** A soft lump of foliage, added to the mesh being built. */
+    private fun blob(b: MeshBuilder, c: CgiVec, r: Float, low: Boolean) {
+        icosphere(b, if (low) 1 else 2, smooth = true) { d ->
+            val wobble = 1f + 0.12f * sin(5f * d.x + 3f * d.y + 2f * d.z)
+            Pair(c + d * (r * wobble), 0)
+        }
     }
 
     private fun sphere(b: MeshBuilder, seg: Int, rings: Int) {

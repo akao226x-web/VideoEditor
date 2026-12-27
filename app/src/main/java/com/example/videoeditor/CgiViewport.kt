@@ -211,8 +211,7 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
                 1 -> 0f to (if (sign > 0) 1.45f else -1.45f)
                 else -> (if (sign > 0) 0f else Math.PI.toFloat()) to 0f
             }
-            host.gestureChange()
-            applyCamera(pose.copy(pos = CgiVec(yaw, pitch, pose.pos.z)))
+            glideTo(pose.copy(pos = CgiVec(yaw, pitch, pose.pos.z)))
             return true
         }
         return false
@@ -288,6 +287,49 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
     }
 
     // ---- camera -----------------------------------------------------------------------------
+
+    // A smooth move of the camera to a new view; a touch stops it
+    private var glideFrom: CgiPose? = null
+    private var glideTo: CgiPose? = null
+    private var glideStart = 0L
+    private var glideWasFree = false
+    private val glideStep = Runnable { stepGlide() }
+
+    /** Moves the camera to [target] over a short time instead of jumping. */
+    private fun glideTo(target: CgiPose) {
+        stopGlide()
+        val from = cameraPose()
+        glideFrom = from
+        glideTo = target
+        glideStart = System.nanoTime()
+        glideWasFree = host.freeView != null
+        host.freeView = from
+        postOnAnimation(glideStep)
+    }
+
+    private fun stepGlide() {
+        val from = glideFrom ?: return
+        val to = glideTo ?: return
+        val t = ((System.nanoTime() - glideStart) / 1_000_000f / GLIDE_MS).coerceIn(0f, 1f)
+        val e = t * t * (3f - 2f * t)
+        if (t < 1f) {
+            host.freeView = from.lerp(to, e)
+            host.dirty = true
+            invalidate()
+            postOnAnimation(glideStep)
+        } else {
+            stopGlide()
+            applyCamera(to)
+        }
+    }
+
+    /** Ends a glide where it is; a stale callback that comes later finds nothing to do. */
+    private fun stopGlide() {
+        if (glideFrom == null) return
+        glideFrom = null
+        glideTo = null
+        if (!glideWasFree) host.freeView = null
+    }
 
     private fun applyCamera(p: CgiPose) {
         val free = host.freeView
@@ -375,6 +417,7 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
 
     private fun begin(x: Float, y: Float, time: Long, c: CgiCamera) {
         downX = x; downY = y; lastX = x; lastY = y
+        stopGlide()
         downT = time
         moved = false
         pinch = false
@@ -571,14 +614,12 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
         val id = if (hit != -1) hit else lampAt(x, y, c)
         val o = if (id != -1) host.scene.byId(id) else null
         if (o == null) {
-            host.gestureChange()
-            applyCamera(HOME)
+            glideTo(HOME)
             return
         }
         val centre = host.scene.world(o, host.frameNo.toFloat()).point(CgiVec.ZERO)
         val p = cameraPose()
-        host.gestureChange()
-        applyCamera(p.copy(rot = centre, pos = p.pos.copy(z = kotlin.math.min(p.pos.z, FOCUS_DISTANCE))))
+        glideTo(p.copy(rot = centre, pos = p.pos.copy(z = kotlin.math.min(p.pos.z, FOCUS_DISTANCE))))
     }
 
     private fun end() {
@@ -628,6 +669,7 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
         const val DOUBLE_TAP_MS = 300L
         const val FOCUS_DISTANCE = 6f
         const val PI_HALF = 1.5707964f
+        const val GLIDE_MS = 320f
         val AXIS_COLOURS = intArrayOf(CgiTheme.RED, Color.WHITE, CgiTheme.ACCENT)
 
         /** The camera's starting view, as set in a new scene. */

@@ -62,12 +62,12 @@ internal object CgiGeom {
 
     /** Local vertex positions with sculpting (and water waves) applied, then moved into the world. */
     /** Offset of a point of a tree crown in the wind, in object space. Points at the base do not move. */
-    fun sway(x: Float, y: Float, z: Float, time: Float, wind: Float, angle: Float, out: FloatArray) {
+    fun sway(x: Float, y: Float, z: Float, time: Float, wind: Float, angle: Float, out: FloatArray, scale: Float = 1f) {
         out[0] = 0f
         out[1] = 0f
         out[2] = 0f
         if (wind <= 0f || y <= 0f) return
-        val bend = wind * 0.12f * y * y
+        val bend = wind * 0.12f * scale * y * y
         val gust = 0.6f + 0.4f * kotlin.math.sin(time * 1.3f + x * 0.9f + z * 0.7f)
         out[0] = kotlin.math.cos(angle) * bend * gust
         out[2] = kotlin.math.sin(angle) * bend * gust
@@ -80,7 +80,14 @@ internal object CgiGeom {
         val off = o.edits?.offsets?.takeIf { it.size == mesh.pos.size }
         val m = x.m
         val t = x.t
-        val bent = if (wind > 0f && o.kind == CgiKind.TREE) FloatArray(3) else null
+        // How much each kind bends in the wind: grass most, tree crowns least
+        val stiff = when (o.kind) {
+            CgiKind.TREE, CgiKind.PINE, CgiKind.ROUND_TREE -> 1f
+            CgiKind.BUSH -> 2f
+            CgiKind.GRASS -> 12f
+            else -> 0f
+        }
+        val bent = if (wind > 0f && stiff > 0f) FloatArray(3) else null
         for (v in 0 until mesh.vertexCount) {
             var px = mesh.pos[v * 3]
             var py = mesh.pos[v * 3 + 1]
@@ -89,9 +96,11 @@ internal object CgiGeom {
                 px += off[v * 3]; py += off[v * 3 + 1]; pz += off[v * 3 + 2]
             }
             if (bent != null) {
-                sway(px, py, pz, time, wind, windAngle, bent)
+                sway(px, py, pz, time, wind, windAngle, bent, stiff)
                 px += bent[0]; pz += bent[2]
             }
+            // Water falls: a wave runs down the sheet
+            if (o.kind == CgiKind.WATERFALL) pz += sin(py * 4f + time * 3f) * 0.05f
             if (o.kind == CgiKind.WATER) py += waveHeight(px, pz, time)
             out[v * 3] = m[0] * px + m[1] * py + m[2] * pz + t.x
             out[v * 3 + 1] = m[3] * px + m[4] * py + m[5] * pz + t.y

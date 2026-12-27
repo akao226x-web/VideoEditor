@@ -304,6 +304,11 @@ class CgiActivity : AppCompatActivity() {
         CgiKind.TORII -> "دروازه"
         CgiKind.LANTERN -> "فانوس"
         CgiKind.SMOKE -> "دود"
+        CgiKind.GRASS -> "علف"
+        CgiKind.WATERFALL -> "آبشار"
+        CgiKind.BUSH -> "بوته"
+        CgiKind.PINE -> "کاج"
+        CgiKind.ROUND_TREE -> "درخت گرد"
         CgiKind.GROUP -> "پوشه"
         CgiKind.SUN -> "خورشید"
         CgiKind.LIGHT -> "نور نقطه‌ای"
@@ -324,6 +329,9 @@ class CgiActivity : AppCompatActivity() {
         CgiKind.TORII -> R.drawable.ic_cgi_torii
         CgiKind.LANTERN -> R.drawable.ic_cgi_lantern
         CgiKind.SMOKE -> R.drawable.ic_cgi_smoke
+        CgiKind.GRASS -> R.drawable.ic_cgi_plane
+        CgiKind.WATERFALL -> R.drawable.ic_cgi_water
+        CgiKind.BUSH, CgiKind.PINE, CgiKind.ROUND_TREE -> R.drawable.ic_cgi_tree
         CgiKind.GROUP -> R.drawable.ic_import
         CgiKind.SUN -> R.drawable.ic_cgi_sun
         CgiKind.LIGHT -> R.drawable.ic_cgi_light
