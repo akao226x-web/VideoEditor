@@ -13,6 +13,7 @@ import org.opencv.core.Point
 import org.opencv.core.Point3
 import java.io.File
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.sqrt
 
@@ -25,20 +26,50 @@ internal object ScanReconstruct {
     const val OUTPUT = "sparse.json"
     private const val MIN_INLIERS = 12
 
+    /** Focal lengths tried, as a share of the long side. A phone camera with a 65 to 75 degree view is about 0.65 to 0.8. */
+    private val FOCAL_FACTORS = doubleArrayOf(0.6, 0.7, 0.8, 0.95, 1.2)
+
+    private class Solution(
+        val focal: Double,
+        val error: Double,
+        val cameras: JSONArray,
+        val points: JSONArray,
+        val observations: JSONArray,
+        val cameraCount: Int
+    )
+
     /** Matched points of photos [a] and [b]: pa and pb hold u, v pairs; the count is the number of pairs. */
     private class Link(val a: Int, val b: Int, val pa: DoubleArray, val pb: DoubleArray) {
         val count: Int get() = pa.size / 2
     }
 
+    /** Reconstructs the scan for each focal length tried and keeps the one with the smallest reprojection error. */
     fun run(dir: File): Boolean {
         if (!OpenCVLoader.initLocal()) return false
         val json = runCatching { JSONObject(File(dir, ScanMatcher.OUTPUT).readText()) }.getOrNull() ?: return false
         val frames = json.getJSONArray("frames")
-        val n = frames.length()
-        if (n < 2) return false
+        if (frames.length() < 2) return false
         val w = frames.getJSONObject(0).getInt("width")
         val h = frames.getJSONObject(0).getInt("height")
-        val f = 1.2 * max(w, h)
+        var best: Solution? = null
+        for (factor in FOCAL_FACTORS) {
+            val sol = solve(json, w, h, factor * max(w, h)) ?: continue
+            if (sol.cameraCount < 2) continue
+            if (best == null || sol.error < best.error) best = sol
+        }
+        val b = best ?: return false
+        File(dir, OUTPUT).writeText(
+            JSONObject()
+                .put("focal", b.focal).put("error", b.error)
+                .put("cameras", b.cameras).put("points", b.points).put("observations", b.observations)
+                .toString()
+        )
+        return true
+    }
+
+    /** One reconstruction with the focal length [f]. */
+    private fun solve(json: JSONObject, w: Int, h: Int, f: Double): Solution? {
+        val n = json.getJSONArray("frames").length()
         val k = doubleArrayOf(f, 0.0, w / 2.0, 0.0, f, h / 2.0, 0.0, 0.0, 1.0)
         val km = Mat(3, 3, CvType.CV_64F).apply { put(0, 0, *k) }
 
@@ -55,7 +86,7 @@ internal object ScanReconstruct {
             }
             links.add(Link(p.getInt("a"), p.getInt("b"), a, b))
         }
-        if (links.isEmpty()) return false
+        if (links.isEmpty()) return null
 
         // Start from the pair with the most matches; its camera poses come from the essential matrix
         val first = links.indices.maxBy { links[it].count }
@@ -64,13 +95,13 @@ internal object ScanReconstruct {
         val b0 = MatOfPoint2f(*points(p0.pb))
         // Essential matrix from the points (RANSAC); the inliers are the points that pass the epipolar check
         val e = Calib3d.findEssentialMat(a0, b0, km, Calib3d.RANSAC, 0.999, 1.0, 1000)
-        if (e.empty()) return false
+        if (e.empty()) return null
         val ed = matToArray(e, 3, 3)
         val rRel = Mat()
         val tRel = Mat()
         val mask0 = Mat()
         Calib3d.recoverPose(e, a0, b0, km, rRel, tRel, mask0)
-        if (mask0.rows() != p0.count) return false
+        if (mask0.rows() != p0.count) return null
         // Keep only the inliers of the initial pair: in front of both cameras and within about a pixel of the epipolar line
         val keepA = ArrayList<Double>(); val keepB = ArrayList<Double>()
         for (i in 0 until p0.count) {
@@ -82,7 +113,7 @@ internal object ScanReconstruct {
                 keepB.add(b.x); keepB.add(b.y)
             }
         }
-        if (keepA.size / 2 < MIN_INLIERS) return false
+        if (keepA.size / 2 < MIN_INLIERS) return null
         links[first] = Link(p0.a, p0.b, keepA.toDoubleArray(), keepB.toDoubleArray())
 
         val rot = arrayOfNulls<DoubleArray>(n)
@@ -120,10 +151,28 @@ internal object ScanReconstruct {
         }
         val pts = JSONArray()
         for (p in points3d) pts.put(JSONArray(p.toList()))
-        File(dir, OUTPUT).writeText(
-            JSONObject().put("focal", f).put("cameras", cameras).put("points", pts).put("observations", observations).toString()
-        )
-        return cameras.length() >= 2
+
+        // Reprojection error: how far each recorded point lands from where it was seen, in pixels
+        var sum = 0.0
+        var count = 0
+        for (o in 0 until observations.length()) {
+            val ob = observations.getJSONArray(o)
+            val id = ob.getInt(0)
+            val c = ob.getInt(1)
+            val r = rot[c] ?: continue
+            val t = tr[c] ?: continue
+            val x = points3d[id]
+            val zc = r[6] * x[0] + r[7] * x[1] + r[8] * x[2] + t[2]
+            if (zc <= 1e-9) { sum += 1e4; count++; continue }
+            val xc = r[0] * x[0] + r[1] * x[1] + r[2] * x[2] + t[0]
+            val yc = r[3] * x[0] + r[4] * x[1] + r[5] * x[2] + t[1]
+            val u = f * xc / zc + w / 2.0
+            val v = f * yc / zc + h / 2.0
+            sum += hypot(u - ob.getDouble(2), v - ob.getDouble(3))
+            count++
+        }
+        val error = if (count > 0) sum / count else Double.MAX_VALUE
+        return Solution(f, error, cameras, pts, observations, cameras.length())
     }
 
     /** Places photo [c] with PnP from the points it shares with the placed photo [x]. */
