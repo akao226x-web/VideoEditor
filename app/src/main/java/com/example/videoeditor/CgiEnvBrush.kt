@@ -4,7 +4,7 @@ import kotlin.math.sqrt
 import kotlin.random.Random
 
 /** What the environment brush adds on each touch: fog, a light, grass, or clay: a soft mass with any shape. */
-internal enum class CgiEnvMode { FOG, LIGHT, GRASS, GLUED }
+internal enum class CgiEnvMode { FOG, LIGHT, GRASS, GLUED, WATER }
 
 /**
  * One brush stroke. Every copy it makes goes into a new folder, so the stroke is one object: selecting any
@@ -30,7 +30,7 @@ internal class CgiEnvStroke private constructor(
             CgiEnvMode.FOG -> 2f
             CgiEnvMode.LIGHT -> 3f
             CgiEnvMode.GRASS -> 1.2f
-            CgiEnvMode.GLUED -> 1f
+            CgiEnvMode.GLUED, CgiEnvMode.WATER -> 1f
         }
         return (size * k).coerceAtLeast(0.05f)
     }
@@ -79,7 +79,7 @@ internal class CgiEnvStroke private constructor(
                 CgiPose(p, CgiScatter.orient(n, yaw), CgiVec(k, k, k))
             )
             // While the finger moves, the clay shows as balls of the brush's radius; the mass replaces them at the end
-            CgiEnvMode.GLUED -> {
+            CgiEnvMode.GLUED, CgiEnvMode.WATER -> {
                 clay.add(p)
                 CgiObj(
                     s.nextId++, name, CgiKind.SPHERE, CgiEdit.defaultMaterial(CgiKind.SPHERE),
@@ -96,14 +96,19 @@ internal class CgiEnvStroke private constructor(
      * folder are removed. The other modes keep their folder.
      */
     fun finish(): Int {
-        if (mode != CgiEnvMode.GLUED) return group.id
+        if (mode != CgiEnvMode.GLUED && mode != CgiEnvMode.WATER) return group.id
         val mesh = CgiClay.mesh(clay, size) ?: return group.id
         s.objects.removeAll { it.id == group.id || it.parent == group.id }
-        val count = s.objects.count { it.name.startsWith("خمیر") } + 1
+        // Water is clay that is see-through and purple, and it keeps its solid shape until gravity is switched on
+        val water = mode == CgiEnvMode.WATER
+        val label = if (water) "آب" else "خمیر"
+        val count = s.objects.count { it.name.startsWith(label) } + 1
         val o = CgiObj(
-            s.nextId++, "خمیر $count", CgiKind.CUBE, CgiEdit.defaultMaterial(CgiKind.CUBE),
+            s.nextId++, "$label $count", CgiKind.CUBE,
+            if (water) CgiMaterial(0xFF8E5CFF.toInt(), gloss = 0.8f) else CgiEdit.defaultMaterial(CgiKind.CUBE),
             CgiPose(CgiVec.ZERO, CgiVec.ZERO, CgiVec.ONE)
         )
+        if (water) o.opacity = 0.6f
         o.custom = mesh
         s.objects.add(o)
         return o.id

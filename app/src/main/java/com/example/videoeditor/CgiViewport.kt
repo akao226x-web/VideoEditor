@@ -521,7 +521,7 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
             host.tool == CgiTool.ENVIRONMENT -> {
                 host.snapshot()
                 env = CgiEnvStroke.start(
-                    host.scene, CgiEnvMode.values()[host.envMode.coerceIn(0, 3)], host.envKind, host.envSize, host.envLabel()
+                    host.scene, CgiEnvMode.values()[host.envMode.coerceIn(0, CgiEnvMode.values().size - 1)], host.envKind, host.envSize, host.envLabel()
                 )
                 drag = Drag.ENVIRON
                 envTouch(x, y, c)

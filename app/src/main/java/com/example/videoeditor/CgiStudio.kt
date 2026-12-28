@@ -300,7 +300,8 @@ class CgiActivity : AppCompatActivity() {
         0 -> "مه"
         1 -> "نور"
         2 -> "علف"
-        else -> "خمیر"
+        3 -> "خمیر"
+        else -> "آب"
     }
 
     internal fun select(id: Int) {

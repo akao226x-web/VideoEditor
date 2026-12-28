@@ -60,7 +60,8 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
                 kindIcon(CgiKind.SMOKE) to "مه",
                 kindIcon(CgiKind.LIGHT) to "نور",
                 kindIcon(CgiKind.GRASS) to "علف",
-                R.drawable.ic_cgi_cube to "خمیر"
+                R.drawable.ic_cgi_cube to "خمیر",
+                R.drawable.ic_cgi_water to "آب"
             )
             add(actionRow(*modes.mapIndexed { i, (res, name) ->
                 iconButton(res, name, 44) { envMode = i; renderPanel() }.apply {
