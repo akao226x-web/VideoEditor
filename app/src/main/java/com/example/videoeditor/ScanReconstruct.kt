@@ -12,7 +12,9 @@ import org.opencv.core.MatOfPoint3f
 import org.opencv.core.Point
 import org.opencv.core.Point3
 import java.io.File
+import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.sqrt
 
 /**
  * Stage 3 of the 3D scan: where each photo was taken, and where the matched points are in space.
@@ -38,7 +40,7 @@ internal object ScanReconstruct {
         val h = frames.getJSONObject(0).getInt("height")
         val f = 1.2 * max(w, h)
         val k = doubleArrayOf(f, 0.0, w / 2.0, 0.0, f, h / 2.0, 0.0, 0.0, 1.0)
-        val km = Mat(3, 3, CvType.CV_64F).apply { put(0, 0, k) }
+        val km = Mat(3, 3, CvType.CV_64F).apply { put(0, 0, *k) }
 
         val links = ArrayList<Link>()
         val all = json.getJSONArray("pairs")
@@ -60,18 +62,24 @@ internal object ScanReconstruct {
         val p0 = links[first]
         val a0 = MatOfPoint2f(*points(p0.pa))
         val b0 = MatOfPoint2f(*points(p0.pb))
-        val mask0 = Mat()
-        val e = Calib3d.findEssentialMat(a0, b0, km, Calib3d.RANSAC, 0.999, 1.0, mask0)
-        if (e.empty() || mask0.rows() != p0.count) return false
+        // Essential matrix from the points (RANSAC); the inliers are the points that pass the epipolar check
+        val e = Calib3d.findEssentialMat(a0, b0, km, Calib3d.RANSAC, 0.999, 1.0, 1000)
+        if (e.empty()) return false
+        val ed = matToArray(e, 3, 3)
         val rRel = Mat()
         val tRel = Mat()
+        val mask0 = Mat()
         Calib3d.recoverPose(e, a0, b0, km, rRel, tRel, mask0)
-        // Keep only the inliers of the initial pair
+        if (mask0.rows() != p0.count) return false
+        // Keep only the inliers of the initial pair: in front of both cameras and within about a pixel of the epipolar line
         val keepA = ArrayList<Double>(); val keepB = ArrayList<Double>()
         for (i in 0 until p0.count) {
-            if ((mask0.get(i, 0)?.get(0) ?: 0.0) != 0.0) {
-                keepA.add(p0.pa[i * 2]); keepA.add(p0.pa[i * 2 + 1])
-                keepB.add(p0.pb[i * 2]); keepB.add(p0.pb[i * 2 + 1])
+            val a = Point(p0.pa[i * 2], p0.pa[i * 2 + 1])
+            val b = Point(p0.pb[i * 2], p0.pb[i * 2 + 1])
+            val inFront = (mask0.get(i, 0)?.get(0) ?: 0.0) != 0.0
+            if (inFront && sampson(ed, w / 2.0, h / 2.0, f, a, b) < 1.0 / f) {
+                keepA.add(a.x); keepA.add(a.y)
+                keepB.add(b.x); keepB.add(b.y)
             }
         }
         if (keepA.size / 2 < MIN_INLIERS) return false
@@ -191,6 +199,19 @@ internal object ScanReconstruct {
         }
     }
 
+    /** Distance of a match from the epipolar constraint (Sampson error), in normalised image units. */
+    private fun sampson(e: DoubleArray, cx: Double, cy: Double, f: Double, a: Point, b: Point): Double {
+        val x1 = (a.x - cx) / f
+        val y1 = (a.y - cy) / f
+        val x2 = (b.x - cx) / f
+        val y2 = (b.y - cy) / f
+        val ex1 = doubleArrayOf(e[0] * x1 + e[1] * y1 + e[2], e[3] * x1 + e[4] * y1 + e[5], e[6] * x1 + e[7] * y1 + e[8])
+        val etx2 = doubleArrayOf(e[0] * x2 + e[3] * y2 + e[6], e[1] * x2 + e[4] * y2 + e[7])
+        val num = x2 * ex1[0] + y2 * ex1[1] + ex1[2]
+        val den = sqrt(ex1[0] * ex1[0] + ex1[1] * ex1[1] + etx2[0] * etx2[0] + etx2[1] * etx2[1])
+        return if (den > 1e-12) abs(num) / den else Double.MAX_VALUE
+    }
+
     private fun inFront(r: DoubleArray, t: DoubleArray, x: DoubleArray): Boolean =
         r[6] * x[0] + r[7] * x[1] + r[8] * x[2] + t[2] > 0.0
 
@@ -202,7 +223,7 @@ internal object ScanReconstruct {
             for (m in 0..2) s += k[i * 3 + m] * (if (j < 3) r[m * 3 + j] else t[m])
             p[i * 4 + j] = s
         }
-        return Mat(3, 4, CvType.CV_64F).apply { put(0, 0, p) }
+        return Mat(3, 4, CvType.CV_64F).apply { put(0, 0, *p) }
     }
 
     private fun triangulate(p1: Mat, p2: Mat, a: List<Point>, b: List<Point>): List<DoubleArray> {
