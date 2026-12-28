@@ -98,13 +98,16 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
                 add(text("هنوز کلیدی نیست", 11.5f, CgiTheme.DIM))
             }
             val here = keys.firstOrNull { it.frame == frameNo }
-            if (here != null) {
+            // Always shown: the ease of the key here, or of the last key before this frame
+            val easeKey = here ?: keys.lastOrNull { it.frame < frameNo }
+            run {
                 val eases = listOf(CgiEase.SMOOTH, CgiEase.LINEAR, CgiEase.HOLD, CgiEase.IN, CgiEase.OUT)
                 gap(sectionHead(R.drawable.ic_cgi_path, "نوع حرکت"))
-                gap(segmented(listOf("نرم", "خطی", "ثابت", "ورودی", "خروجی"), eases.indexOf(here.ease)) { i ->
+                gap(segmented(listOf("نرم", "خطی", "ثابت", "ورودی", "خروجی"), eases.indexOf(easeKey?.ease ?: CgiEase.SMOOTH)) { i ->
+                    val at = easeKey?.frame ?: return@segmented
                     once {
-                        if (selId == -2) scene.camKeys = CgiEdit.setEase(scene.camKeys, frameNo, eases[i])
-                        else selected()?.let { it.keys = CgiEdit.setEase(it.keys, frameNo, eases[i]) }
+                        if (selId == -2) scene.camKeys = CgiEdit.setEase(scene.camKeys, at, eases[i])
+                        else selected()?.let { it.keys = CgiEdit.setEase(it.keys, at, eases[i]) }
                     }
                 })
             }
@@ -258,7 +261,7 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
             live("اندازه قلم", 0.1f, 1f, brushSize) { v -> brushSize = v }
             live("قدرت", 0.05f, 1f, brushStrength) { v -> brushStrength = v }
             // Cuts the painted part out as its own object, so it can be moved and kept apart
-            if (o != null && o.custom == null && o.kind.editable && o.edits?.paint != null) {
+            if (o != null && o.custom == null && o.kind.editable) {
                 gap(iconButton(R.drawable.ic_cut, "جدا کردن نقاشی به جسم جدا", 44) {
                     if (scene.lockedDeep(o)) {
                         lockedNotice()

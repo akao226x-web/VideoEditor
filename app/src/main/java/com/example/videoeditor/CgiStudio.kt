@@ -706,7 +706,6 @@ class CgiActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(4), dp(2), dp(6), dp(2))
         }
-        fun spacer(r: LinearLayout) = r.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         fun gap() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)).apply { marginStart = dp(6) }
 
         val back = iconButton(R.drawable.ic_chevron, "برگشت", small) { finish() }
@@ -740,7 +739,7 @@ class CgiActivity : AppCompatActivity() {
 
         val one = row()
         one.addView(brand)
-        spacer(one)
+        one.addView(barDivider(), LinearLayout.LayoutParams(dp(1), dp(22)).apply { marginStart = dp(10) })
         one.addView(undoBtn, gap())
         one.addView(pauseBtn, gap())
         one.addView(playBtn, gap())
@@ -750,7 +749,6 @@ class CgiActivity : AppCompatActivity() {
         one.addView(add, gap())
         one.addView(layersBtn, gap())
         one.addView(settings, gap())
-        spacer(one)
         one.addView(barDivider(), LinearLayout.LayoutParams(dp(1), dp(22)).apply { marginStart = dp(10) })
         one.addView(project, gap())
         one.addView(save, gap())
@@ -778,7 +776,10 @@ class CgiActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(3), dp(4), dp(3), dp(4))
         }
-        val tools = listOf(CgiTool.SELECT, CgiTool.MOVE, CgiTool.ROTATE, CgiTool.SCALE, CgiTool.CAMERA, CgiTool.PAINT)
+        val tools = listOf(
+            CgiTool.SELECT, CgiTool.MOVE, CgiTool.ROTATE, CgiTool.SCALE, CgiTool.CAMERA, CgiTool.PAINT,
+            CgiTool.SCULPT, CgiTool.MATERIAL, CgiTool.LIGHT, CgiTool.EFFECTS
+        )
         for (t in tools) {
             val b = CgiToolButton(this, t.icon, t.label, false, railWidth() - 14, if (short) 40 else 50) { pickTool(t) }
             railButtons[t] = b
@@ -874,22 +875,17 @@ class CgiActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(6), dp(2), dp(6), dp(2))
         }
-        // Frame rate and length, keys, the bar actions, then time, zoom, loop, sound and the height
-        for (t in listOf(CgiTool.EFFECTS, CgiTool.MATERIAL, CgiTool.LIGHT, CgiTool.SCULPT)) {
-            val b = CgiToolButton(this, t.icon, t.label, false, 40, 36) { pickTool(t) }
-            railButtons[t] = b
-            head.addView(b, gap(head))
-        }
-        head.addView(barDivider(), LinearLayout.LayoutParams(dp(1), dp(22)).apply { marginStart = dp(8) })
+        // Frame rate and length, keys, then time, zoom, loop, sound and the height. All kept together
         fpsBox = FrameLayout(this)
         head.addView(fpsBox, gap(head))
         fillTimeChoices()
+        head.addView(barDivider(), LinearLayout.LayoutParams(dp(1), dp(22)).apply { marginStart = dp(8) })
         keyBtn = iconButton(R.drawable.ic_key, "افزودن یا حذف کلید", 36) { toggleKey() }
         head.addView(keyBtn, gap(keyBtn))
         head.addView(iconButton(R.drawable.ic_key_prev, "کلید قبلی", 36) { jumpKey(-1) }, gap(keyBtn))
         head.addView(iconButton(R.drawable.ic_key_next, "کلید بعدی", 36) { jumpKey(1) }, gap(keyBtn))
         timeLabel = text("", 11.5f, Color.WHITE).apply { setPadding(dp(8), 0, dp(8), 0) }
-        head.addView(timeLabel, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(timeLabel, gap(keyBtn))
         head.addView(iconButton(R.drawable.ic_zoom_out, "کوچک‌نمایی", 36) { timeline.zoomTo(timeline.zoom - 1f) }, gap(keyBtn))
         head.addView(iconButton(R.drawable.ic_zoom_in, "بزرگ‌نمایی", 36) { timeline.zoomTo(timeline.zoom + 1f) }, gap(keyBtn))
         loopBtn = iconButton(R.drawable.ic_cgi_loop, "تکرار", 36) {
