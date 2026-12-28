@@ -97,7 +97,7 @@ internal class CgiEnvStroke private constructor(
      */
     fun finish(): Int {
         if (mode != CgiEnvMode.GLUED && mode != CgiEnvMode.WATER) return group.id
-        val mesh = CgiClay.mesh(clay, size) ?: return group.id
+        val mesh = CgiClay.mesh(clay, size, floor = 0f) ?: return group.id
         s.objects.removeAll { it.id == group.id || it.parent == group.id }
         // Water is clay that is see-through and purple, and it keeps its solid shape until gravity is switched on
         val water = mode == CgiEnvMode.WATER

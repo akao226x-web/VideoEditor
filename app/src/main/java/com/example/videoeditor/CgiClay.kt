@@ -25,7 +25,7 @@ internal object CgiClay {
     private val EDGE_B = intArrayOf(1, 3, 5, 7, 2, 3, 6, 7, 4, 5, 6, 7)
 
     /** The surface of the clay drawn along [path] with [radius], in local coordinates. Null when the path is empty. */
-    fun mesh(path: List<CgiVec>, radius: Float): CgiMesh? {
+    fun mesh(path: List<CgiVec>, radius: Float, floor: Float? = null): CgiMesh? {
         if (path.isEmpty()) return null
         val r = max(radius, 0.01f)
         var lo = path[0]
@@ -136,7 +136,10 @@ internal object CgiClay {
         }
         if (tri.size == 0) return null
         val triCount = tri.size / 3
-        return CgiMesh(pos.toArray(), tri.toArray(), IntArray(triCount), BooleanArray(triCount) { true }, false)
+        val points = pos.toArray()
+        // Clay that would go under the floor is cut flat on it, so it sits on the ground
+        if (floor != null) for (i in 1 until points.size step 3) if (points[i] < floor) points[i] = floor
+        return CgiMesh(points, tri.toArray(), IntArray(triCount), BooleanArray(triCount) { true }, false)
     }
 
     /** A list of whole numbers that grows as it is filled. */

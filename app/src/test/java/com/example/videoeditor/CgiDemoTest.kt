@@ -12,4 +12,14 @@ class CgiDemoTest {
         }
         assertTrue(CgiDemo.space().objects.count { it.kind == CgiKind.GRASS } > 100)
     }
+
+    @Test
+    fun fireIsOneFolderWithFlames() {
+        val s = CgiScene()
+        val folder = CgiEdit.addFire(s, "آتش 1", 0f, 0f)
+        assertTrue(folder.kind == CgiKind.GROUP)
+        val pieces = s.objects.filter { it.parent == folder.id }
+        assertTrue(pieces.size == 4)
+        assertTrue(pieces.any { it.keys.size > 2 })
+    }
 }

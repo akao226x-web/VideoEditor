@@ -291,6 +291,33 @@ internal object CgiEdit {
         return piece
     }
 
+    /** A fire: flickering flames, a glow at the base and smoke above. The pieces are one folder. */
+    fun addFire(s: CgiScene, name: String, x: Float, z: Float): CgiObj {
+        val folder = CgiObj(s.nextId++, name, CgiKind.GROUP, defaultMaterial(CgiKind.GROUP), CgiPose(CgiVec(x, 0f, z), CgiVec.ZERO, CgiVec.ONE))
+        s.objects.add(folder)
+        // flicker > 0 makes the piece pulse; the keys repeat every 120 frames and sway at different speeds
+        fun piece(kind: CgiKind, label: String, at: CgiVec, size: CgiVec, material: CgiMaterial, flicker: Float): CgiObj {
+            val keys = if (flicker <= 0f) emptyList() else (0..120 step 6).map { f ->
+                val a = kotlin.math.sin(f * 0.9f)
+                val b = kotlin.math.sin(f * 0.6f + 1f)
+                CgiKey(f, CgiPose(at, CgiVec.ZERO, CgiVec(size.x * (1f + flicker * a), size.y * (1f + flicker * b), size.z * (1f + flicker * a))), CgiEase.LINEAR)
+            }
+            val o = CgiObj(s.nextId++, label, kind, material, CgiPose(at, CgiVec.ZERO, size), keys)
+            o.parent = folder.id
+            s.objects.add(o)
+            return o
+        }
+        piece(CgiKind.CONE, "شعله بیرونی", CgiVec(0f, 0.5f, 0f), CgiVec(0.5f, 1f, 0.5f),
+            CgiMaterial(0xFFFF3B5C.toInt(), gloss = 0f, glow = 0.9f, emit = 0.6f), 0.12f)
+        piece(CgiKind.CONE, "شعله درونی", CgiVec(0f, 0.4f, 0f), CgiVec(0.26f, 0.7f, 0.26f),
+            CgiMaterial(0xFFFFF0F5.toInt(), gloss = 0f, glow = 1f, emit = 0.9f), 0.18f)
+        piece(CgiKind.SPHERE, "نور پایه", CgiVec(0f, 0.05f, 0f), CgiVec(0.5f, 0.12f, 0.5f),
+            CgiMaterial(0xFFFF3B5C.toInt(), gloss = 0f, glow = 0.8f, emit = 0.4f), 0f)
+        piece(CgiKind.SMOKE, "دود آتش", CgiVec(0f, 1.5f, 0f), CgiVec(1.2f, 1.2f, 1.2f),
+            CgiMaterial(0xFF7E7494.toInt()), 0f).opacity = 0.35f
+        return folder
+    }
+
     fun add(s: CgiScene, kind: CgiKind, name: String, x: Float, z: Float): CgiObj {
         if (kind.lamp) {
             // The sun starts high and to the side; a point light starts at the given place, a little above the ground

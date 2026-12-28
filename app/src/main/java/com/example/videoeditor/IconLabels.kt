@@ -19,6 +19,8 @@ object IconLabels {
         "انصراف" to R.drawable.ic_close,
         "جاذبه" to R.drawable.ic_cgi_gravity,
         "تکسچر های آماده" to R.drawable.ic_cgi_textures,
+        "رنگ با قلم" to R.drawable.ic_cgi_paint,
+        "آتش" to R.drawable.ic_cgi_fire,
         "لغو" to R.drawable.ic_close,
         "بستن" to R.drawable.ic_close,
         "بستن ✕" to R.drawable.ic_close,

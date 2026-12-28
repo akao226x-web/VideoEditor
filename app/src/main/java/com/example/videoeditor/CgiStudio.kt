@@ -329,6 +329,15 @@ class CgiActivity : AppCompatActivity() {
         if (tool == CgiTool.SCULPT || tool == CgiTool.PAINT) renderPanel()
     }
 
+    /** Adds a fire at the place the camera looks at, and selects its folder. */
+    internal fun addFire() {
+        snapshot()
+        val n = scene.objects.count { it.kind == CgiKind.GROUP && it.name.startsWith("آتش") } + 1
+        val pose = viewport.cameraPose()
+        val folder = CgiEdit.addFire(scene, "آتش $n", pose.rot.x, pose.rot.z)
+        select(folder.id)
+    }
+
     internal fun kindName(k: CgiKind): String = when (k) {
         CgiKind.CUBE -> "مکعب"
         CgiKind.SPHERE -> "کره"
@@ -412,6 +421,16 @@ class CgiActivity : AppCompatActivity() {
                     )
                 }
                 for (i in row.size until 4) line.addView(View(this), LinearLayout.LayoutParams(0, 0, 1f))
+                grid.addView(line)
+            }
+            // The fire is an item of its own in the objects category
+            if (categories[category].first == "اشیاء" && (q.isEmpty() || "آتش".contains(q))) {
+                val line = LinearLayout(this)
+                line.addView(
+                    kindTile(R.drawable.ic_cgi_fire, "آتش") { dialog?.dismiss(); addFire() },
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) }
+                )
+                for (i in 1 until 4) line.addView(View(this), LinearLayout.LayoutParams(0, 0, 1f))
                 grid.addView(line)
             }
         }

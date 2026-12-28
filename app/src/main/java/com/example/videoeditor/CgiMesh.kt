@@ -196,10 +196,19 @@ internal object CgiMeshes {
         return get(kind, false).subdivided().also { cache[slot] = it }
     }
 
+    /** Trunks and branches are brown. */
+    private val BARK = 0xFF6B4A2E.toInt()
+
     fun partColor(kind: CgiKind, part: Int, base: Int): Int = when (kind) {
         CgiKind.TREE -> when (part) {
-            1 -> 0xFF3B2438.toInt()
+            1 -> BARK
             2 -> mix(base, -1, 0.4f)
+            else -> base
+        }
+        CgiKind.PINE, CgiKind.ROUND_TREE -> when (part) {
+            1 -> BARK
+            // Leaves turned away from the light are a little darker
+            2 -> mix(base, 0xFF000000.toInt(), 0.35f)
             else -> base
         }
         CgiKind.TORII -> when (part) {
@@ -352,9 +361,10 @@ internal object CgiMeshes {
             }
             CgiKind.ROUND_TREE -> {
                 b.tube(listOf(CgiVec(0f, -H, 0f), CgiVec(0f, -0.1f, 0f), CgiVec(0f, 0.15f, 0f)), listOf(0.07f, 0.05f, 0.04f), if (low) 5 else 8, 1)
-                blob(b, CgiVec(0f, 0.35f, 0f), 0.36f, low)
-                blob(b, CgiVec(0.22f, 0.22f, 0.05f), 0.22f, low)
-                blob(b, CgiVec(-0.2f, 0.25f, -0.08f), 0.2f, low)
+                val r = java.util.Random(13L)
+                leaves(b, CgiVec(0f, 0.35f, 0f), 0.3f, if (low) 26 else 110, r)
+                leaves(b, CgiVec(0.22f, 0.22f, 0.05f), 0.2f, if (low) 14 else 60, r)
+                leaves(b, CgiVec(-0.2f, 0.25f, -0.08f), 0.18f, if (low) 12 else 50, r)
             }
             CgiKind.SMOKE, CgiKind.GROUP, CgiKind.SUN, CgiKind.LIGHT -> {}
         }
@@ -388,6 +398,33 @@ internal object CgiMeshes {
     }
 
     /** A soft lump of foliage, added to the mesh being built. */
+    /** Leaves: pointed leaf shapes spread over a ball around [c], each turned at random. A third are darker. */
+    private fun leaves(b: MeshBuilder, c: CgiVec, radius: Float, count: Int, r: java.util.Random) {
+        fun rnd(a: Float) = (r.nextFloat() * 2f - 1f) * a
+        repeat(count) {
+            var d: CgiVec
+            do {
+                d = CgiVec(rnd(1f), rnd(1f), rnd(1f))
+            } while (d.dot(d) > 1f || d.dot(d) < 0.09f)
+            val dir = d.norm()
+            val axis = CgiVec(rnd(1f), rnd(1f), rnd(1f))
+            val across = axis.cross(dir)
+            if (axis.dot(axis) < 1e-4f || across.dot(across) < 1e-6f) return@repeat
+            val u = axis.norm()
+            val w = across.norm()
+            val p = c + dir * radius
+            val len = 0.075f
+            val wide = 0.032f
+            val tip = p + u * len
+            val stem = p - u * (len * 0.5f)
+            val sideA = p + w * wide + u * (len * 0.15f)
+            val sideB = p - w * wide + u * (len * 0.15f)
+            val part = if (r.nextFloat() < 0.35f) 2 else 0
+            b.tri(tip, sideA, stem, part)
+            b.tri(tip, stem, sideB, part)
+        }
+    }
+
     private fun blob(b: MeshBuilder, c: CgiVec, r: Float, low: Boolean) {
         icosphere(b, if (low) 1 else 2, smooth = true) { d ->
             val wobble = 1f + 0.12f * sin(5f * d.x + 3f * d.y + 2f * d.z)
@@ -466,19 +503,7 @@ internal object CgiMeshes {
         val clusters = ArrayList<CgiVec>()
         clusters.addAll(tips)
         for (i in 0 until 8) clusters.add(CgiVec(rnd(0.34f), 0.24f + rnd(0.16f), rnd(0.24f)))
-        val petals = if (low) 14 else 46
-        val size = if (low) 0.075f else 0.045f
-        for ((ci, c) in clusters.withIndex()) for (k in 0 until petals) {
-            var d: CgiVec
-            do {
-                d = CgiVec(rnd(1f), rnd(1f), rnd(1f))
-            } while (d.dot(d) > 1f)
-            val p = c + CgiVec(d.x * 0.15f, d.y * 0.10f, d.z * 0.15f)
-            val u = CgiVec(rnd(1f), rnd(1f), rnd(1f)).norm()
-            val w = u.cross(CgiVec(rnd(1f), rnd(1f), rnd(1f))).norm()
-            val part = if ((ci + k) % 4 == 0) 2 else 0
-            b.tri(p + u * size, p - u * (size * 0.5f) + w * (size * 0.8f), p - u * (size * 0.5f) - w * (size * 0.8f), part)
-        }
+        for (c in clusters) leaves(b, c, 0.12f, if (low) 14 else 46, r)
         return b.build(true)
     }
 

@@ -348,6 +348,11 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
         CgiPanel.MATERIAL -> {
             if (o == null || !(o.kind.hasMesh || o.kind == CgiKind.LIGHT)) return
             add(sectionHead(R.drawable.ic_palette, "رنگ"))
+            // Paint with the brush, starting from this colour
+            add(actionRow(iconButton(R.drawable.ic_cgi_paint, "رنگ با قلم", 40) {
+                paintColor = o.material.color
+                pickTool(CgiTool.PAINT)
+            }))
             add(colorBlock(o.material.color) { c ->
                 once {
                     o.material = o.material.copy(color = c)
