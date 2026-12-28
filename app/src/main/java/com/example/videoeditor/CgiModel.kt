@@ -87,7 +87,9 @@ internal data class CgiKey(val frame: Int, val pose: CgiPose, val ease: CgiEase 
 /** What an object is. [editable] shapes can be sculpted and painted. */
 internal enum class CgiKind(val editable: Boolean = false) {
     CUBE(true), SPHERE(true), PYRAMID(true), PLANE(true), CYLINDER(true), CONE(true), TORUS(true),
-    ROCK(true), MOON(true), WATER(true), TREE(true), TORII(true), LANTERN(true), GRASS, WATERFALL, BUSH(true), PINE(true), ROUND_TREE(true), PEBBLE(true), SLAB(true), SMOKE, GROUP, SUN, LIGHT;
+    ROCK(true), MOON(true), WATER(true), TREE(true), TORII(true), LANTERN(true), GRASS, WATERFALL, BUSH(true), PINE(true), ROUND_TREE(true), PEBBLE(true), SLAB(true),
+    DEAD_TREE(true), STUMP(true), LOG(true), REEDS(true), MUSHROOM(true),
+    SMOKE, GROUP, SUN, LIGHT;
 
     val hasMesh: Boolean get() = this != SMOKE && this != GROUP && !lamp
 

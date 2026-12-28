@@ -360,6 +360,11 @@ class CgiActivity : AppCompatActivity() {
         CgiKind.BUSH -> "بوته"
         CgiKind.PINE -> "کاج"
         CgiKind.ROUND_TREE -> "درخت گرد"
+        CgiKind.DEAD_TREE -> "درخت خشک"
+        CgiKind.STUMP -> "کنده"
+        CgiKind.LOG -> "تنه افتاده"
+        CgiKind.REEDS -> "نی"
+        CgiKind.MUSHROOM -> "قارچ"
         CgiKind.GROUP -> "پوشه"
         CgiKind.SUN -> "خورشید"
         CgiKind.LIGHT -> "نور نقطه‌ای"
@@ -384,6 +389,11 @@ class CgiActivity : AppCompatActivity() {
         CgiKind.PEBBLE, CgiKind.SLAB -> R.drawable.ic_cgi_rock
         CgiKind.WATERFALL -> R.drawable.ic_cgi_water
         CgiKind.BUSH, CgiKind.PINE, CgiKind.ROUND_TREE -> R.drawable.ic_cgi_tree
+        CgiKind.DEAD_TREE -> R.drawable.ic_cgi_dead_tree
+        CgiKind.STUMP -> R.drawable.ic_cgi_stump
+        CgiKind.LOG -> R.drawable.ic_cgi_log
+        CgiKind.REEDS -> R.drawable.ic_cgi_reeds
+        CgiKind.MUSHROOM -> R.drawable.ic_cgi_mushroom
         CgiKind.GROUP -> R.drawable.ic_import
         CgiKind.SUN -> R.drawable.ic_cgi_sun
         CgiKind.LIGHT -> R.drawable.ic_cgi_light
@@ -394,7 +404,10 @@ class CgiActivity : AppCompatActivity() {
         val all = CgiKind.values().filter { it != CgiKind.SUN || scene.sun() == null }
         val categories = listOf(
             "همه" to all,
-            "گیاهی" to listOf(CgiKind.GRASS, CgiKind.BUSH, CgiKind.PINE, CgiKind.ROUND_TREE, CgiKind.TREE),
+            "گیاهی" to listOf(
+                CgiKind.GRASS, CgiKind.BUSH, CgiKind.PINE, CgiKind.ROUND_TREE, CgiKind.TREE,
+                CgiKind.DEAD_TREE, CgiKind.STUMP, CgiKind.LOG, CgiKind.REEDS, CgiKind.MUSHROOM
+            ),
             "اشیاء" to listOf(
                 CgiKind.CUBE, CgiKind.SPHERE, CgiKind.PYRAMID, CgiKind.CYLINDER, CgiKind.CONE,
                 CgiKind.TORUS, CgiKind.TORII, CgiKind.LANTERN, CgiKind.PLANE, CgiKind.GROUP
@@ -510,7 +523,8 @@ class CgiActivity : AppCompatActivity() {
         CgiKind.LANTERN to "lamp چراغ فانوس", CgiKind.SMOKE to "fog مه ابر",
         CgiKind.GRASS to "fur موی hair blade", CgiKind.PEBBLE to "stone pebble سنگریزه",
         CgiKind.SLAB to "stone slab rock", CgiKind.WATERFALL to "fall آب",
-        CgiKind.BUSH to "shrub plant گیاه", CgiKind.PINE to "fir کاج tree",
+        CgiKind.BUSH to "shrub plant گیاه", CgiKind.DEAD_TREE to "dead bare خشک", CgiKind.STUMP to "stump کنده",
+        CgiKind.LOG to "log trunk تنه", CgiKind.REEDS to "reed cattail نی", CgiKind.MUSHROOM to "mushroom قارچ", CgiKind.PINE to "fir کاج tree",
         CgiKind.ROUND_TREE to "oak tree درخت", CgiKind.GROUP to "folder پوشه",
         CgiKind.SUN to "light نور", CgiKind.LIGHT to "lamp point نور نقطه‌ای"
     )

@@ -200,6 +200,17 @@ internal object CgiMeshes {
     private val BARK = 0xFF6B4A2E.toInt()
 
     fun partColor(kind: CgiKind, part: Int, base: Int): Int = when (kind) {
+        CgiKind.DEAD_TREE -> when (part) {
+            1 -> mix(base, 0xFF000000.toInt(), 0.25f)
+            else -> base
+        }
+        CgiKind.STUMP, CgiKind.LOG -> when (part) {
+            // The cut face shows the light rings of the wood
+            2 -> 0xFFD9B27A.toInt()
+            else -> base
+        }
+        CgiKind.REEDS -> if (part == 1) 0xFF7A4E2A.toInt() else base
+        CgiKind.MUSHROOM -> if (part == 1) 0xFFF2EDE4.toInt() else base
         CgiKind.TREE -> when (part) {
             1 -> BARK
             2 -> mix(base, -1, 0.4f)
@@ -366,6 +377,55 @@ internal object CgiMeshes {
                 leaves(b, CgiVec(0.22f, 0.22f, 0.05f), 0.2f, if (low) 14 else 60, r)
                 leaves(b, CgiVec(-0.2f, 0.25f, -0.08f), 0.18f, if (low) 12 else 50, r)
             }
+            CgiKind.DEAD_TREE -> {
+                // A trunk with bare branches, no leaves
+                b.tube(listOf(CgiVec(0f, -H, 0f), CgiVec(0.02f, -0.1f, 0f), CgiVec(-0.02f, 0.25f, 0f), CgiVec(0.02f, 0.45f, 0f)),
+                    listOf(0.07f, 0.055f, 0.035f, 0.02f), if (low) 5 else 7, 1)
+                val limbs = listOf(
+                    listOf(CgiVec(0f, 0.12f, 0f), CgiVec(-0.2f, 0.3f, 0.05f), CgiVec(-0.34f, 0.42f, 0.1f)),
+                    listOf(CgiVec(0f, 0.2f, 0f), CgiVec(0.22f, 0.36f, -0.04f), CgiVec(0.36f, 0.5f, -0.06f)),
+                    listOf(CgiVec(0f, 0.3f, 0f), CgiVec(-0.14f, 0.46f, -0.12f), CgiVec(-0.18f, 0.62f, -0.14f)),
+                    listOf(CgiVec(0f, 0.38f, 0f), CgiVec(0.12f, 0.56f, 0.08f), CgiVec(0.1f, 0.7f, 0.1f)),
+                    listOf(CgiVec(0f, -0.05f, 0f), CgiVec(0.2f, -0.14f, 0.14f), CgiVec(0.3f, -0.18f, 0.22f))
+                )
+                for (l in limbs) b.tube(l, listOf(0.03f, 0.02f, 0.008f), if (low) 3 else 5, 1)
+            }
+            CgiKind.STUMP -> {
+                // A short cut trunk with a flat top
+                val rim = 0.27f
+                b.tube(listOf(CgiVec(0f, -H, 0f), CgiVec(0f, -0.1f, 0f)), listOf(rim, rim), if (low) 8 else 12, 1)
+                disc(b, CgiVec(0f, -0.1f, 0f), CgiVec(1f, 0f, 0f), CgiVec(0f, 0f, 1f), rim, if (low) 8 else 12, 2)
+            }
+            CgiKind.LOG -> {
+                // A fallen trunk lying along the x axis, with cut ends
+                val rim = 0.14f
+                val sides = if (low) 6 else 10
+                b.tube(listOf(CgiVec(-0.42f, 0f, 0f), CgiVec(0f, 0f, 0f), CgiVec(0.42f, 0f, 0f)), listOf(rim, rim, rim), sides, 1)
+                disc(b, CgiVec(-0.42f, 0f, 0f), CgiVec(0f, 1f, 0f), CgiVec(0f, 0f, 1f), rim, sides, 2)
+                disc(b, CgiVec(0.42f, 0f, 0f), CgiVec(0f, 1f, 0f), CgiVec(0f, 0f, 1f), rim, sides, 2)
+            }
+            CgiKind.REEDS -> {
+                // A clump of thin stems, each with a brown head
+                val stems = listOf(
+                    floatArrayOf(-0.12f, 0f, 0.05f, 0.1f), floatArrayOf(0f, 0.1f, -0.08f, -0.05f),
+                    floatArrayOf(0.1f, -0.02f, 0.02f, 0.12f), floatArrayOf(0.14f, 0.12f, -0.1f, 0.2f), floatArrayOf(-0.04f, -0.12f, -0.02f, 0.04f)
+                )
+                for (s in stems) {
+                    val base = CgiVec(s[0], -H, s[1])
+                    val top = CgiVec(s[0] + s[2], 0.25f + s[3], s[1] + s[3] * 0.5f)
+                    val mid = base * 0.5f + top * 0.5f
+                    b.tube(listOf(base, mid, top), listOf(0.02f, 0.014f, 0.008f), if (low) 3 else 5, 0)
+                    b.tube(listOf(top + CgiVec(0f, -0.12f, 0f), top), listOf(0.034f, 0.034f), if (low) 4 else 6, 1)
+                }
+            }
+            CgiKind.MUSHROOM -> {
+                // A pale stem with a flat red cap
+                b.tube(listOf(CgiVec(0f, -H, 0f), CgiVec(0f, -0.04f, 0f)), listOf(0.07f, 0.06f), if (low) 5 else 8, 1)
+                icosphere(b, if (low) 1 else 2, smooth = false) { d ->
+                    val top = if (d.y > 0f) d.y * 0.22f else 0f
+                    Pair(CgiVec(d.x * 0.34f, top - 0.02f, d.z * 0.34f), 0)
+                }
+            }
             CgiKind.SMOKE, CgiKind.GROUP, CgiKind.SUN, CgiKind.LIGHT -> {}
         }
         return b.build(false)
@@ -422,6 +482,17 @@ internal object CgiMeshes {
             val part = if (r.nextFloat() < 0.35f) 2 else 0
             b.tri(tip, sideA, stem, part)
             b.tri(tip, stem, sideB, part)
+        }
+    }
+
+    /** A flat round face: a fan of triangles from [c] around the circle spanned by [ua] and [ub]. */
+    private fun disc(b: MeshBuilder, c: CgiVec, ua: CgiVec, ub: CgiVec, radius: Float, sides: Int, part: Int) {
+        for (i in 0 until sides) {
+            val a0 = 2f * PI.toFloat() * i / sides
+            val a1 = 2f * PI.toFloat() * (i + 1) / sides
+            val p0 = c + ua * (cos(a0) * radius) + ub * (sin(a0) * radius)
+            val p1 = c + ua * (cos(a1) * radius) + ub * (sin(a1) * radius)
+            b.tri(c, p0, p1, part)
         }
     }
 

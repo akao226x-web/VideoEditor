@@ -232,6 +232,10 @@ internal object CgiEdit {
         CgiKind.BUSH -> CgiMaterial(0xFF3E9A55.toInt(), gloss = 0.05f)
         CgiKind.PINE -> CgiMaterial(0xFF2F6B4A.toInt(), gloss = 0.05f)
         CgiKind.ROUND_TREE -> CgiMaterial(0xFF6BBE6E.toInt(), gloss = 0.05f, glow = 0.1f)
+        CgiKind.DEAD_TREE -> CgiMaterial(0xFF8A6642.toInt(), gloss = 0.03f)
+        CgiKind.STUMP, CgiKind.LOG -> CgiMaterial(0xFF8A5A36.toInt(), gloss = 0.03f)
+        CgiKind.REEDS -> CgiMaterial(0xFF8CB55A.toInt(), gloss = 0.05f)
+        CgiKind.MUSHROOM -> CgiMaterial(0xFFE0403F.toInt(), gloss = 0.1f)
         else -> CgiMaterial(0xFF8E5CFF.toInt())
     }
 
@@ -244,6 +248,7 @@ internal object CgiEdit {
         CgiKind.MOON -> CgiVec(1.8f, 1.8f, 1.8f)
         CgiKind.LANTERN -> CgiVec(1.5f, 1.5f, 1.5f)
         CgiKind.SMOKE -> CgiVec(4f, 4f, 4f)
+        CgiKind.DEAD_TREE, CgiKind.REEDS -> CgiVec(3f, 3f, 3f)
         else -> CgiVec.ONE
     }
 
