@@ -58,7 +58,7 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
                         LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(4) }
                     )
                 }
-                add(HorizontalScrollView(this@panelContent).apply {
+                add(android.widget.HorizontalScrollView(this@panelContent).apply {
                     isHorizontalScrollBarEnabled = false
                     addView(row)
                 })
