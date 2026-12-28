@@ -242,6 +242,7 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
         CgiPanel.SCULPT -> {
             val modes = CgiSculpt.values().toList()
             add(sectionHead(R.drawable.ic_cgi_sculpt, "قلم"))
+            gap(actionRow(iconButton(R.drawable.ic_cgi_paint, "نقاشی کردن", 44) { pickTool(CgiTool.PAINT) }))
             add(segmented(listOf("کشیدن", "فشردن", "صاف", "جابه‌جا"), modes.indexOf(brushMode)) { i -> brushMode = modes[i] })
             live("اندازه قلم", 0.1f, 1f, brushSize) { v -> brushSize = v }
             live("قدرت", 0.05f, 1f, brushStrength) { v -> brushStrength = v }
@@ -306,10 +307,6 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
                 return
             }
             add(sectionHead(R.drawable.ic_cgi_material, "سطح"))
-            add(dropdown(surfaces.map { it.first }, 0, "جنس: ") { i ->
-                val p = surfaces[i].second
-                once { o.material = o.material.copy(color = p.color, metallic = p.metallic, gloss = p.gloss) }
-            })
             val row = LinearLayout(this@panelContent)
             row.addView(iconButton(R.drawable.ic_import, "تکسچر از گالری", 36) { chooseTexture() })
             row.addView(iconButton(R.drawable.ic_reset, "پاک کردن رنگ و تکسچر", 36) {
@@ -401,14 +398,6 @@ private val weathers = listOf(
 )
 
 /** Surface presets: a colour, how metallic and how glossy it looks. Glass stays solid; it is shiny, not see-through. */
-private val surfaces = listOf(
-    "سنگ" to CgiMaterial(0xFF7D7A86.toInt(), metallic = 0f, gloss = 0.05f),
-    "چوب" to CgiMaterial(0xFF8B5A2B.toInt(), metallic = 0f, gloss = 0.12f),
-    "شیشه" to CgiMaterial(0xFFBFE8F5.toInt(), metallic = 0.2f, gloss = 1f),
-    "شن" to CgiMaterial(0xFFD8BE86.toInt(), metallic = 0f, gloss = 0.02f),
-    "خاک" to CgiMaterial(0xFF5B4330.toInt(), metallic = 0f, gloss = 0f),
-    "علف" to CgiMaterial(0xFF5C9E3A.toInt(), metallic = 0f, gloss = 0.06f)
-)
 
 /** A heading inside a panel: the group's own icon and name. */
 internal fun CgiActivity.sectionHead(res: Int, name: String): View = LinearLayout(this).apply {

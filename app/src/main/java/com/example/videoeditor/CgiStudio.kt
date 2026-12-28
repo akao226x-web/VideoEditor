@@ -47,7 +47,8 @@ internal enum class CgiTool(val label: String, val icon: Int) {
     MATERIAL("متریال", R.drawable.ic_cgi_material),
     LIGHT("نور", R.drawable.ic_cgi_light),
     CAMERA("دوربین", R.drawable.ic_camera),
-    EFFECTS("افکت", R.drawable.ic_effect)
+    EFFECTS("افکت", R.drawable.ic_effect),
+    ENVIRONMENT("طراحی محیط", R.drawable.ic_globe)
 }
 
 internal enum class CgiPanel(val title: String, val icon: Int) {
@@ -353,15 +354,29 @@ class CgiActivity : AppCompatActivity() {
         CgiKind.LIGHT -> R.drawable.ic_cgi_light
     }
 
-    /** The add picker: a search box and a compact grid. Each item shows its shape and its name. */
+    /** The add picker: categories, a search box and a compact grid. Each item shows its shape and its name. */
     internal fun showAddMenu(anchor: View) {
-        val kinds = CgiKind.values().filter { it != CgiKind.SUN || scene.sun() == null }
+        val all = CgiKind.values().filter { it != CgiKind.SUN || scene.sun() == null }
+        val categories = listOf(
+            "همه" to all,
+            "گیاهی" to listOf(CgiKind.GRASS, CgiKind.BUSH, CgiKind.PINE, CgiKind.ROUND_TREE, CgiKind.TREE),
+            "اشیاء" to listOf(
+                CgiKind.CUBE, CgiKind.SPHERE, CgiKind.PYRAMID, CgiKind.CYLINDER, CgiKind.CONE,
+                CgiKind.TORUS, CgiKind.TORII, CgiKind.LANTERN, CgiKind.PLANE, CgiKind.GROUP
+            ),
+            "سنگ‌ها" to listOf(CgiKind.ROCK, CgiKind.PEBBLE, CgiKind.SLAB),
+            "آب و آسمان" to listOf(CgiKind.WATER, CgiKind.WATERFALL, CgiKind.SMOKE, CgiKind.MOON),
+            "نور" to listOf(CgiKind.SUN, CgiKind.LIGHT)
+        )
         var dialog: AlertDialog? = null
+        var category = 0
+        var query = ""
+        val chipRow = LinearLayout(this)
         val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        fun fill(query: String) {
+        fun fill() {
             grid.removeAllViews()
             val q = query.trim().lowercase()
-            val shown = kinds.filter { q.isEmpty() || kindSearchText(it).contains(q) }
+            val shown = categories[category].second.filter { it in all && (q.isEmpty() || kindSearchText(it).contains(q)) }
             shown.chunked(4).forEach { row ->
                 val line = LinearLayout(this)
                 for (k in row) {
@@ -374,6 +389,20 @@ class CgiActivity : AppCompatActivity() {
                 grid.addView(line)
             }
         }
+        fun chips() {
+            chipRow.removeAllViews()
+            categories.forEachIndexed { i, (name, _) ->
+                chipRow.addView(
+                    text(name, 12f).apply {
+                        gravity = Gravity.CENTER
+                        setPadding(dp(10), dp(7), dp(10), dp(7))
+                        background = shape(if (i == category) CgiTheme.VIOLET_DARK else CgiTheme.SURFACE, 8f, CgiTheme.LINE)
+                        setOnClickListener { category = i; chips(); fill() }
+                    },
+                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(4) }
+                )
+            }
+        }
         val field = EditText(this).apply {
             setSingleLine()
             setTextColor(CgiTheme.TEXT)
@@ -381,18 +410,29 @@ class CgiActivity : AppCompatActivity() {
             setPadding(dp(10), dp(8), dp(10), dp(8))
             addTextChangedListener(object : android.text.TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) { fill(s?.toString() ?: "") }
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {
+                    query = s?.toString() ?: ""
+                    fill()
+                }
                 override fun afterTextChanged(s: android.text.Editable?) {}
             })
         }
-        fill("")
+        chips()
+        fill()
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(12), dp(10), dp(12), dp(6))
             addView(field, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(
+                HorizontalScrollView(this@CgiActivity).apply {
+                    isHorizontalScrollBarEnabled = false
+                    addView(chipRow)
+                },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) }
+            )
+            addView(
                 ScrollView(this@CgiActivity).apply { addView(grid) },
-                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(340)).apply { topMargin = dp(8) }
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(300)).apply { topMargin = dp(6) }
             )
         }
         dialog = AlertDialog.Builder(this).setView(box).create().also { style(it) }
@@ -608,7 +648,7 @@ class CgiActivity : AppCompatActivity() {
 
     // ---- tools and panels ---------------------------------------------------------------------------
 
-    private fun pickTool(t: CgiTool) {
+    internal fun pickTool(t: CgiTool) {
         tool = t
         val p = when (t) {
             CgiTool.SCULPT -> CgiPanel.SCULPT
@@ -706,7 +746,7 @@ class CgiActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(4), dp(2), dp(6), dp(2))
         }
-        fun gap() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)).apply { marginStart = dp(6) }
+        fun gap() = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)).apply { marginStart = dp(2) }
 
         val back = iconButton(R.drawable.ic_chevron, "برگشت", small) { finish() }
         val brand = LinearLayout(this).apply {
@@ -739,17 +779,17 @@ class CgiActivity : AppCompatActivity() {
 
         val one = row()
         one.addView(brand)
-        one.addView(barDivider(), LinearLayout.LayoutParams(dp(1), dp(22)).apply { marginStart = dp(10) })
+        one.addView(barDivider(), LinearLayout.LayoutParams(dp(1), dp(22)).apply { marginStart = dp(4) })
         one.addView(undoBtn, gap())
         one.addView(pauseBtn, gap())
         one.addView(playBtn, gap())
         one.addView(stopBtn, gap())
         one.addView(redoBtn, gap())
-        one.addView(barDivider(), LinearLayout.LayoutParams(dp(1), dp(22)).apply { marginStart = dp(10) })
+        one.addView(barDivider(), LinearLayout.LayoutParams(dp(1), dp(22)).apply { marginStart = dp(4) })
         one.addView(add, gap())
         one.addView(layersBtn, gap())
         one.addView(settings, gap())
-        one.addView(barDivider(), LinearLayout.LayoutParams(dp(1), dp(22)).apply { marginStart = dp(10) })
+        one.addView(barDivider(), LinearLayout.LayoutParams(dp(1), dp(22)).apply { marginStart = dp(4) })
         one.addView(project, gap())
         one.addView(save, gap())
         one.addView(exportBtn, gap())
@@ -778,7 +818,7 @@ class CgiActivity : AppCompatActivity() {
         }
         val tools = listOf(
             CgiTool.SELECT, CgiTool.MOVE, CgiTool.ROTATE, CgiTool.SCALE, CgiTool.CAMERA, CgiTool.PAINT,
-            CgiTool.SCULPT, CgiTool.MATERIAL, CgiTool.LIGHT, CgiTool.EFFECTS
+            CgiTool.SCULPT, CgiTool.MATERIAL, CgiTool.LIGHT, CgiTool.EFFECTS, CgiTool.ENVIRONMENT
         )
         for (t in tools) {
             val b = CgiToolButton(this, t.icon, t.label, false, railWidth() - 14, if (short) 40 else 50) { pickTool(t) }

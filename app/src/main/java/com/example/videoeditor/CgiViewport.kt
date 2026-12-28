@@ -94,7 +94,7 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
         val c = CgiCamera(pose, s.fov, shotRect.centerX(), shotRect.centerY(), shotRect.width(), shotRect.height())
         cam = c
         val t = host.frameNo.toFloat()
-        val low = host.quality == 0 || (host.quality == 1 && host.playing) || (host.quality == 2 && autoLow)
+        val low = host.quality <= 1 || (host.quality == 2 && autoLow)
         pipeline.build(s, t, c, low, frame, ghosts(), coarseFar = true)
         if (busy() && width >= 240) {
             drawSmall(cv, s, pose, c)
@@ -113,10 +113,10 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
     }
 
     /**
-     * Only playback is drawn at half size and stretched, to keep it smooth. Touching never changes the picture:
+     * Playback and the low quality setting are drawn at half size and stretched, to keep them smooth. Touching never changes the picture:
      * the same frame, at the same size, is shown while a finger is down, moves or lifts.
      */
-    private fun busy(): Boolean = host.playing
+    private fun busy(): Boolean = host.playing || host.quality == 0
 
     private fun drawSmall(cv: Canvas, s: CgiScene, pose: CgiPose, c: CgiCamera) {
         // The buffer size and the scale are taken from the same numbers, so the picture lines up pixel for pixel
