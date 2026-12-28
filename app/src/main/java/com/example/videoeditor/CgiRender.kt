@@ -74,8 +74,9 @@ internal object CgiGeom {
     /** Local vertex positions with sculpting (and water waves) applied, then moved into the world. */
     fun worldVerts(
         o: CgiObj, mesh: CgiMesh, x: CgiXform, time: Float, out: FloatArray,
-        wind: Float = 0f, windAngle: Float = 0f
+        worldWind: Float = 0f, windAngle: Float = 0f
     ) {
+        val wind = worldWind * o.windAmount
         val off = o.edits?.offsets?.takeIf { it.size == mesh.pos.size }
         // Painted water runs downhill; it is worked out once per call from the sculpted surface
         val flow = if (o.kind == CgiKind.WATER) CgiWater.analyse(mesh, off, o.edits?.paint) else null

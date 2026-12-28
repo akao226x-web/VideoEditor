@@ -23,6 +23,21 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
         })
     }
 
+    /** A slider that edits the scene, as a view to place in a row. */
+    fun liveView(label: String, min: Float, max: Float, value: Float, onChange: (Float) -> Unit): View =
+        slider(label, min, max, value, onStart = { beginGesture() }) { v ->
+            gestureChange()
+            onChange(v)
+            refresh()
+        }
+
+    /** Two controls side by side. */
+    fun pair(a: View, b: View) = add(LinearLayout(this@panelContent).apply {
+        orientation = LinearLayout.HORIZONTAL
+        addView(a, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        addView(b, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(8) })
+    })
+
     /** A change made at once: one undo step, then the panel is built again. */
     fun once(change: () -> Unit) = edit {
         change()
@@ -211,18 +226,7 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
 
         CgiPanel.EFFECTS -> {
             val w = scene.world
-            // Gravity acts on the touched item: it falls from the frame where the button is pressed
-            if (o != null && o.kind.hasMesh && o.kind != CgiKind.PLANE && o.kind != CgiKind.WATER) {
-                gap(sectionHead(R.drawable.ic_cgi_gravity, "جاذبه"))
-                add(actionRow(iconButton(R.drawable.ic_cgi_gravity, "جاذبه", 44) {
-                    once {
-                        o.gravity = !o.gravity
-                        if (o.gravity) o.dropFrame = frameNo
-                    }
-                }.apply {
-                    background = shape(if (o.gravity) CgiTheme.VIOLET_DARK else CgiTheme.SURFACE, 10f, CgiTheme.LINE)
-                }))
-            }
+            // The sky and weather for the whole picture come first
             gap(sectionHead(R.drawable.ic_globe, "آسمان و هوا"))
             add(dropdown(listOf("شب", "غروب", "روز", "ابری"), 2, "آسمان: ") { i ->
                 once {
@@ -240,20 +244,44 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
                     )
                 }
             })
+            // Effects of the touched item only: gravity, and how much the wind moves it
+            if (o != null && o.kind.hasMesh && o.kind != CgiKind.PLANE && o.kind != CgiKind.WATER) {
+                gap(sectionHead(R.drawable.ic_cgi_gravity, "این جسم"))
+                add(actionRow(iconButton(R.drawable.ic_cgi_gravity, "جاذبه", 44) {
+                    once {
+                        o.gravity = !o.gravity
+                        if (o.gravity) o.dropFrame = frameNo
+                    }
+                }.apply {
+                    background = shape(if (o.gravity) CgiTheme.VIOLET_DARK else CgiTheme.SURFACE, 10f, CgiTheme.LINE)
+                }))
+                live("باد روی این جسم", 0f, 1f, o.windAmount) { v -> o.windAmount = v }
+            }
+            // Fog, wind and particles are shown two to a row, to keep the panel short
             gap(sectionHead(R.drawable.ic_cgi_smoke, "مه و درخشش"))
             add(colorBlock(w.fogColor) { c -> once { scene.world = scene.world.copy(fogColor = c) } })
-            live("مه", 0f, 1f, w.fog) { v -> scene.world = scene.world.copy(fog = v) }
-            live("درخشش", 0f, 1f, w.glow) { v -> scene.world = scene.world.copy(glow = v) }
+            pair(
+                liveView("مه", 0f, 1f, w.fog) { v -> scene.world = scene.world.copy(fog = v) },
+                liveView("درخشش", 0f, 1f, w.glow) { v -> scene.world = scene.world.copy(glow = v) }
+            )
             gap(sectionHead(R.drawable.ic_speed, "باد"))
-            live("باد", 0f, 1f, w.wind) { v -> scene.world = scene.world.copy(wind = v) }
-            live("جهت باد", 0f, 6.2832f, w.windAngle) { v -> scene.world = scene.world.copy(windAngle = v) }
+            pair(
+                liveView("باد", 0f, 1f, w.wind) { v -> scene.world = scene.world.copy(wind = v) },
+                liveView("جهت باد", 0f, 6.2832f, w.windAngle) { v -> scene.world = scene.world.copy(windAngle = v) }
+            )
             gap(sectionHead(R.drawable.ic_sticker, "ذرات"))
-            live("گلبرگ", 0f, 1f, w.petals) { v -> scene.world = scene.world.copy(petals = v) }
-            live("برف", 0f, 1f, w.snow) { v -> scene.world = scene.world.copy(snow = v) }
-            live("باران", 0f, 1f, w.rain) { v -> scene.world = scene.world.copy(rain = v) }
-            live("برگ", 0f, 1f, w.leaves) { v -> scene.world = scene.world.copy(leaves = v) }
-            live("ستاره", 0f, 1f, w.stars) { v -> scene.world = scene.world.copy(stars = v) }
-            live("گوشه‌تاری", 0f, 1f, w.vignette) { v -> scene.world = scene.world.copy(vignette = v) }
+            pair(
+                liveView("گلبرگ", 0f, 1f, w.petals) { v -> scene.world = scene.world.copy(petals = v) },
+                liveView("برف", 0f, 1f, w.snow) { v -> scene.world = scene.world.copy(snow = v) }
+            )
+            pair(
+                liveView("باران", 0f, 1f, w.rain) { v -> scene.world = scene.world.copy(rain = v) },
+                liveView("برگ", 0f, 1f, w.leaves) { v -> scene.world = scene.world.copy(leaves = v) }
+            )
+            pair(
+                liveView("ستاره", 0f, 1f, w.stars) { v -> scene.world = scene.world.copy(stars = v) },
+                liveView("گوشه‌تاری", 0f, 1f, w.vignette) { v -> scene.world = scene.world.copy(vignette = v) }
+            )
             gap(segmented(listOf("سایه روشن", "سایه خاموش"), if (scene.shadows) 0 else 1) { i ->
                 once { scene.shadows = i == 0 }
             })

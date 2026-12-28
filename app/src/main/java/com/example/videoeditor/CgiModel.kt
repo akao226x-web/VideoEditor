@@ -131,6 +131,8 @@ internal class CgiObj(
     /** Gravity: from [dropFrame] on, the object falls to the floor and is not moved up or down by its keys. */
     var gravity = false
     var dropFrame = 0
+    /** How much the wind moves this item, 0 = not at all, 1 = as much as the scene's wind. Plants bend with it. */
+    var windAmount = 1f
     /** A shape cut out of another object by painting; it replaces the kind's own mesh. Never edited in place. */
     var custom: CgiMesh? = null
 
@@ -154,6 +156,7 @@ internal class CgiObj(
         it.edits = edits
         it.gravity = gravity
         it.dropFrame = dropFrame
+        it.windAmount = windAmount
     }
 }
 
@@ -231,6 +234,9 @@ internal data class CgiAudio(
 /** The whole scene. Lists are replaced, never edited in place, so a copy is cheap and safe. */
 /** Pull of gravity, in scene units per second squared. */
 internal const val GRAVITY = 9.8f
+
+/** How far above an object's bottom another object may top be and still count as holding it up. */
+private const val SUPPORT_EPS = 0.02f
 
 internal class CgiScene {
     val objects = ArrayList<CgiObj>()
@@ -313,22 +319,54 @@ internal class CgiScene {
 
     /**
      * The pose of [o] at frame [f]. With gravity on, the height falls from the height it had when gravity was
-     * switched on: it stops where its lowest point touches the floor. Sideways moves from the keys still apply.
+     * switched on, and stops on the floor or on top of another object below it. Sideways moves from the keys still apply.
+     * [depth] 0 looks for the objects below; the objects found are only let fall, so the search does not repeat.
      */
-    fun posed(o: CgiObj, f: Float): CgiPose {
+    fun posed(o: CgiObj, f: Float, depth: Int = 0): CgiPose {
         val p = o.pose(f)
         if (!o.gravity || !o.kind.hasMesh || o.kind == CgiKind.PLANE || o.kind == CgiKind.WATER) return p
         val d = f - o.dropFrame
         if (d <= 0f) return p
         val start = o.pose(o.dropFrame)
+        val mesh = CgiGeom.meshOf(o, false)
+        // The lowest point of the object, below its centre, in world height
+        val low = mesh.min.y * start.scl.y
+        val startBottom = start.pos.y + low
         val t = d / fps
-        val rest = -CgiGeom.meshOf(o, false).min.y * start.scl.y
-        val y = maxOf(rest, start.pos.y - 0.5f * GRAVITY * t * t)
+        val fallen = start.pos.y - 0.5f * GRAVITY * t * t
+        var top = 0f
+        if (depth == 0) {
+            val me = boxOf(CgiXform.of(CgiPose(CgiVec(p.pos.x, 0f, p.pos.z), p.rot, p.scl)), mesh)
+            for (b in objects) {
+                if (b === o || !shown(b) || !b.kind.hasMesh || b.kind == CgiKind.PLANE || b.kind == CgiKind.WATER) continue
+                val box = boxOf(world(b, f, 1), CgiGeom.meshOf(b, false))
+                // Only what lies below the object can hold it up
+                if (box[4] > startBottom + SUPPORT_EPS) continue
+                val over = me[0] < box[3] && box[0] < me[3] && me[2] < box[5] && box[2] < me[5]
+                if (over) top = maxOf(top, box[4])
+            }
+        }
+        val y = maxOf(top - low, fallen)
         return CgiPose(CgiVec(p.pos.x, y, p.pos.z), p.rot, p.scl)
     }
 
-    fun world(o: CgiObj, f: Float): CgiXform {
-        val local = CgiXform.of(posed(o, f))
+    /** The bounds of a mesh in the world, as x0, y0, z0, x1, y1, z1. */
+    private fun boxOf(x: CgiXform, m: CgiMesh): FloatArray {
+        val out = floatArrayOf(Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE)
+        for (c in 0..7) {
+            val p = x.point(CgiVec(
+                if (c and 1 == 0) m.min.x else m.max.x,
+                if (c and 2 == 0) m.min.y else m.max.y,
+                if (c and 4 == 0) m.min.z else m.max.z
+            ))
+            out[0] = minOf(out[0], p.x); out[1] = minOf(out[1], p.y); out[2] = minOf(out[2], p.z)
+            out[3] = maxOf(out[3], p.x); out[4] = maxOf(out[4], p.y); out[5] = maxOf(out[5], p.z)
+        }
+        return out
+    }
+
+    fun world(o: CgiObj, f: Float, depth: Int = 0): CgiXform {
+        val local = CgiXform.of(posed(o, f, depth))
         val group = if (o.parent != 0) byId(o.parent) else null
         return if (group == null) local else CgiXform.of(group.pose(f)).then(local)
     }
