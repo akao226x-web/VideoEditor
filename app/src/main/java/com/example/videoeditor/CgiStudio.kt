@@ -151,6 +151,7 @@ class CgiActivity : AppCompatActivity() {
     private val pickAudio = registerForActivityResult(ActivityResultContracts.GetContent()) { uri -> uri?.let { importAudio(it) } }
     private val pickProject = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { importProject(it) } }
     private val pickTexture = registerForActivityResult(ActivityResultContracts.GetContent()) { uri -> uri?.let { applyTexture(it) } }
+    private val pickModel = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> if (uris.isNotEmpty()) importModel(uris) }
 
     // ---- screen size ------------------------------------------------------------------------------
 
@@ -365,6 +366,7 @@ class CgiActivity : AppCompatActivity() {
         CgiKind.LOG -> "تنه افتاده"
         CgiKind.REEDS -> "نی"
         CgiKind.MUSHROOM -> "قارچ"
+        CgiKind.IMPORTED -> "مدل وارد شده"
         CgiKind.GROUP -> "پوشه"
         CgiKind.SUN -> "خورشید"
         CgiKind.LIGHT -> "نور نقطه‌ای"
@@ -394,6 +396,7 @@ class CgiActivity : AppCompatActivity() {
         CgiKind.LOG -> R.drawable.ic_cgi_log
         CgiKind.REEDS -> R.drawable.ic_cgi_reeds
         CgiKind.MUSHROOM -> R.drawable.ic_cgi_mushroom
+        CgiKind.IMPORTED -> R.drawable.ic_cgi_import_file
         CgiKind.GROUP -> R.drawable.ic_import
         CgiKind.SUN -> R.drawable.ic_cgi_sun
         CgiKind.LIGHT -> R.drawable.ic_cgi_light
@@ -401,7 +404,7 @@ class CgiActivity : AppCompatActivity() {
 
     /** The add picker: categories, a search box and a compact grid. Each item shows its shape and its name. */
     internal fun showAddMenu(anchor: View) {
-        val all = CgiKind.values().filter { it != CgiKind.SUN || scene.sun() == null }
+        val all = CgiKind.values().filter { it != CgiKind.IMPORTED && (it != CgiKind.SUN || scene.sun() == null) }
         val categories = listOf(
             "همه" to all,
             "گیاهی" to listOf(
@@ -424,6 +427,16 @@ class CgiActivity : AppCompatActivity() {
         fun fill() {
             grid.removeAllViews()
             val q = query.trim().lowercase()
+            // Any model file from the phone, in every category
+            if (q.isEmpty()) {
+                val line = LinearLayout(this)
+                line.addView(
+                    kindTile(R.drawable.ic_cgi_import_file, "فایل از گوشی") { dialog?.dismiss(); chooseModel() },
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) }
+                )
+                for (i in 1 until 4) line.addView(View(this), LinearLayout.LayoutParams(0, 0, 1f))
+                grid.addView(line)
+            }
             val shown = categories[category].second.filter { it in all && (q.isEmpty() || kindSearchText(it).contains(q)) }
             shown.chunked(4).forEach { row ->
                 val line = LinearLayout(this)
@@ -1228,6 +1241,45 @@ class CgiActivity : AppCompatActivity() {
             runOnUiThread {
                 if (baked == null) Notice.show(this, "تصویر خوانده نشد", Notice.Kind.ERROR)
                 else edit { o.edits = CgiEdits(o.edits?.offsets, baked) }
+            }
+        }
+    }
+
+    /** Any file from the phone: the model file (OBJ, glTF/GLB, STL, PLY) and, when it needs them, its MTL and pictures. */
+    internal fun chooseModel() = pickModel.launch(arrayOf("*/*"))
+
+    /** Reads the picked files, decodes the picture and puts the model in front of the camera. Nothing is shown when a file cannot be read. */
+    private fun importModel(uris: List<Uri>) {
+        thread {
+            val files = HashMap<String, ByteArray>()
+            for (uri in uris) {
+                val name = runCatching {
+                    contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                        if (it.moveToFirst()) it.getString(0) else null
+                    }
+                }.getOrNull() ?: continue
+                val bytes = runCatching { contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull() ?: continue
+                files[name.lowercase()] = bytes
+            }
+            val model = CgiImport.load(files)
+            val title = files.keys.firstOrNull { it.substringAfterLast('.', "") in setOf("obj", "glb", "gltf", "stl", "ply") }
+                ?.substringBeforeLast('.') ?: "مدل"
+            val picture = model?.image?.let { bytes ->
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = 2 })
+            }
+            val pixels = picture?.let { bmp -> IntArray(bmp.width * bmp.height).also { bmp.getPixels(it, 0, bmp.width, 0, 0, bmp.width, bmp.height) } }
+            val paint = model?.let { CgiImport.colours(it, pixels, picture?.width ?: 0, picture?.height ?: 0) }
+            runOnUiThread {
+                if (model != null) {
+                    snapshot()
+                    val pose = viewport.cameraPose()
+                    val n = scene.objects.count { it.kind == CgiKind.IMPORTED } + 1
+                    val o = CgiEdit.addImported(scene, "$title $n", model.mesh, pose.rot.x, pose.rot.z)
+                    // The picture, or the file's own paint, goes on every point; otherwise the material colour of the file is used
+                    if (paint != null) o.edits = CgiEdits(null, paint)
+                    else model.colour?.let { o.material = o.material.copy(color = it) }
+                    select(o.id)
+                }
             }
         }
     }

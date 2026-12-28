@@ -426,6 +426,8 @@ internal object CgiMeshes {
                     Pair(CgiVec(d.x * 0.34f, top - 0.02f, d.z * 0.34f), 0)
                 }
             }
+            // An imported model always carries its own mesh; this is only a stand-in
+            CgiKind.IMPORTED -> return build(CgiKind.CUBE, low)
             CgiKind.SMOKE, CgiKind.GROUP, CgiKind.SUN, CgiKind.LIGHT -> {}
         }
         return b.build(false)

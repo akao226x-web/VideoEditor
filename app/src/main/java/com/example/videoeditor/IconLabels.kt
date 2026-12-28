@@ -21,6 +21,7 @@ object IconLabels {
         "تکسچر های آماده" to R.drawable.ic_cgi_textures,
         "رنگ با قلم" to R.drawable.ic_cgi_paint,
         "آتش" to R.drawable.ic_cgi_fire,
+        "فایل از گوشی" to R.drawable.ic_cgi_import_file,
         "لغو" to R.drawable.ic_close,
         "بستن" to R.drawable.ic_close,
         "بستن ✕" to R.drawable.ic_close,

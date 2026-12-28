@@ -323,6 +323,15 @@ internal object CgiEdit {
         return folder
     }
 
+    /** Puts an imported model on the ground at the given place. Its mesh is kept with the item. */
+    fun addImported(s: CgiScene, name: String, mesh: CgiMesh, x: Float, z: Float): CgiObj {
+        val y = -mesh.min.y
+        val o = CgiObj(s.nextId++, name, CgiKind.IMPORTED, defaultMaterial(CgiKind.IMPORTED), CgiPose(CgiVec(x, y, z), CgiVec.ZERO, CgiVec.ONE))
+        o.custom = mesh
+        s.objects.add(o)
+        return o
+    }
+
     fun add(s: CgiScene, kind: CgiKind, name: String, x: Float, z: Float): CgiObj {
         if (kind.lamp) {
             // The sun starts high and to the side; a point light starts at the given place, a little above the ground

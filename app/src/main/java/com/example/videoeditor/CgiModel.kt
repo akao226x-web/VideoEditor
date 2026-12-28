@@ -89,6 +89,8 @@ internal enum class CgiKind(val editable: Boolean = false) {
     CUBE(true), SPHERE(true), PYRAMID(true), PLANE(true), CYLINDER(true), CONE(true), TORUS(true),
     ROCK(true), MOON(true), WATER(true), TREE(true), TORII(true), LANTERN(true), GRASS, WATERFALL, BUSH(true), PINE(true), ROUND_TREE(true), PEBBLE(true), SLAB(true),
     DEAD_TREE(true), STUMP(true), LOG(true), REEDS(true), MUSHROOM(true),
+    /** A model read from a file on the phone. Its mesh is kept with the item (custom). */
+    IMPORTED(true),
     SMOKE, GROUP, SUN, LIGHT;
 
     val hasMesh: Boolean get() = this != SMOKE && this != GROUP && !lamp
