@@ -430,6 +430,9 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
     /** The stroke the environment brush is making now. */
     private var env: CgiEnvStroke? = null
 
+    /** How far from the eye the brush last hit something. */
+    private var envDepth = 6f
+
     /** Adds a copy where the touch lands: on the nearest object's surface, or on the ground. */
     private fun envTouch(x: Float, y: Float, c: CgiCamera) {
         val stroke = env ?: return
@@ -464,8 +467,12 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
                 bestN = CgiVec(0f, 1f, 0f)
             }
         }
-        val p = bestP ?: return
-        stroke.dab(p, bestN)
+        // Nothing is in the way, for example when the finger moves up towards the sky: the copy stays at the
+        // distance of the last thing hit, and faces the camera
+        if (bestP != null) envDepth = bestT
+        val p = bestP ?: CgiVec(c.eye.x + ray.x * envDepth, c.eye.y + ray.y * envDepth, c.eye.z + ray.z * envDepth)
+        val n = if (bestP != null) bestN else CgiVec(-ray.x, -ray.y, -ray.z)
+        stroke.dab(p, n)
         host.dirty = true
         invalidate()
     }
