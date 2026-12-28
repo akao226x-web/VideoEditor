@@ -39,6 +39,14 @@ dependencies {
     implementation("androidx.media3:media3-effect:$media3")
     implementation("androidx.media3:media3-common:$media3")
     implementation("androidx.appcompat:appcompat:1.7.1")
+    // Photos for the 3D scan: the camera preview and capture
+    val camerax = "1.3.4"
+    implementation("androidx.camera:camera-core:$camerax")
+    implementation("androidx.camera:camera-camera2:$camerax")
+    implementation("androidx.camera:camera-lifecycle:$camerax")
+    implementation("androidx.camera:camera-view:$camerax")
+    // Feature matching and camera geometry for the 3D scan (used by the reconstruction stages)
+    implementation("org.opencv:opencv:4.10.0")
     implementation("com.google.android.material:material:1.13.0")
     // Cuts a person out of the picture, on the phone itself
     implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")
