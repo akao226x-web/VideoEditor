@@ -489,9 +489,10 @@ class CgiActivity : AppCompatActivity() {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL
         background = shape(CgiTheme.PANEL, 12f, CgiTheme.LINE)
-        setPadding(dp(4), dp(8), dp(4), dp(6))
-        addView(icon(res, 36), LinearLayout.LayoutParams(dp(36), dp(36)))
-        addView(text(name, 11f, CgiTheme.TEXT).apply { gravity = Gravity.CENTER; setPadding(0, dp(4), 0, 0) })
+        setPadding(dp(4), dp(10), dp(4), dp(8))
+        // The picture of the item, with its name under it
+        addView(icon(res, 56), LinearLayout.LayoutParams(dp(56), dp(56)))
+        addView(text(name, 12f, CgiTheme.TEXT).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0) })
         setOnClickListener { onClick() }
     }
 
