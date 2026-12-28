@@ -111,9 +111,9 @@ class CgiActivity : AppCompatActivity() {
     internal var scatterKind = 0
     internal var scatterSize = 0.4f
     internal var scatterCount = 60
-    // The environment brush: 0 objects, 1 fog, 2 light; the object kind and the size
+    // The environment brush: 0 fog, 1 light, 2 grass, 3 glued shapes; the shape for glued, and the size
     internal var envMode = 0
-    internal var envKind = CgiKind.ROCK
+    internal var envKind = CgiKind.CUBE
     internal var envSize = 0.4f
     internal var paintColor = 0xFFFF3B5C.toInt()
 
@@ -289,8 +289,9 @@ class CgiActivity : AppCompatActivity() {
 
     /** The name shown for what the environment brush adds now. */
     internal fun envLabel(): String = when (envMode) {
-        1 -> "مه"
-        2 -> "نور"
+        0 -> "مه"
+        1 -> "نور"
+        2 -> "علف"
         else -> kindName(envKind)
     }
 

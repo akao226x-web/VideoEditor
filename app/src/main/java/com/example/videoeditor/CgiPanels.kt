@@ -40,17 +40,22 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
         CgiPanel.ENVIRONMENT -> {
             // A brush: touch the scene to add what is chosen here, each stroke as one folder
             gap(sectionHead(R.drawable.ic_globe, "نوع"))
-            val modes = listOf(R.drawable.ic_cgi_cube to "جسم", R.drawable.ic_cgi_smoke to "مه", R.drawable.ic_cgi_light to "نور")
+            val modes = listOf(
+                kindIcon(CgiKind.SMOKE) to "مه",
+                kindIcon(CgiKind.LIGHT) to "نور",
+                kindIcon(CgiKind.GRASS) to "علف",
+                R.drawable.ic_cgi_cube to "چسبیده"
+            )
             add(actionRow(*modes.mapIndexed { i, (res, name) ->
                 iconButton(res, name, 44) { envMode = i; renderPanel() }.apply {
                     background = shape(if (i == envMode) CgiTheme.VIOLET_DARK else CgiTheme.SURFACE, 10f, CgiTheme.LINE)
                 }
             }.toTypedArray()))
-            if (envMode == 0) {
-                gap(sectionHead(R.drawable.ic_cgi_rock, "جسم"))
+            if (envMode == 3) {
+                gap(sectionHead(R.drawable.ic_cgi_cube, "شکل"))
                 val row = LinearLayout(this@panelContent)
                 row.orientation = LinearLayout.HORIZONTAL
-                for (k in envKinds) {
+                for (k in glueKinds) {
                     row.addView(
                         iconButton(kindIcon(k), kindName(k), 40) { envKind = k; renderPanel() }.apply {
                             background = shape(if (k == envKind) CgiTheme.VIOLET_DARK else CgiTheme.SURFACE, 10f, CgiTheme.LINE)
@@ -270,8 +275,6 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
 
         CgiPanel.SCULPT -> {
             val modes = CgiSculpt.values().toList()
-            add(sectionHead(R.drawable.ic_cgi_sculpt, "قلم"))
-            gap(actionRow(iconButton(R.drawable.ic_cgi_paint, "نقاشی کردن", 44) { pickTool(CgiTool.PAINT) }))
             add(segmented(listOf("کشیدن", "فشردن", "صاف", "جابه‌جا"), modes.indexOf(brushMode)) { i -> brushMode = modes[i] })
             live("اندازه قلم", 0.1f, 1f, brushSize) { v -> brushSize = v }
             live("قدرت", 0.05f, 1f, brushStrength) { v -> brushStrength = v }
@@ -470,9 +473,7 @@ internal fun CgiActivity.scatterOn(src: CgiObj) {
     renderPanel()
 }
 
-/** The objects the environment brush can add. */
-internal val envKinds = listOf(
-    CgiKind.ROCK, CgiKind.PEBBLE, CgiKind.SLAB, CgiKind.BUSH, CgiKind.GRASS, CgiKind.PINE, CgiKind.TREE,
-    CgiKind.ROUND_TREE, CgiKind.CUBE, CgiKind.SPHERE, CgiKind.PYRAMID, CgiKind.CYLINDER, CgiKind.CONE,
-    CgiKind.TORUS, CgiKind.LANTERN, CgiKind.TORII
+/** The shapes the glued mode can build from. */
+internal val glueKinds = listOf(
+    CgiKind.CUBE, CgiKind.SPHERE, CgiKind.PYRAMID, CgiKind.CYLINDER, CgiKind.CONE, CgiKind.TORUS
 )
