@@ -505,4 +505,96 @@ internal object CgiDemo {
         )
         return s
     }
+
+    /** Adds one item to a sample scene. */
+    private fun CgiScene.put(
+        kind: CgiKind, name: String, at: CgiVec, size: CgiVec, material: CgiMaterial, turn: CgiVec = CgiVec.ZERO
+    ): CgiObj {
+        val o = CgiObj(nextId++, name, kind, material, CgiPose(at, turn, size))
+        objects.add(o)
+        return o
+    }
+
+    /** Blue sky with a black hole and a glowing ring, a golden field of grass in front and one white tree. */
+    fun space(): CgiScene {
+        val s = CgiScene()
+        s.put(CgiKind.SPHERE, "سیاه‌چاله", CgiVec(-1.2f, 4.6f, -12f), CgiVec(3.2f, 3.2f, 3.2f), CgiMaterial(0xFF000000.toInt(), gloss = 0f))
+        s.put(CgiKind.TORUS, "حلقه نور", CgiVec(-1.2f, 4.6f, -12f), CgiVec(6.2f, 6.2f, 6.2f),
+            CgiMaterial(0xFFFFF0F5.toInt(), gloss = 0.2f, glow = 1f, emit = 0.6f), CgiVec(70f, 0f, 15f))
+        s.put(CgiKind.TORUS, "حلقه سرخ", CgiVec(-1.2f, 4.6f, -12f), CgiVec(4.6f, 4.6f, 4.6f),
+            CgiMaterial(0xFFFF5A7A.toInt(), gloss = 0.2f, glow = 1f, emit = 0.8f), CgiVec(65f, 0f, 10f))
+        val ground = s.put(CgiKind.PLANE, "زمین", CgiVec.ZERO, CgiVec(40f, 1f, 40f), CgiMaterial(0xFFD2A24C.toInt(), gloss = 0.05f))
+        val field = s.put(CgiKind.PLANE, "میدان", CgiVec(0f, 0f, 4.5f), CgiVec(14f, 1f, 6f), CgiMaterial(0xFFD2A24C.toInt(), gloss = 0.05f))
+        field.visible = false
+        s.put(CgiKind.TREE, "درخت", CgiVec(4.2f, 0f, -6f), CgiVec(2.4f, 2.4f, 2.4f), CgiMaterial(0xFFF5F0FF.toInt(), gloss = 0.05f))
+        CgiScatter.scatter(s, field, CgiKind.GRASS, CgiMaterial(0xFFE0B25A.toInt(), gloss = 0.05f), "علف", 1.2f, 300, 0f, kotlin.random.Random(11))
+        s.world = CgiWorld(skyTop = 0xFF2E5C9A.toInt(), skyBottom = 0xFFCFE3F0.toInt(), glow = 0.5f, vignette = 0.2f, wind = 0.35f, windAngle = 1.2f)
+        s.sunColor = 0xFFFFF4EC.toInt()
+        s.sunPower = 0.7f
+        s.ambient = 0.5f
+        s.lightYaw = 0.9f
+        s.lightPitch = 0.8f
+        s.migrateLights()
+        s.durSec = 6
+        s.fov = 50f
+        s.camBase = CgiPose(CgiVec(0f, 0.12f, 11f), CgiVec(0f, 2.2f, 0f), CgiVec.ONE)
+        return s
+    }
+
+    /** A misty world: a grassy plateau floating over rocks, branches of dark trees and drifting fog. */
+    fun mist(): CgiScene {
+        val s = CgiScene()
+        val stone = CgiMaterial(0xFF4E6470.toInt(), gloss = 0.05f)
+        val bark = CgiMaterial(0xFF34484F.toInt(), gloss = 0.05f)
+        val plateau = s.put(CgiKind.SLAB, "سکوی معلق", CgiVec(0f, 2f, 0f), CgiVec(12f, 1.2f, 6f), stone)
+        s.put(CgiKind.ROCK, "سنگ زیر سکو", CgiVec(-3f, 0.8f, 0.3f), CgiVec(4f, 4f, 4f), CgiMaterial(0xFF2F3F47.toInt(), gloss = 0.02f), CgiVec(0f, 30f, 0f))
+        s.put(CgiKind.ROCK, "سنگ کنار", CgiVec(3.2f, 0.4f, -0.6f), CgiVec(3f, 3f, 3f), CgiMaterial(0xFF2F3F47.toInt(), gloss = 0.02f), CgiVec(0f, 110f, 0f))
+        // Branches, leaning in from the sides
+        val branches = listOf(
+            floatArrayOf(-4f, 4f, -4f, 1.2f, 9f, 1.2f, 0f, 0f, 25f), floatArrayOf(4f, 4f, -4f, 1.2f, 9f, 1.2f, 0f, 0f, -25f),
+            floatArrayOf(-6f, 6.5f, -6f, 0.7f, 6f, 0.7f, 0f, 0f, 70f), floatArrayOf(6f, 6.5f, -6f, 0.7f, 6f, 0.7f, 0f, 0f, -70f),
+            floatArrayOf(0f, 7f, -7f, 1f, 8f, 1f, 80f, 0f, 0f), floatArrayOf(-2f, 8f, -9f, 0.6f, 5f, 0.6f, 60f, 0f, 20f)
+        )
+        for ((i, b) in branches.withIndex()) {
+            s.put(CgiKind.CYLINDER, "شاخه ${i + 1}", CgiVec(b[0], b[1], b[2]), CgiVec(b[3], b[4], b[5]), bark, CgiVec(b[6], b[7], b[8]))
+        }
+        // The figure standing on the plateau
+        s.put(CgiKind.CONE, "انسان", CgiVec(0f, 2.9f, 0.3f), CgiVec(0.25f, 0.6f, 0.25f), CgiMaterial(0xFF101418.toInt(), gloss = 0f))
+        CgiScatter.scatter(s, plateau, CgiKind.GRASS, CgiMaterial(0xFF4FA35A.toInt(), gloss = 0.05f), "علف", 0.9f, 160, 0f, kotlin.random.Random(5))
+        for ((i, p) in listOf(CgiVec(-5f, 1f, 2f), CgiVec(4f, 3f, -3f), CgiVec(0f, 5f, 3f), CgiVec(-2f, 0f, -5f)).withIndex()) {
+            val fog = s.put(CgiKind.SMOKE, "مه ${i + 1}", p, CgiVec(7f, 7f, 7f), CgiEdit.defaultMaterial(CgiKind.SMOKE))
+            fog.opacity = 0.5f
+        }
+        s.world = CgiWorld(
+            skyTop = 0xFF8FA9BD.toInt(), skyBottom = 0xFFD3E1EA.toInt(), fog = 0.6f, fogColor = 0xFFB7CAD6.toInt(),
+            glow = 0.4f, vignette = 0.25f
+        )
+        s.sunPower = 0.5f
+        s.ambient = 0.45f
+        s.migrateLights()
+        s.durSec = 6
+        s.fov = 55f
+        s.camBase = CgiPose(CgiVec(0f, 0.04f, 14f), CgiVec(0f, 3f, 0f), CgiVec.ONE)
+        return s
+    }
+
+    /** Rolling green hills under a clear blue sky, with grass in the foreground. */
+    fun hill(): CgiScene {
+        val s = CgiScene()
+        s.put(CgiKind.PLANE, "زمین", CgiVec.ZERO, CgiVec(60f, 1f, 60f), CgiMaterial(0xFF56B53A.toInt(), gloss = 0.05f))
+        // Domes that sit on the ground: their centre is half their height above it
+        s.put(CgiKind.SPHERE, "تپه بزرگ", CgiVec(0f, 0.8f, -12f), CgiVec(18f, 1.6f, 18f), CgiMaterial(0xFF4DAA35.toInt(), gloss = 0.05f))
+        s.put(CgiKind.SPHERE, "تپه کوچک", CgiVec(-14f, 0.6f, -20f), CgiVec(14f, 1.2f, 14f), CgiMaterial(0xFF4DAA35.toInt(), gloss = 0.05f))
+        val front = s.put(CgiKind.PLANE, "میدان", CgiVec(0f, 0f, 4f), CgiVec(16f, 1f, 8f), CgiMaterial(0xFF56B53A.toInt(), gloss = 0.05f))
+        front.visible = false
+        CgiScatter.scatter(s, front, CgiKind.GRASS, CgiMaterial(0xFF6CCB4A.toInt(), gloss = 0.05f), "علف", 0.9f, 300, 0f, kotlin.random.Random(3))
+        s.world = CgiWorld(skyTop = 0xFF1F6FD1.toInt(), skyBottom = 0xFF9FD0F5.toInt(), glow = 0.3f, wind = 0.2f, windAngle = 0.6f)
+        s.sunPower = 0.7f
+        s.ambient = 0.5f
+        s.migrateLights()
+        s.durSec = 6
+        s.fov = 50f
+        s.camBase = CgiPose(CgiVec(0f, 0.05f, 9f), CgiVec(0f, 0.6f, 0f), CgiVec.ONE)
+        return s
+    }
 }
