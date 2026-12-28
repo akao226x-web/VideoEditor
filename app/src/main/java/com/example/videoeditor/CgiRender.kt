@@ -110,6 +110,13 @@ internal object CgiGeom {
             out[v * 3 + 1] = m[3] * px + m[4] * py + m[5] * pz + t.y
             out[v * 3 + 2] = m[6] * px + m[7] * py + m[8] * pz + t.z
         }
+        // The floor is the ground at height 0: an object cannot go under it. One that sinks below is lifted
+        // until its lowest point rests on the floor, so its shape stays whole.
+        if (!o.kind.lamp && o.kind != CgiKind.PLANE && o.kind != CgiKind.WATER && o.kind != CgiKind.GROUP) {
+            var low = Float.MAX_VALUE
+            for (v in 0 until mesh.vertexCount) if (out[v * 3 + 1] < low) low = out[v * 3 + 1]
+            if (low < 0f) for (v in 0 until mesh.vertexCount) out[v * 3 + 1] -= low
+        }
     }
 
     /** Distance along the ray to triangle (a, b, c), or -1 when it misses. Both faces count. */

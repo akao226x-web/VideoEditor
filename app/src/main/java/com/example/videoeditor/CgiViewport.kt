@@ -171,12 +171,37 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
         cv.drawCircle(p[0], p[1], r, paint)
     }
 
+    /** The floor grid: the editable space, [GRID_HALF] units to each side of the middle. */
     private fun grid(cv: Canvas, c: CgiCamera) {
-        for (i in -6..6) {
+        val half = GRID_HALF.toInt()
+        for (i in -half..half) {
             val k = i.toFloat()
-            line(cv, c, CgiVec(k, 0f, -6f), CgiVec(k, 0f, 6f), CgiTheme.GRID, dp(1f))
-            line(cv, c, CgiVec(-6f, 0f, k), CgiVec(6f, 0f, k), CgiTheme.GRID, dp(1f))
+            gridLine(cv, c, CgiVec(k, 0f, -GRID_HALF), CgiVec(k, 0f, GRID_HALF))
+            gridLine(cv, c, CgiVec(-GRID_HALF, 0f, k), CgiVec(GRID_HALF, 0f, k))
         }
+    }
+
+    /**
+     * One grid line. A dark edge is drawn under the purple line so it shows on a bright day too.
+     * Lines fade with distance from the camera, which gives the floor depth. Parts behind the camera are cut off.
+     */
+    private fun gridLine(cv: Canvas, c: CgiCamera, from: CgiVec, to: CgiVec) {
+        val da = c.depth(from)
+        val db = c.depth(to)
+        if (da < NEAR_CUT && db < NEAR_CUT) return
+        val cut = if (da < NEAR_CUT || db < NEAR_CUT) (NEAR_CUT - da) / (db - da) else 0f
+        val a = if (da < NEAR_CUT) from + (to - from) * cut else from
+        val b = if (db < NEAR_CUT) from + (to - from) * cut else to
+        val mx = (a.x + b.x) * 0.5f - c.eye.x
+        val mz = (a.z + b.z) * 0.5f - c.eye.z
+        val fade = (1f - kotlin.math.sqrt(mx * mx + mz * mz) / FADE_DISTANCE).coerceIn(0.12f, 1f)
+        line(cv, c, a, b, withAlpha(0xFF000000.toInt(), 0.6f * fade), dp(2.5f))
+        line(cv, c, a, b, withAlpha(CgiTheme.GRID, fade * 2.5f), dp(1f))
+    }
+
+    private fun withAlpha(colour: Int, k: Float): Int {
+        val a = ((colour ushr 24) * k).toInt().coerceIn(0, 255)
+        return (colour and 0x00FFFFFF) or (a shl 24)
     }
 
     /** Where the end of axis [axis] (0 x, 1 y, 2 z) of the small indicator is, for sign +1 or -1. */
@@ -741,6 +766,12 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
     }
 
     private companion object {
+        /** Half the size of the editable floor, in scene units. */
+        const val GRID_HALF = 20f
+        /** Distance at which the grid has faded out completely. */
+        const val FADE_DISTANCE = 28f
+        /** Parts of a grid line closer than this to the camera are cut off there. */
+        const val NEAR_CUT = 0.2f
         const val GIZMO = 1.3f
         const val FAST = 0.5f
         const val DOUBLE_TAP_MS = 300L
