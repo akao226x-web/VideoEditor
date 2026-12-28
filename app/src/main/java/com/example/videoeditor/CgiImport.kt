@@ -161,7 +161,7 @@ internal object CgiImport {
         val pos = Growable()
         val uv = Growable()
         val tris = Ints()
-        val corners = HashMap<String, Int>()
+        val corners = HashMap<Triple<Int, Int, Int>, Int>()
         val mats = HashMap<String, Mat>()
         val used = ArrayList<String>()
         var current = ""
@@ -200,14 +200,16 @@ internal object CgiImport {
     }
 
     /** One corner of a face, "v", "v/vt" or "v/vt/vn", as a raw corner index. Negative indices count from the end. */
-    private fun corner(token: String, vx: Growable, vt: Growable, pos: Growable, uv: Growable, corners: HashMap<String, Int>): Int {
-        corners[token]?.let { return it }
+    private fun corner(token: String, vx: Growable, vt: Growable, pos: Growable, uv: Growable, corners: HashMap<Triple<Int, Int, Int>, Int>): Int {
         val parts = token.split('/')
         val vCount = vx.n / 3
         val vi = resolve(parts[0].toIntOrNull() ?: return -1, vCount)
         if (vi < 0) return -1
         val tCount = vt.n / 2
         val ti = parts.getOrNull(1)?.takeIf { it.isNotEmpty() }?.toIntOrNull()?.let { resolve(it, tCount) } ?: -1
+        // Keyed by the resolved indices: "-1" means a different vertex once more vertices have been read
+        val key = Triple(vi, ti, 0)
+        corners[key]?.let { return it }
         val index = pos.n / 3
         pos.add(vx.a[vi * 3]); pos.add(vx.a[vi * 3 + 1]); pos.add(vx.a[vi * 3 + 2])
         if (ti >= 0) {
@@ -215,7 +217,7 @@ internal object CgiImport {
         } else {
             uv.add(0f); uv.add(0f)
         }
-        corners[token] = index
+        corners[key] = index
         return index
     }
 

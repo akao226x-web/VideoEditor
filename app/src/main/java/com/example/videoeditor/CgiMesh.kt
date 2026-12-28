@@ -394,14 +394,14 @@ internal object CgiMeshes {
                 // A short cut trunk with a flat top
                 val rim = 0.27f
                 b.tube(listOf(CgiVec(0f, -H, 0f), CgiVec(0f, -0.1f, 0f)), listOf(rim, rim), if (low) 8 else 12, 1)
-                disc(b, CgiVec(0f, -0.1f, 0f), CgiVec(1f, 0f, 0f), CgiVec(0f, 0f, 1f), rim, if (low) 8 else 12, 2)
+                disc(b, CgiVec(0f, -0.1f, 0f), CgiVec(0f, 0f, 1f), CgiVec(1f, 0f, 0f), rim, if (low) 8 else 12, 2)
             }
             CgiKind.LOG -> {
                 // A fallen trunk lying along the x axis, with cut ends
                 val rim = 0.14f
                 val sides = if (low) 6 else 10
                 b.tube(listOf(CgiVec(-0.42f, 0f, 0f), CgiVec(0f, 0f, 0f), CgiVec(0.42f, 0f, 0f)), listOf(rim, rim, rim), sides, 1)
-                disc(b, CgiVec(-0.42f, 0f, 0f), CgiVec(0f, 1f, 0f), CgiVec(0f, 0f, 1f), rim, sides, 2)
+                disc(b, CgiVec(-0.42f, 0f, 0f), CgiVec(0f, 0f, 1f), CgiVec(0f, 1f, 0f), rim, sides, 2)
                 disc(b, CgiVec(0.42f, 0f, 0f), CgiVec(0f, 1f, 0f), CgiVec(0f, 0f, 1f), rim, sides, 2)
             }
             CgiKind.REEDS -> {
