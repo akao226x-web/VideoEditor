@@ -91,6 +91,8 @@ class CgiActivity : AppCompatActivity() {
 
     /** -1 nothing, -2 camera, otherwise the object id. */
     internal var selId = -1
+    /** The item the finger touched last, which may be a piece inside the selected folder. */
+    private var pieceId = -1
     internal var frameNo = 0
     internal var tool = CgiTool.SELECT
     internal var panel: CgiPanel? = null
@@ -239,6 +241,12 @@ class CgiActivity : AppCompatActivity() {
 
     internal fun selected(): CgiObj? = scene.byId(selId)
 
+    /** The piece last touched when it is inside the selected folder; otherwise the selected item. Colour, material and sculpting use it. */
+    internal fun edited(): CgiObj? {
+        val p = scene.byId(pieceId)
+        return if (p != null && p.id != selId && p.parent == selId) p else selected()
+    }
+
     /** Keeps the scene as it is now, for undo. */
     internal fun snapshot() {
         history.snapshot(scene)
@@ -292,10 +300,11 @@ class CgiActivity : AppCompatActivity() {
         0 -> "مه"
         1 -> "نور"
         2 -> "علف"
-        else -> kindName(envKind)
+        else -> "خمیر"
     }
 
     internal fun select(id: Int) {
+        pieceId = id
         // A piece inside a folder is selected with the whole folder: they are edited as one
         val folder = scene.byId(id)?.parent?.takeIf { it != 0 && scene.byId(it)?.kind == CgiKind.GROUP }
         val target = folder ?: id

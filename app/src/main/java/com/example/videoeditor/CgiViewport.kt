@@ -513,7 +513,8 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
         drag = Drag.ORBIT
         if (host.playing) host.pause()
         host.beginGesture()
-        val o = host.selected()
+        // Sculpting and painting work on the piece that was touched, even inside a folder; moving uses the folder
+        val o = if (host.tool == CgiTool.SCULPT || host.tool == CgiTool.PAINT) host.edited() else host.selected()
         val f = host.frameNo
         val locked = o != null && host.scene.lockedDeep(o)
         when {
@@ -722,8 +723,8 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
     }
 
     private fun end() {
-        // A stroke ends on its folder, which is then selected as one object
-        env?.let { host.select(it.group.id) }
+        // A stroke ends on its folder, or on the clay it made, which is then selected
+        env?.let { host.select(it.finish()) }
         env = null
         drag = Drag.NONE
         target = null

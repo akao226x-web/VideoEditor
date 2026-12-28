@@ -3,7 +3,7 @@ package com.example.videoeditor
 import kotlin.math.sqrt
 import kotlin.random.Random
 
-/** What the environment brush adds on each touch: fog, a light, grass, or shapes glued edge to edge. */
+/** What the environment brush adds on each touch: fog, a light, grass, or clay: a soft mass with any shape. */
 internal enum class CgiEnvMode { FOG, LIGHT, GRASS, GLUED }
 
 /**
@@ -19,10 +19,12 @@ internal class CgiEnvStroke private constructor(
     private val label: String
 ) {
     private var last: CgiVec? = null
+    /** Every centre the clay brush touched, in order: the clay's surface is made from them when the stroke ends. */
+    private val clay = ArrayList<CgiVec>()
     private var count = 0
     private val rnd = Random(System.nanoTime())
 
-    /** Distance between two copies. Glued shapes use the size, so they touch edge to edge. */
+    /** Distance between two copies. Clay copies overlap, so the clay has no gaps. */
     private fun spacing(): Float {
         val k = when (mode) {
             CgiEnvMode.FOG -> 2f
@@ -76,14 +78,35 @@ internal class CgiEnvStroke private constructor(
                 s.nextId++, name, CgiKind.GRASS, CgiEdit.defaultMaterial(CgiKind.GRASS),
                 CgiPose(p, CgiScatter.orient(n, yaw), CgiVec(k, k, k))
             )
-            // Glued shapes have the same size and no turn, so their edges meet
-            CgiEnvMode.GLUED -> CgiObj(
-                s.nextId++, name, kind, CgiEdit.defaultMaterial(kind),
-                CgiPose(p, CgiScatter.orient(n, 0f), CgiVec(size, size, size))
-            )
+            // While the finger moves, the clay shows as balls of the brush's radius; the mass replaces them at the end
+            CgiEnvMode.GLUED -> {
+                clay.add(p)
+                CgiObj(
+                    s.nextId++, name, CgiKind.SPHERE, CgiEdit.defaultMaterial(CgiKind.SPHERE),
+                    CgiPose(p, CgiVec.ZERO, CgiVec(2f * size, 2f * size, 2f * size))
+                )
+            }
         }
         o.parent = group.id
         s.objects.add(o)
+    }
+
+    /**
+     * Ends the stroke and returns the item to select. Clay becomes one mass with a surface, and its balls and
+     * folder are removed. The other modes keep their folder.
+     */
+    fun finish(): Int {
+        if (mode != CgiEnvMode.GLUED) return group.id
+        val mesh = CgiClay.mesh(clay, size) ?: return group.id
+        s.objects.removeAll { it.id == group.id || it.parent == group.id }
+        val count = s.objects.count { it.name.startsWith("خمیر") } + 1
+        val o = CgiObj(
+            s.nextId++, "خمیر $count", CgiKind.CUBE, CgiEdit.defaultMaterial(CgiKind.CUBE),
+            CgiPose(CgiVec.ZERO, CgiVec.ZERO, CgiVec.ONE)
+        )
+        o.custom = mesh
+        s.objects.add(o)
+        return o.id
     }
 
     companion object {

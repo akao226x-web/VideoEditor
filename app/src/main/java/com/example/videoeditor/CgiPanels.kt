@@ -9,7 +9,8 @@ import kotlin.math.PI
 /** Fills the card of the open tool with its controls. Every change is one undo step. */
 internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
     val s = scene
-    val o = selected()
+    // Transform and keys act on the whole item or folder; the other panels act on the piece that was touched
+    val o = if (p == CgiPanel.TRANSFORM || p == CgiPanel.KEYFRAME) selected() else edited()
     fun add(v: View) = body.addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
     fun gap(v: View) = body.addView(v, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = dp(8) })
 
@@ -38,36 +39,19 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
 
     when (p) {
         CgiPanel.ENVIRONMENT -> {
-            // A brush: touch the scene to add what is chosen here, each stroke as one folder
+            // A brush: touch the scene to add what is chosen here; each stroke is one folder, and clay is one mass
             gap(sectionHead(R.drawable.ic_globe, "نوع"))
             val modes = listOf(
                 kindIcon(CgiKind.SMOKE) to "مه",
                 kindIcon(CgiKind.LIGHT) to "نور",
                 kindIcon(CgiKind.GRASS) to "علف",
-                R.drawable.ic_cgi_cube to "چسبیده"
+                R.drawable.ic_cgi_cube to "خمیر"
             )
             add(actionRow(*modes.mapIndexed { i, (res, name) ->
                 iconButton(res, name, 44) { envMode = i; renderPanel() }.apply {
                     background = shape(if (i == envMode) CgiTheme.VIOLET_DARK else CgiTheme.SURFACE, 10f, CgiTheme.LINE)
                 }
             }.toTypedArray()))
-            if (envMode == 3) {
-                gap(sectionHead(R.drawable.ic_cgi_cube, "شکل"))
-                val row = LinearLayout(this@panelContent)
-                row.orientation = LinearLayout.HORIZONTAL
-                for (k in glueKinds) {
-                    row.addView(
-                        iconButton(kindIcon(k), kindName(k), 40) { envKind = k; renderPanel() }.apply {
-                            background = shape(if (k == envKind) CgiTheme.VIOLET_DARK else CgiTheme.SURFACE, 10f, CgiTheme.LINE)
-                        },
-                        LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(4) }
-                    )
-                }
-                add(android.widget.HorizontalScrollView(this@panelContent).apply {
-                    isHorizontalScrollBarEnabled = false
-                    addView(row)
-                })
-            }
             gap(sectionHead(R.drawable.ic_speed, "اندازه"))
             live("اندازه", 0.05f, 1.5f, envSize) { v -> envSize = v }
         }
@@ -472,8 +456,3 @@ internal fun CgiActivity.scatterOn(src: CgiObj) {
     }
     renderPanel()
 }
-
-/** The shapes the glued mode can build from. */
-internal val glueKinds = listOf(
-    CgiKind.CUBE, CgiKind.SPHERE, CgiKind.PYRAMID, CgiKind.CYLINDER, CgiKind.CONE, CgiKind.TORUS
-)
