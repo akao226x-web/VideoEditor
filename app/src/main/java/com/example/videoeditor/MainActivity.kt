@@ -1238,6 +1238,7 @@ class MainActivity : AppCompatActivity() {
     /** When a scan is finished, its photos are matched on a background thread. */
     private val scanLauncher = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { result ->
         val dir = result.data?.getStringExtra(ScanActivity.EXTRA_DIR) ?: return@registerForActivityResult
+        startActivity(Intent(this, CgiActivity::class.java).putExtra(CgiActivity.EXTRA_SCAN_DIR, dir))
         kotlin.concurrent.thread {
             if (ScanMatcher.run(java.io.File(dir))) ScanReconstruct.run(java.io.File(dir))
         }

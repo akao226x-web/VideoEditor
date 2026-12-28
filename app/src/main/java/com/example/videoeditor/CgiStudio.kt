@@ -172,6 +172,13 @@ class CgiActivity : AppCompatActivity() {
         AssistantOverlay.attach(this) { "cgi" }
     }
 
+    companion object {
+        /** Folder of a scan that was just taken; its points open in the studio as a model. */
+        const val EXTRA_SCAN_DIR = "scan_dir"
+        private const val SCAN_NAME = "اسکن.ply"
+        private const val SCAN_WAIT_MS = 20 * 60 * 1000L
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val problem = loadStart()
@@ -179,6 +186,7 @@ class CgiActivity : AppCompatActivity() {
         showUi()
         refresh()
         loadAudio()
+        intent.getStringExtra(EXTRA_SCAN_DIR)?.let { waitForScan(File(it)) }
         if (problem != null) Notice.show(this, problem, Notice.Kind.ERROR)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -1261,6 +1269,12 @@ class CgiActivity : AppCompatActivity() {
                 val bytes = runCatching { contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull() ?: continue
                 files[name.lowercase()] = bytes
             }
+            importFiles(files)
+        }
+    }
+
+    /** Puts the model made of these files (already read) in front of the camera. Call it from a background thread. */
+    internal fun importFiles(files: Map<String, ByteArray>) {
             val model = CgiImport.load(files)
             val title = files.keys.firstOrNull { it.substringAfterLast('.', "") in setOf("obj", "glb", "gltf", "stl", "ply") }
                 ?.substringBeforeLast('.') ?: "مدل"
@@ -1281,6 +1295,18 @@ class CgiActivity : AppCompatActivity() {
                     select(o.id)
                 }
             }
+    }
+
+    /** A scan still being worked out: its model is imported once the scan file appears in the scan folder. */
+    private fun waitForScan(dir: File) {
+        thread {
+            val file = File(dir, ScanExport.OUTPUT)
+            var waited = 0L
+            while (!file.exists() && waited < SCAN_WAIT_MS) {
+                Thread.sleep(2000)
+                waited += 2000
+            }
+            if (file.exists()) importFiles(mapOf(SCAN_NAME to file.readBytes()))
         }
     }
 

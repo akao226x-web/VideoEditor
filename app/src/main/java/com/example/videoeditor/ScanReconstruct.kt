@@ -78,7 +78,9 @@ internal object ScanReconstruct {
                 .put("cameras", cameras).put("points", pts).put("observations", obs)
                 .toString()
         )
-        return cameras.length() >= 2
+        val ok = cameras.length() >= 2
+        if (ok) ScanExport.write(dir)
+        return ok
     }
 
     /** One reconstruction with the focal length [f]. */
