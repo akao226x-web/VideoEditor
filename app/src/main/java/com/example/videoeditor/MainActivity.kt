@@ -1237,7 +1237,9 @@ class MainActivity : AppCompatActivity() {
     /** When a scan is finished, its photos are matched on a background thread. */
     private val scanLauncher = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { result ->
         val dir = result.data?.getStringExtra(ScanActivity.EXTRA_DIR) ?: return@registerForActivityResult
-        kotlin.concurrent.thread { ScanMatcher.run(java.io.File(dir)) }
+        kotlin.concurrent.thread {
+            if (ScanMatcher.run(java.io.File(dir))) ScanReconstruct.run(java.io.File(dir))
+        }
     }
 
     /** The door to the 3D scan: photos of an object from all sides, made into a model. */
