@@ -428,7 +428,7 @@ internal class CgiPipeline {
         scene: CgiScene, o: CgiObj, frame: Float, time: Float, camera: CgiCamera, low: Boolean,
         out: CgiFrame, ghost: CgiGhost?, coarseFar: Boolean = false
     ) {
-        val full = CgiGeom.meshOf(o, low)
+        val full = CgiLiquid.meshAt(scene, o, frame) ?: CgiGeom.meshOf(o, low)
         val x = scene.world(o, frame)
         ensure(full.pos.size)
         CgiGeom.worldVerts(o, full, x, time, world, scene.world.wind, scene.world.windAngle)

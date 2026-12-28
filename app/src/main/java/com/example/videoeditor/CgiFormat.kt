@@ -77,6 +77,7 @@ internal object CgiFormat {
             .put("gravity", o.gravity)
             .put("drop", o.dropFrame)
             .put("wind", o.windAmount.toDouble())
+            .put("water", o.water)
         o.edits?.offsets?.let { off ->
             val sparse = JSONArray()
             for (v in 0 until off.size / 3) {
@@ -144,6 +145,7 @@ internal object CgiFormat {
         obj.gravity = o.optBoolean("gravity", false)
         obj.dropFrame = o.optInt("drop", 0)
         obj.windAmount = o.f("wind", 1f).coerceIn(0f, 1f)
+        obj.water = o.optBoolean("water", false)
         val sculptSize = o.optInt("sculptSize", 0)
         val paintSize = o.optInt("paintSize", 0)
         var offsets: FloatArray? = null

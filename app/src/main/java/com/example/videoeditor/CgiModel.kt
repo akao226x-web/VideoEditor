@@ -133,6 +133,10 @@ internal class CgiObj(
     var dropFrame = 0
     /** How much the wind moves this item, 0 = not at all, 1 = as much as the scene's wind. Plants bend with it. */
     var windAmount = 1f
+    /** Water: solid until gravity is switched on, then liquid that spreads over what is around it (see CgiLiquid). */
+    var water = false
+    /** The liquid state of this water, made when it lands. Not saved. */
+    var liquid: CgiLiquidState? = null
     /** A shape cut out of another object by painting; it replaces the kind's own mesh. Never edited in place. */
     var custom: CgiMesh? = null
 
@@ -157,6 +161,7 @@ internal class CgiObj(
         it.gravity = gravity
         it.dropFrame = dropFrame
         it.windAmount = windAmount
+        it.water = water
     }
 }
 
@@ -323,6 +328,16 @@ internal class CgiScene {
      * [depth] 0 looks for the objects below; the objects found are only let fall, so the search does not repeat.
      */
     fun posed(o: CgiObj, f: Float, depth: Int = 0): CgiPose {
+        // Water that has landed is liquid: its mesh is already in the world, so it has no pose of its own
+        if (depth == 0 && o.water && o.gravity) {
+            val st = CgiLiquid.state(this, o)
+            if (st.landing >= 0 && f >= st.landing) return CgiPose(CgiVec.ZERO, CgiVec.ZERO, CgiVec.ONE)
+        }
+        return fallPose(o, f, depth)
+    }
+
+    /** The pose of [o] while it falls: its keys, with the height given by gravity. See [posed]. */
+    fun fallPose(o: CgiObj, f: Float, depth: Int = 0): CgiPose {
         val p = o.pose(f)
         if (!o.gravity || !o.kind.hasMesh || o.kind == CgiKind.PLANE || o.kind == CgiKind.WATER) return p
         val d = f - o.dropFrame
@@ -351,7 +366,7 @@ internal class CgiScene {
     }
 
     /** The bounds of a mesh in the world, as x0, y0, z0, x1, y1, z1. */
-    private fun boxOf(x: CgiXform, m: CgiMesh): FloatArray {
+    internal fun boxOf(x: CgiXform, m: CgiMesh): FloatArray {
         val out = floatArrayOf(Float.MAX_VALUE, Float.MAX_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE)
         for (c in 0..7) {
             val p = x.point(CgiVec(

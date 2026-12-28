@@ -108,7 +108,10 @@ internal class CgiEnvStroke private constructor(
             if (water) CgiMaterial(0xFF8E5CFF.toInt(), gloss = 0.8f) else CgiEdit.defaultMaterial(CgiKind.CUBE),
             CgiPose(CgiVec.ZERO, CgiVec.ZERO, CgiVec.ONE)
         )
-        if (water) o.opacity = 0.6f
+        if (water) {
+            o.opacity = 0.6f
+            o.water = true
+        }
         o.custom = mesh
         s.objects.add(o)
         return o.id
