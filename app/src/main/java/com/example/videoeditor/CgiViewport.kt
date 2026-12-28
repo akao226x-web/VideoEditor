@@ -13,7 +13,7 @@ import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.sin
 
-private enum class Drag { NONE, ORBIT, OBJECT, FREE, SCULPT, PAINT, LIGHT }
+private enum class Drag { NONE, ORBIT, OBJECT, FREE, SCULPT, PAINT, LIGHT, ENVIRON }
 
 /**
  * The 3D view. One finger orbits or moves the selected object (with the tool), two fingers zoom and pan.
@@ -427,6 +427,49 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
 
     // ---- touch ------------------------------------------------------------------------------
 
+    /** The stroke the environment brush is making now. */
+    private var env: CgiEnvStroke? = null
+
+    /** Adds a copy where the touch lands: on the nearest object's surface, or on the ground. */
+    private fun envTouch(x: Float, y: Float, c: CgiCamera) {
+        val stroke = env ?: return
+        val s = host.scene
+        val f = host.frameNo.toFloat()
+        val ray = c.ray(x, y)
+        var bestT = Float.MAX_VALUE
+        var bestP: CgiVec? = null
+        var bestN = CgiVec(0f, 1f, 0f)
+        for (o in s.objects) {
+            if (!o.kind.hasMesh || o.kind == CgiKind.GROUP || !s.shown(o) || s.lockedDeep(o)) continue
+            val hit = CgiGeom.rayHit(s, o, f, c.eye, ray) ?: continue
+            if (hit.first >= bestT) continue
+            bestT = hit.first
+            bestP = hit.second
+            // Ground faces up; any other shape faces away from its middle
+            bestN = if (o.kind == CgiKind.PLANE || o.kind == CgiKind.WATER) {
+                CgiVec(0f, 1f, 0f)
+            } else {
+                val mid = s.world(o, f).point(CgiVec.ZERO)
+                val d = hit.second - mid
+                val len = kotlin.math.sqrt(d.x * d.x + d.y * d.y + d.z * d.z)
+                if (len > 1e-6f) CgiVec(d.x / len, d.y / len, d.z / len) else CgiVec(0f, 1f, 0f)
+            }
+        }
+        // The ground plane, when the ray reaches it before anything else
+        if (ray.y < -1e-4f) {
+            val t = -c.eye.y / ray.y
+            if (t > 0f && t < bestT) {
+                bestT = t
+                bestP = CgiVec(c.eye.x + ray.x * t, 0f, c.eye.z + ray.z * t)
+                bestN = CgiVec(0f, 1f, 0f)
+            }
+        }
+        val p = bestP ?: return
+        stroke.dab(p, bestN)
+        host.dirty = true
+        invalidate()
+    }
+
     private fun begin(x: Float, y: Float, time: Long, c: CgiCamera) {
         downX = x; downY = y; lastX = x; lastY = y
         stopGlide()
@@ -442,6 +485,14 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
         val f = host.frameNo
         val locked = o != null && host.scene.lockedDeep(o)
         when {
+            host.tool == CgiTool.ENVIRONMENT -> {
+                host.snapshot()
+                env = CgiEnvStroke.start(
+                    host.scene, CgiEnvMode.values()[host.envMode.coerceIn(0, 2)], host.envKind, host.envSize, host.envLabel()
+                )
+                drag = Drag.ENVIRON
+                envTouch(x, y, c)
+            }
             (host.tool == CgiTool.SCULPT || host.tool == CgiTool.PAINT) && o != null && o.kind.editable && !locked -> {
                 val hit = CgiGeom.rayHit(host.scene, o, f.toFloat(), c.eye, c.ray(x, y))
                 if (hit != null) {
@@ -532,6 +583,10 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
         val dy = e.y - lastY
         lastX = e.x
         lastY = e.y
+        if (drag == Drag.ENVIRON) {
+            envTouch(e.x, e.y, c)
+            return
+        }
         if (drag == Drag.SCULPT || drag == Drag.PAINT) {
             touchX = e.x; touchY = e.y
             val o = target ?: return
@@ -635,6 +690,9 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
     }
 
     private fun end() {
+        // A stroke ends on its folder, which is then selected as one object
+        env?.let { host.select(it.group.id) }
+        env = null
         drag = Drag.NONE
         target = null
         grab = -1
@@ -650,7 +708,7 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
             MotionEvent.ACTION_POINTER_DOWN -> if (e.pointerCount == 2) {
                 pinch = true
                 moved = true
-                if (drag == Drag.SCULPT || drag == Drag.PAINT) end()
+                if (drag == Drag.SCULPT || drag == Drag.PAINT || drag == Drag.ENVIRON) end()
                 pinchD = span(e)
                 pinchA = angle(e)
                 pinchX = (e.getX(0) + e.getX(1)) / 2f
@@ -665,7 +723,7 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
                 lastY = e.getY(keep)
             }
             MotionEvent.ACTION_UP -> {
-                val quick = !moved && !pinch && drag != Drag.SCULPT && drag != Drag.PAINT && e.eventTime - downT < 350L
+                val quick = !moved && !pinch && drag != Drag.SCULPT && drag != Drag.PAINT && drag != Drag.ENVIRON && e.eventTime - downT < 350L
                 if (quick && !viewAt(e.x, e.y, c)) tap(e.x, e.y, c, e.eventTime)
                 end()
             }

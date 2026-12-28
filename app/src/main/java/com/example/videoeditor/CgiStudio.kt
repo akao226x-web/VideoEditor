@@ -58,7 +58,8 @@ internal enum class CgiPanel(val title: String, val icon: Int) {
     EFFECTS("افکت‌ها", R.drawable.ic_effect), ADJUST("تنظیم رنگ", R.drawable.ic_adjust),
     SCULPT("تراش", R.drawable.ic_cgi_sculpt), PAINT("رنگ‌آمیزی", R.drawable.ic_cgi_paint),
     MATERIAL("متریال", R.drawable.ic_cgi_material), LIGHT("نور", R.drawable.ic_cgi_light),
-    AUDIO("صدا", R.drawable.ic_music)
+    AUDIO("صدا", R.drawable.ic_music),
+    ENVIRONMENT("طراحی محیط", R.drawable.ic_globe)
 }
 
 private class CgiMaxScroll(c: Context) : ScrollView(c) {
@@ -110,6 +111,10 @@ class CgiActivity : AppCompatActivity() {
     internal var scatterKind = 0
     internal var scatterSize = 0.4f
     internal var scatterCount = 60
+    // The environment brush: 0 objects, 1 fog, 2 light; the object kind and the size
+    internal var envMode = 0
+    internal var envKind = CgiKind.ROCK
+    internal var envSize = 0.4f
     internal var paintColor = 0xFFFF3B5C.toInt()
 
     internal val thumbs = HashMap<String, Bitmap>()
@@ -282,12 +287,22 @@ class CgiActivity : AppCompatActivity() {
         refresh()
     }
 
+    /** The name shown for what the environment brush adds now. */
+    internal fun envLabel(): String = when (envMode) {
+        1 -> "مه"
+        2 -> "نور"
+        else -> kindName(envKind)
+    }
+
     internal fun select(id: Int) {
-        if (id == selId) {
+        // A piece inside a folder is selected with the whole folder: they are edited as one
+        val folder = scene.byId(id)?.parent?.takeIf { it != 0 && scene.byId(it)?.kind == CgiKind.GROUP }
+        val target = folder ?: id
+        if (target == selId) {
             refresh()
             return
         }
-        selId = id
+        selId = target
         renderPanel()
         refresh()
     }
@@ -657,6 +672,7 @@ class CgiActivity : AppCompatActivity() {
             CgiTool.LIGHT -> CgiPanel.LIGHT
             CgiTool.CAMERA -> CgiPanel.CAMERA
             CgiTool.EFFECTS -> CgiPanel.EFFECTS
+            CgiTool.ENVIRONMENT -> CgiPanel.ENVIRONMENT
             else -> null
         }
         openPanel(p)

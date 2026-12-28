@@ -37,6 +37,35 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
     }
 
     when (p) {
+        CgiPanel.ENVIRONMENT -> {
+            // A brush: touch the scene to add what is chosen here, each stroke as one folder
+            gap(sectionHead(R.drawable.ic_globe, "نوع"))
+            val modes = listOf(R.drawable.ic_cgi_cube to "جسم", R.drawable.ic_cgi_smoke to "مه", R.drawable.ic_cgi_light to "نور")
+            add(actionRow(*modes.mapIndexed { i, (res, name) ->
+                iconButton(res, name, 44) { envMode = i; renderPanel() }.apply {
+                    background = shape(if (i == envMode) CgiTheme.VIOLET_DARK else CgiTheme.SURFACE, 10f, CgiTheme.LINE)
+                }
+            }.toTypedArray()))
+            if (envMode == 0) {
+                gap(sectionHead(R.drawable.ic_cgi_rock, "جسم"))
+                val row = LinearLayout(this@panelContent)
+                row.orientation = LinearLayout.HORIZONTAL
+                for (k in envKinds) {
+                    row.addView(
+                        iconButton(kindIcon(k), kindName(k), 40) { envKind = k; renderPanel() }.apply {
+                            background = shape(if (k == envKind) CgiTheme.VIOLET_DARK else CgiTheme.SURFACE, 10f, CgiTheme.LINE)
+                        },
+                        LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginEnd = dp(4) }
+                    )
+                }
+                add(HorizontalScrollView(this@panelContent).apply {
+                    isHorizontalScrollBarEnabled = false
+                    addView(row)
+                })
+            }
+            gap(sectionHead(R.drawable.ic_speed, "اندازه"))
+            live("اندازه", 0.05f, 1.5f, envSize) { v -> envSize = v }
+        }
         CgiPanel.TRANSFORM -> {
             if (o == null) return
             if (scene.lockedDeep(o)) {
@@ -440,3 +469,10 @@ internal fun CgiActivity.scatterOn(src: CgiObj) {
     }
     renderPanel()
 }
+
+/** The objects the environment brush can add. */
+internal val envKinds = listOf(
+    CgiKind.ROCK, CgiKind.PEBBLE, CgiKind.SLAB, CgiKind.BUSH, CgiKind.GRASS, CgiKind.PINE, CgiKind.TREE,
+    CgiKind.ROUND_TREE, CgiKind.CUBE, CgiKind.SPHERE, CgiKind.PYRAMID, CgiKind.CYLINDER, CgiKind.CONE,
+    CgiKind.TORUS, CgiKind.LANTERN, CgiKind.TORII
+)
