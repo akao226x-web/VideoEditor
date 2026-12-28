@@ -1234,6 +1234,12 @@ class MainActivity : AppCompatActivity() {
         setOnClickListener { startActivity(android.content.Intent(this@MainActivity, CgiActivity::class.java)) }
     }
 
+    /** When a scan is finished, its photos are matched on a background thread. */
+    private val scanLauncher = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { result ->
+        val dir = result.data?.getStringExtra(ScanActivity.EXTRA_DIR) ?: return@registerForActivityResult
+        kotlin.concurrent.thread { ScanMatcher.run(java.io.File(dir)) }
+    }
+
     /** The door to the 3D scan: photos of an object from all sides, made into a model. */
     private fun scanButton(): ImageView = ImageView(this).apply {
         setImageResource(R.drawable.ic_cgi_scan_model)
@@ -1242,7 +1248,7 @@ class MainActivity : AppCompatActivity() {
         contentDescription = "اسکن سه‌بعدی"
         tooltipText = "اسکن سه‌بعدی"
         background = rounded(SURFACE, 16).apply { setStroke(dp(1), 0x44C9A6FF) }
-        setOnClickListener { startActivity(android.content.Intent(this@MainActivity, ScanActivity::class.java)) }
+        setOnClickListener { scanLauncher.launch(android.content.Intent(this@MainActivity, ScanActivity::class.java)) }
     }
 
     private fun homeHeader(categories: List<String>): View {
