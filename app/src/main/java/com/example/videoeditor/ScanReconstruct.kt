@@ -32,9 +32,11 @@ internal object ScanReconstruct {
     private class Solution(
         val focal: Double,
         val error: Double,
-        val cameras: JSONArray,
-        val points: JSONArray,
-        val observations: JSONArray,
+        val rot: Array<DoubleArray?>,
+        val tr: Array<DoubleArray?>,
+        val points: List<DoubleArray>,
+        val obs: List<ScanBundle.Obs>,
+        val fixedCam: Int,
         val cameraCount: Int
     )
 
@@ -58,13 +60,25 @@ internal object ScanReconstruct {
             if (best == null || sol.error < best.error) best = sol
         }
         val b = best ?: return false
+        val res = ScanBundle.refine(b.rot, b.tr, b.points, b.obs, b.focal, w / 2.0, h / 2.0, b.fixedCam)
+        val cameras = JSONArray()
+        for (c in res.rot.indices) {
+            val r = res.rot[c] ?: continue
+            cameras.put(JSONObject().put("frame", c).put("R", JSONArray(r.toList())).put("t", JSONArray(res.tr[c]!!.toList())))
+        }
+        val pts = JSONArray()
+        for (p in res.points) pts.put(JSONArray(p.toList()))
+        val obs = JSONArray()
+        for (ob in b.obs) obs.put(JSONArray(listOf(ob.point, ob.cam, ob.u, ob.v)))
         File(dir, OUTPUT).writeText(
             JSONObject()
-                .put("focal", b.focal).put("error", b.error)
-                .put("cameras", b.cameras).put("points", b.points).put("observations", b.observations)
+                .put("focal", b.focal)
+                .put("error", res.rms)
+                .put("error_before_adjustment", b.error)
+                .put("cameras", cameras).put("points", pts).put("observations", obs)
                 .toString()
         )
-        return true
+        return cameras.length() >= 2
     }
 
     /** One reconstruction with the focal length [f]. */
@@ -125,7 +139,7 @@ internal object ScanReconstruct {
 
         val index = Array(n) { HashMap<Pair<Double, Double>, Int>() }
         val points3d = ArrayList<DoubleArray>()
-        val observations = JSONArray()
+        val observations = ArrayList<ScanBundle.Obs>()
         val done = BooleanArray(links.size)
 
         var progress = true
@@ -144,35 +158,26 @@ internal object ScanReconstruct {
             }
         }
 
-        val cameras = JSONArray()
-        for (c in 0 until n) {
-            val r = rot[c] ?: continue
-            cameras.put(JSONObject().put("frame", c).put("R", JSONArray(r.toList())).put("t", JSONArray(tr[c]!!.toList())))
-        }
-        val pts = JSONArray()
-        for (p in points3d) pts.put(JSONArray(p.toList()))
-
         // Reprojection error: how far each recorded point lands from where it was seen, in pixels
         var sum = 0.0
         var count = 0
-        for (o in 0 until observations.length()) {
-            val ob = observations.getJSONArray(o)
-            val id = ob.getInt(0)
-            val c = ob.getInt(1)
-            val r = rot[c] ?: continue
-            val t = tr[c] ?: continue
-            val x = points3d[id]
+        for (ob in observations) {
+            val r = rot[ob.cam] ?: continue
+            val t = tr[ob.cam] ?: continue
+            val x = points3d[ob.point]
             val zc = r[6] * x[0] + r[7] * x[1] + r[8] * x[2] + t[2]
-            if (zc <= 1e-9) { sum += 1e4; count++; continue }
+            if (zc <= 1e-9) {
+                sum += 1e4
+                count++
+                continue
+            }
             val xc = r[0] * x[0] + r[1] * x[1] + r[2] * x[2] + t[0]
             val yc = r[3] * x[0] + r[4] * x[1] + r[5] * x[2] + t[1]
-            val u = f * xc / zc + w / 2.0
-            val v = f * yc / zc + h / 2.0
-            sum += hypot(u - ob.getDouble(2), v - ob.getDouble(3))
+            sum += hypot(f * xc / zc + w / 2.0 - ob.u, f * yc / zc + h / 2.0 - ob.v)
             count++
         }
         val error = if (count > 0) sum / count else Double.MAX_VALUE
-        return Solution(f, error, cameras, pts, observations, cameras.length())
+        return Solution(f, error, rot, tr, points3d, observations, p0.a, rot.count { it != null })
     }
 
     /** Places photo [c] with PnP from the points it shares with the placed photo [x]. */
@@ -212,7 +217,7 @@ internal object ScanReconstruct {
     /** Points seen by both photos of [link] become 3D points; points already known keep their place. */
     private fun addPoints(
         link: Link, rot: Array<DoubleArray?>, tr: Array<DoubleArray?>, k: DoubleArray,
-        index: Array<HashMap<Pair<Double, Double>, Int>>, points3d: MutableList<DoubleArray>, observations: JSONArray
+        index: Array<HashMap<Pair<Double, Double>, Int>>, points3d: MutableList<DoubleArray>, observations: MutableList<ScanBundle.Obs>
     ) {
         val a = link.a
         val b = link.b
@@ -243,8 +248,8 @@ internal object ScanReconstruct {
             val kb = Pair(link.pb[i * 2], link.pb[i * 2 + 1])
             index[a][ka] = id
             index[b][kb] = id
-            observations.put(JSONArray(listOf(id, a, ka.first, ka.second)))
-            observations.put(JSONArray(listOf(id, b, kb.first, kb.second)))
+            observations.add(ScanBundle.Obs(id, a, ka.first, ka.second))
+            observations.add(ScanBundle.Obs(id, b, kb.first, kb.second))
         }
     }
 
