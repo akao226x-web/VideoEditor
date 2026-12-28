@@ -1135,6 +1135,7 @@ class MainActivity : AppCompatActivity() {
             homeList.addView(LinearLayout(this).apply {
                 gravity = Gravity.END
                 addView(cgiButton(), LinearLayout.LayoutParams(dp(38), dp(38)))
+                addView(scanButton(), LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginStart = dp(8) })
             })
             homeList.addView(TextView(this).apply {
                 text = "هنوز پروژه‌ای نداری"
