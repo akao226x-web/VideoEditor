@@ -128,6 +128,9 @@ internal class CgiObj(
     /** A group shows its children in the layers list and timeline when open. */
     var open = true
     var edits: CgiEdits? = null
+    /** Gravity: from [dropFrame] on, the object falls to the floor and is not moved up or down by its keys. */
+    var gravity = false
+    var dropFrame = 0
     /** A shape cut out of another object by painting; it replaces the kind's own mesh. Never edited in place. */
     var custom: CgiMesh? = null
 
@@ -149,6 +152,8 @@ internal class CgiObj(
         it.parent = parent
         it.open = open
         it.edits = edits
+        it.gravity = gravity
+        it.dropFrame = dropFrame
     }
 }
 
@@ -224,6 +229,9 @@ internal data class CgiAudio(
 )
 
 /** The whole scene. Lists are replaced, never edited in place, so a copy is cheap and safe. */
+/** Pull of gravity, in scene units per second squared. */
+internal const val GRAVITY = 9.8f
+
 internal class CgiScene {
     val objects = ArrayList<CgiObj>()
     var camBase = CgiPose(CgiVec(0.6f, 0.45f, 9f), CgiVec(0f, 0.5f, 0f), CgiVec.ONE)
@@ -303,8 +311,24 @@ internal class CgiScene {
         return out
     }
 
+    /**
+     * The pose of [o] at frame [f]. With gravity on, the height falls from the height it had when gravity was
+     * switched on: it stops where its lowest point touches the floor. Sideways moves from the keys still apply.
+     */
+    fun posed(o: CgiObj, f: Float): CgiPose {
+        val p = o.pose(f)
+        if (!o.gravity || !o.kind.hasMesh || o.kind == CgiKind.PLANE || o.kind == CgiKind.WATER) return p
+        val d = f - o.dropFrame
+        if (d <= 0f) return p
+        val start = o.pose(o.dropFrame)
+        val t = d / fps
+        val rest = -CgiGeom.meshOf(o, false).min.y * start.scl.y
+        val y = maxOf(rest, start.pos.y - 0.5f * GRAVITY * t * t)
+        return CgiPose(CgiVec(p.pos.x, y, p.pos.z), p.rot, p.scl)
+    }
+
     fun world(o: CgiObj, f: Float): CgiXform {
-        val local = CgiXform.of(o.pose(f))
+        val local = CgiXform.of(posed(o, f))
         val group = if (o.parent != 0) byId(o.parent) else null
         return if (group == null) local else CgiXform.of(group.pose(f)).then(local)
     }

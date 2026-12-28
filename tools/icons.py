@@ -266,6 +266,7 @@ ICONS = {
     "cgi_stop": [F(rect(6, 6, 12, 12, 2))],
     "cgi_onion": [S(circle(12, 12, 8)), S(circle(12, 12, 4.5))],
     "cgi_blend": [S(circle(9, 12, 6)), S(circle(15, 12, 6)), T(circle(9, 12, 6))],
+    "cgi_gravity": [S(arrow(12, 3, 12, 15, 3.2)), S("M4.5,19.5h15", 2)],
     "cgi_path": [S("M4,18c3,-8 6,4 9,-4s4,-6 7,-8", 1.8), F(circle(4, 18, 1.6)), F(circle(20, 6, 1.6))],
 }
 

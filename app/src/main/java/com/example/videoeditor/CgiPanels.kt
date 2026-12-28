@@ -211,6 +211,18 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
 
         CgiPanel.EFFECTS -> {
             val w = scene.world
+            // Gravity acts on the touched item: it falls from the frame where the button is pressed
+            if (o != null && o.kind.hasMesh && o.kind != CgiKind.PLANE && o.kind != CgiKind.WATER) {
+                gap(sectionHead(R.drawable.ic_cgi_gravity, "جاذبه"))
+                add(actionRow(iconButton(R.drawable.ic_cgi_gravity, "جاذبه", 44) {
+                    once {
+                        o.gravity = !o.gravity
+                        if (o.gravity) o.dropFrame = frameNo
+                    }
+                }.apply {
+                    background = shape(if (o.gravity) CgiTheme.VIOLET_DARK else CgiTheme.SURFACE, 10f, CgiTheme.LINE)
+                }))
+            }
             gap(sectionHead(R.drawable.ic_globe, "آسمان و هوا"))
             add(dropdown(listOf("شب", "غروب", "روز", "ابری"), 2, "آسمان: ") { i ->
                 once {

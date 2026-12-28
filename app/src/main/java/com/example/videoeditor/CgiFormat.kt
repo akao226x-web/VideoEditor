@@ -74,6 +74,8 @@ internal object CgiFormat {
             .put("blend", o.blend.name)
             .put("parent", o.parent)
             .put("open", o.open)
+            .put("gravity", o.gravity)
+            .put("drop", o.dropFrame)
         o.edits?.offsets?.let { off ->
             val sparse = JSONArray()
             for (v in 0 until off.size / 3) {
@@ -138,6 +140,8 @@ internal object CgiFormat {
         obj.blend = enumOr(o.optString("blend"), CgiBlend.NORMAL)
         obj.parent = o.optInt("parent", 0)
         obj.open = o.optBoolean("open", true)
+        obj.gravity = o.optBoolean("gravity", false)
+        obj.dropFrame = o.optInt("drop", 0)
         val sculptSize = o.optInt("sculptSize", 0)
         val paintSize = o.optInt("paintSize", 0)
         var offsets: FloatArray? = null
