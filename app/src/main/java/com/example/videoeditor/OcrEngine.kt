@@ -178,17 +178,20 @@ object OcrEngine {
                 val text = iterator.getUTF8Text(TessBaseAPI.PageIteratorLevel.RIL_WORD)?.trim().orEmpty()
                 val confidence = iterator.confidence(TessBaseAPI.PageIteratorLevel.RIL_WORD)
                 val rect: Rect = iterator.getBoundingRect(TessBaseAPI.PageIteratorLevel.RIL_WORD)
-                if (text.any { it.isLetterOrDigit() } && confidence >= 40f && !rect.isEmpty()) {
+                if (text.isNotEmpty() && confidence >= 40f && !rect.isEmpty()) {
                     val box = Box(
                         (rect.left / scale).roundToInt(), (rect.top / scale).roundToInt(),
                         (rect.right / scale).roundToInt(), (rect.bottom / scale).roundToInt()
                     ).clip(source.width, source.height)
                     // A face, a tree or a wall can get a word guessed out of it; writing has two clean colours
-                    if (!box.isEmpty() && looksLikeWriting(source, box)) words.add(OcrWord(text, box, confidence, max(line, 0), max(paragraph, 0)))
+                    // Lone punctuation is kept too: it is taken away with the line it belongs to
+                    if (!box.isEmpty() && (text.none { it.isLetterOrDigit() } || looksLikeWriting(source, box))) {
+                        words.add(OcrWord(text, box, confidence, max(line, 0), max(paragraph, 0)))
+                    }
                 }
             } while (iterator.next(TessBaseAPI.PageIteratorLevel.RIL_WORD))
             iterator.delete()
-            return OcrResult(source.width, source.height, words)
+            return OcrResult(source.width, source.height, SmartLayout.arrange(words))
         } finally {
             if (small !== source) small.recycle()
             engine.clear()
@@ -234,10 +237,16 @@ object OcrEngine {
         if (b.isEmpty()) return ""
         return try {
             engine.setPageSegMode(if (b.w > b.h * 2) TessBaseAPI.PageSegMode.PSM_SINGLE_LINE else TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK)
-            val crop = Bitmap.createBitmap(source, b.l, b.t, b.w, b.h)
-            engine.setImage(crop)
+            // Small writing is read far better when it is enlarged and has some room around it
+            val room = max(8, b.h / 4)
+            val wide = b.inflate(room).clip(source.width, source.height)
+            val zoom = (96f / b.h).coerceIn(1f, 4f)
+            val crop = Bitmap.createBitmap(source, wide.l, wide.t, wide.w, wide.h)
+            val big = if (zoom > 1f) Bitmap.createScaledBitmap(crop, (wide.w * zoom).roundToInt(), (wide.h * zoom).roundToInt(), true) else crop
+            engine.setImage(big)
             val text = engine.getUTF8Text()?.trim().orEmpty()
-            crop.recycle()
+            if (big !== crop) big.recycle()
+            if (crop !== source) crop.recycle()
             text
         } catch (e: Exception) {
             ""

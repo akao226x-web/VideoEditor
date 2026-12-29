@@ -2,6 +2,8 @@ package com.example.videoeditor
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Rect
 import kotlin.math.cos
 import kotlin.math.max
@@ -36,13 +38,22 @@ object SmartEdit {
         val patches = ArrayList<Patch>()
         val methods = ArrayList<String>()
         if (remove) {
+            // With several lines each one is rebuilt on top of the ones before it, so that a patch
+            // never brings back letters that an earlier patch took away
+            val work = if (lines.size > 1) source.copy(Bitmap.Config.ARGB_8888, true) else source
+            val canvas = if (work !== source) Canvas(work) else null
+            fun keep(patch: Patch) {
+                patches.add(patch)
+                canvas?.drawBitmap(patch.bitmap, patch.left.toFloat(), patch.top.toFloat(), null)
+            }
             for (line in lines) {
                 val reachX = min(3 * line.w, 300)
                 val reachY = min(3 * line.h, 200)
                 val area = line.inflate(reachX, reachY).clip(source.width, source.height)
-                val win = toPx(source, area)
+                val win = toPx(work, area)
                 val box = Box(line.l - area.l, line.t - area.t, line.r - area.l, line.b - area.t)
-                    .inflate(max(2, line.h / 20)).clip(win.w, win.h)
+                    // Dots and marks often reach a little above and below the box of a word
+                    .inflate(max(2, line.h / 20), max(3, line.h / 8)).clip(win.w, win.h)
                 val glyphs = SmartPixels.glyphMask(win, box)
                 val grown = SmartPixels.grow(glyphs.mask, glyphs.box.w, glyphs.box.h, SmartPixels.growRadius(glyphs.box.h))
                 val mask = BooleanArray(win.w * win.h)
@@ -66,7 +77,7 @@ object SmartEdit {
                     methods.add("calm")
                     val picture = Bitmap.createBitmap(region.w, region.h, Bitmap.Config.ARGB_8888)
                     picture.setPixels(calm, 0, region.w, 0, 0, region.w, region.h)
-                    patches.add(Patch(area.l + region.l, area.t + region.t, picture))
+                    keep(Patch(area.l + region.l, area.t + region.t, picture))
                     continue
                 }
                 val done = SmartPixels.remove(win, mask)
@@ -82,8 +93,9 @@ object SmartEdit {
                 for (y in 0 until ph) System.arraycopy(win.data, (pt + y) * win.w + pl, colors, y * pw, pw)
                 val bitmap = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
                 bitmap.setPixels(colors, 0, pw, 0, 0, pw, ph)
-                patches.add(Patch(area.l + pl, area.t + pt, bitmap))
+                keep(Patch(area.l + pl, area.t + pt, bitmap))
             }
+            if (work !== source) work.recycle()
         }
         return Removal(patches, look, methods)
     }
@@ -109,73 +121,82 @@ object SmartEdit {
         return if (r < 0) Rect(0, 0, w, h) else Rect(l, t, r + 1, b + 1)
     }
 
-    /** How many pixels apart the lines of a text picture are, relative to the height of one line of ink. */
-    private fun linePitch(bitmap: Bitmap): Float {
-        val w = bitmap.width
-        val h = bitmap.height
-        val row = IntArray(w)
-        val starts = ArrayList<Int>()
-        var heights = 0
-        var runs = 0
-        var inside = false
-        var runStart = 0
-        for (y in 0..h) {
-            var ink = false
-            if (y < h) {
-                bitmap.getPixels(row, 0, w, 0, y, w, 1)
-                for (x in 0 until w) if ((row[x] ushr 24) > 40) { ink = true; break }
-            }
-            if (ink && !inside) { inside = true; runStart = y; starts.add(y) }
-            if (!ink && inside) { inside = false; heights += y - runStart; runs++ }
-        }
-        if (starts.size < 2 || runs == 0) return 0f
-        val pitch = (starts.last() - starts.first()).toFloat() / (starts.size - 1)
-        return pitch / (heights.toFloat() / runs)
-    }
+    /** The picture width a rewritten text may use before it wraps: only the line breaks typed by the person count. */
+    const val NO_WRAP = 8000
 
     /**
      * A text layer for the photo editor: the new text in the font, colour, thickness, size, turn and place
-     * of the old one. script is 0 Latin, 1 Persian or Arabic, 2 Japanese.
+     * of the old one. script is 0 Latin, 1 Persian or Arabic, 2 Japanese. oldText is what was there (empty
+     * when unknown) and says how big the letters were, whatever the new words are. With below the old
+     * writing stays and the new text is put under it.
      */
     fun textLayer(
         context: Context, id: Long, look: SmartPixels.Look, text: String, script: Int, lay: PhotoPainter.Lay, baseWidth: Int,
-        font: Pair<Int, Int>? = null
+        oldText: String, fit: SmartPlace.Fit, below: Boolean, font: Pair<Int, Int>? = null
     ): PLayer? {
         if (text.isBlank()) return null
-        // The font that wrote the old letters best, or else one picked from the look
-        val (fontIndex, weight) = font ?: SmartFonts.choose(look, script)
-        val lines = text.count { it == '\n' } + 1
-        var layer = TextLayer(
-            text, id, 0, 1000, color = look.color, background = 0, size = 100f, font = fontIndex, weight = weight, align = look.align
-        )
-        if (look.border != 0) layer = layer.copy(stroke = look.border, strokeWidth = 0.04f)
-        var bitmap = TextRender.bitmap(context, layer, 3000)
-        if (lines > 1 && look.lines > 1) {
-            val current = linePitch(bitmap)
-            if (current > 0f) {
-                layer = layer.copy(lineGap = (look.lineGap / current).coerceIn(0.5f, 3f))
-                bitmap.recycle()
-                bitmap = TextRender.bitmap(context, layer, 3000)
-            }
-        }
-        var ink = inkOf(bitmap)
+        // The font that wrote the old letters best, or else one picked from the look; a font matched on
+        // one writing says nothing about another
+        val same = oldText.isNotBlank() && OcrResult.script(oldText) == script
+        val (fontIndex, weight) = font?.takeIf { same } ?: SmartFonts.choose(look, script)
         val perPixel = lay.img.width() / baseWidth
         val lineHeight = look.lineHeight * perPixel
-        val wantedHeight = lineHeight * (lines + (lines - 1) * max(0f, look.lineGap - 1f))
-        val wantedWidth = look.textWidth * perPixel
-        // Render at about the final size, so that nothing is stretched
-        var scale = min(wantedHeight / ink.height(), wantedWidth * 1.8f / ink.width())
-        val size = (100f * scale).coerceIn(24f, 700f)
-        if (size < 85f || size > 115f) {
-            layer = layer.copy(size = size)
-            bitmap.recycle()
-            bitmap = TextRender.bitmap(context, layer, 4000)
-            ink = inkOf(bitmap)
-            scale = min(wantedHeight / ink.height(), wantedWidth * 1.8f / ink.width())
+        val textWidth = look.textWidth * perPixel
+        var layer = TextLayer(
+            text, id, 0, 1000, color = look.color, background = 0, size = 100f, font = fontIndex, weight = weight, align = fit.align
+        )
+        if (look.border != 0) layer = layer.copy(stroke = look.border, strokeWidth = 0.04f)
+
+        fun draw(content: String) = TextRender.bitmap(context, layer.copy(content = content), NO_WRAP)
+
+        // The size comes from the old words: the same letters must come out as big as they were
+        val reference = oldText.ifBlank { text }
+        val widest = reference.split('\n').maxByOrNull { it.length }.orEmpty().ifBlank { text }
+        val probe = draw(widest)
+        val probeInk = inkOf(probe)
+        val wanted = if (same) {
+            SmartPlace.scale(lineHeight, probeInk.height().toFloat(), textWidth, probeInk.width().toFloat())
+        } else lineHeight / max(1, probeInk.height())
+        probe.recycle()
+        // Rendered at about the final size, so that nothing is stretched
+        // A very long line is rendered smaller and enlarged, so that its picture stays affordable
+        val long = draw(text)
+        val widthLimit = 100f * 3500f / long.width
+        long.recycle()
+        val size = min((100f * wanted).coerceIn(40f, 700f), widthLimit).coerceAtLeast(12f)
+        var scale = 100f * wanted / size
+        layer = layer.copy(size = size)
+        if (look.lines > 1 && look.lineGap > 0f) {
+            val paint = Paint()
+            TextRender.applyFont(context, paint, fontIndex, if (weight > 0) weight else 600)
+            paint.textSize = size
+            val natural = paint.fontMetrics.descent - paint.fontMetrics.ascent
+            layer = layer.copy(lineGap = (look.lineGap * lineHeight / scale / natural).coerceIn(0.5f, 3f))
         }
-        // The ink is not exactly in the middle of its picture; the picture is moved to make up for it
-        val offsetX = (bitmap.width / 2f - (ink.left + ink.right) / 2f) * scale
-        val offsetY = (bitmap.height / 2f - (ink.top + ink.bottom) / 2f) * scale
+        val old = draw(reference)
+        val oldInk = inkOf(old)
+        val oldHeight = old.height
+        val oldMiddle = (oldInk.top + oldInk.bottom) / 2f
+        old.recycle()
+        val bitmap = draw(text)
+        val ink = inkOf(bitmap)
+        // A longer text is made smaller only when there is no room for it
+        val room = max(fit.maxWidth * perPixel, textWidth)
+        if (ink.width() * scale > room) scale = room / ink.width()
+
+        // Offsets from the middle of the old writing to the middle of the new picture, before turning
+        val offsetX = when (fit.align) {
+            0 -> -textWidth / 2 + (bitmap.width / 2f - ink.left) * scale
+            2 -> textWidth / 2 + (bitmap.width / 2f - ink.right) * scale
+            else -> (bitmap.width / 2f - (ink.left + ink.right) / 2f) * scale
+        }
+        // The baseline stays where it was: the two pictures are matched by their lines, not by their ink
+        var offsetY = (oldHeight / 2f - oldMiddle) * scale
+        if (below) {
+            val down = (look.ink.h * perPixel + lineHeight) * 0.5f + ink.height() * scale * 0.5f
+            val fits = lay.img.top + look.ink.cy * perPixel + down + ink.height() * scale / 2 <= lay.img.bottom
+            offsetY += if (fits) down else -down
+        }
         val a = Math.toRadians(look.angle.toDouble())
         val rx = offsetX * cos(a).toFloat() - offsetY * sin(a).toFloat()
         val ry = offsetX * sin(a).toFloat() + offsetY * cos(a).toFloat()
@@ -183,7 +204,7 @@ object SmartEdit {
         val centerY = lay.img.top + look.ink.cy * perPixel + ry
         return PLayer(
             id, PLayer.TEXT, bitmap, x = centerX / lay.cw, y = centerY / lay.ch, size = bitmap.width * scale / lay.cw,
-            rotation = look.angle, text = layer
+            rotation = look.angle, text = layer, wrap = NO_WRAP
         )
     }
 }

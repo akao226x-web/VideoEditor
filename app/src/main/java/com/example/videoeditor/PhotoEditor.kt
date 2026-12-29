@@ -317,7 +317,7 @@ class PhotoView(context: Context) : View(context) {
     }
 
     /** The picked words grown to whole lines or paragraphs when that is the unit. */
-    private fun expand(ids: List<Int>): List<Int> {
+    fun expand(ids: List<Int>): List<Int> {
         val r = ocr ?: return ids
         return when (pickUnit) {
             1 -> ids.flatMap { r.lineOf(it) }.distinct().sorted()
@@ -471,7 +471,10 @@ class PhotoView(context: Context) : View(context) {
             if (sel == null || hit(mx, my, st)?.id != sel.id) forceZoom = true
         }
         val canZoom = mode != Mode.CROP && (mode != Mode.LAYERS || selectedId == null || forceZoom)
-        if (canZoom && (zooming || e.pointerCount >= 2)) return zoomTouch(e)
+        if (canZoom && (zooming || e.pointerCount >= 2)) {
+            if (mode == Mode.TEXTPICK) { pickGrab = 0; manualFrom = null; manualTo = null }
+            return zoomTouch(e)
+        }
         val emptyDown = mode == Mode.LAYERS && e.actionMasked == MotionEvent.ACTION_DOWN && hit(e.x, e.y, st) == null
         if (mode == Mode.LAYERS && zoom > 1f && (panning || emptyDown)) {
             if (emptyDown) { selectedId = null; onSelect?.invoke(null) }
@@ -1548,7 +1551,16 @@ class PhotoEditorActivity : AppCompatActivity() {
         openPanel("شکل‌ها", PhotoView.Mode.LAYERS, build) { layerPanel = null }
     }
 
-    private fun renderText(layer: TextLayer) = TextRender.bitmap(this, layer, 1080)
+    private fun renderText(layer: TextLayer, wrap: Int = 1080) = TextRender.bitmap(this, layer, wrap)
+
+    /**
+     * The layer with its text drawn again. A layer's size is the width of its picture, so it follows the
+     * picture: otherwise a longer text would come out in smaller letters and a shorter one in huge ones.
+     */
+    private fun redrawn(layer: PLayer, text: TextLayer): PLayer {
+        val picture = renderText(text, layer.wrap)
+        return layer.copy(text = text, bitmap = picture, size = layer.size * picture.width / layer.bitmap.width)
+    }
 
     // ---------- smart text: find, pick, rewrite and take away the writing in the picture ----------
 
@@ -1634,6 +1646,7 @@ class PhotoEditorActivity : AppCompatActivity() {
             val result = ocrResult ?: return
             if (ids.isEmpty() || scanning || working) return
             val lines = lineBoxes(result, ids)
+            val oldText = result.textOf(ids)
             // The widest line of the old words says which font they were written in
             val widest = ids.sorted().groupBy { result.words[it].para to result.words[it].line }.values
                 .maxByOrNull { group -> result.box(group)?.w ?: 0 }
@@ -1668,7 +1681,9 @@ class PhotoEditorActivity : AppCompatActivity() {
                         return@runOnUiThread
                     }
                     val lay = PhotoPainter.layout(state)
-                    val layer = SmartEdit.textLayer(this, nextId, done.look, newText, script, lay, state.base.width, font)
+                    val fit = if (add) SmartPlace.Fit(result.width * 0.95f, done.look.align)
+                    else SmartPlace.fit(result, ids, done.look.align)
+                    val layer = SmartEdit.textLayer(this, nextId, done.look, newText, script, lay, state.base.width, oldText, fit, add, font)
                     var next = state.copy(patches = state.patches + done.patches)
                     if (layer != null) {
                         nextId++
@@ -1697,7 +1712,6 @@ class PhotoEditorActivity : AppCompatActivity() {
         }
 
         fun editDialog(initial: String, add: Boolean) {
-            val result = ocrResult ?: return
             val ids = picked
             val input = EditText(this).apply {
                 setText(initial)
@@ -1749,12 +1763,21 @@ class PhotoEditorActivity : AppCompatActivity() {
                 .setView(box)
                 .setPositiveButton("اعمال") { _, _ ->
                     val text = input.text.toString().trim()
+                    // Emptying the box of a rewrite takes the writing away
                     if (text.isNotEmpty()) applyEdit(ids, text, if (script >= 0) script else OcrResult.script(text), add)
+                    else if (!add) applyEdit(ids, "", 0, false)
                 }
                 .setNegativeButton("لغو", null)
                 .show()
             input.setSelection(input.text.length)
-            if (result.words.isEmpty()) return
+        }
+
+        fun unit(value: Int) {
+            view.pickUnit = value
+            view.manualMode = false
+            picked = view.expand(picked)
+            view.picked = picked
+            rebuild(build)
         }
 
         view.onPick = { ids ->
@@ -1778,12 +1801,15 @@ class PhotoEditorActivity : AppCompatActivity() {
                     if (!panelOpen || current == null || sourceKey() != key) return@runOnUiThread
                     val line = (current.words.maxOfOrNull { it.line } ?: -1) + 1
                     val paragraph = (current.words.maxOfOrNull { it.para } ?: -1) + 1
-                    val words = current.words + OcrWord(text.replace('\n', ' '), box, 100f, line, paragraph, true)
+                    val marked = OcrWord(text.replace('\n', ' '), box, 100f, line, paragraph, true)
+                    // The marked region stands for whatever was found inside it
+                    val rest = current.words.filterNot { box.contains(it.box.cx, it.box.cy) }
+                    val words = SmartLayout.arrange(rest + marked)
                     ocrResult = OcrResult(current.width, current.height, words)
                     ocrFor = key
                     view.ocr = ocrResult
                     view.manualMode = false
-                    picked = listOf(words.size - 1)
+                    picked = listOf(words.indexOfFirst { it.manual && it.box == box })
                     view.picked = picked
                     rebuild(build)
                 }
@@ -1808,9 +1834,9 @@ class PhotoEditorActivity : AppCompatActivity() {
                 else -> {
                     box.addView(label(if (message.isNotEmpty()) message else "${result.words.size} کلمه پیدا شد؛ روی کلمه بزن یا انگشتت رو روی چند کلمه بکش."))
                     box.addView(strip(listOf(
-                        chip("کلمه", view.pickUnit == 0 && !view.manualMode) { view.pickUnit = 0; view.manualMode = false; rebuild(build) },
-                        chip("خط", view.pickUnit == 1 && !view.manualMode) { view.pickUnit = 1; view.manualMode = false; rebuild(build) },
-                        chip("پاراگراف", view.pickUnit == 2 && !view.manualMode) { view.pickUnit = 2; view.manualMode = false; rebuild(build) },
+                        chip("کلمه", view.pickUnit == 0 && !view.manualMode) { unit(0) },
+                        chip("خط", view.pickUnit == 1 && !view.manualMode) { unit(1) },
+                        chip("پاراگراف", view.pickUnit == 2 && !view.manualMode) { unit(2) },
                         chip(if (view.manualMode) "انتخاب دستی ✓" else "انتخاب دستی", view.manualMode) { view.manualMode = !view.manualMode; rebuild(build) },
                         chip("همه", false) {
                             picked = result.words.indices.toList()
@@ -1948,7 +1974,7 @@ class PhotoEditorActivity : AppCompatActivity() {
         fun updateText(change: (TextLayer) -> TextLayer) {
             val sel = selectedLayer()?.takeIf { it.kind == PLayer.TEXT } ?: return
             val text = change(sel.text ?: return)
-            apply(state.copy(layers = state.layers.map { if (it.id == sel.id) it.copy(text = text, bitmap = renderText(text)) else it }))
+            apply(state.copy(layers = state.layers.map { if (it.id == sel.id) redrawn(it, text) else it }))
         }
         /** The settings below work on a plain text, so a drawn style is put away first. */
         fun plainEdit(change: (TextLayer) -> TextLayer) = updateText { change(if (it.style > 0) TextStyles.plain(it) else it) }
@@ -2031,7 +2057,7 @@ class PhotoEditorActivity : AppCompatActivity() {
                             box.addView(label("این متن یک استایل آماده دارد و رنگ، حاشیه، سایه و پس‌زمینه‌اش از خود استایل می‌آید. برای تنظیم دستی، استایل را بردار."))
                             box.addView(strip(listOf(chip("برداشتن استایل", true) { updateText { TextStyles.plain(it) }; rebuild(build) })))
                         } else when (sub) {
-                            0 -> box.addView(slider("اندازه", text.size.roundToInt(), 24, 220) { v -> updateText { it.copy(size = v.toFloat()) } })
+                            0 -> box.addView(slider("اندازه", text.size.roundToInt(), 24, maxOf(220, text.size.roundToInt())) { v -> updateText { it.copy(size = v.toFloat()) } })
                             1 -> {
                                 box.addView(label("رنگ متن"))
                                 box.addView(swatches(text.color) { c -> updateText { it.copy(color = c) }; rebuild(build) })

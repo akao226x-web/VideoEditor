@@ -100,6 +100,145 @@ class OcrResult(val width: Int, val height: Int, val words: List<OcrWord>) {
     }
 }
 
+/**
+ * Puts the recognised words into real lines and paragraphs, in the order they are read. The recogniser
+ * often calls every word of scattered text a line of its own, and can give a Persian line from left to
+ * right, so the places of the boxes decide here. A region marked by hand always stays on its own.
+ */
+object SmartLayout {
+    private class Group(var box: Box, val words: MutableList<OcrWord>)
+
+    private fun real(w: OcrWord) = w.manual || w.text.any { it.isLetterOrDigit() }
+
+    private fun overlap(a0: Int, a1: Int, b0: Int, b1: Int) = min(a1, b1) - max(a0, b0)
+
+    private fun sameLine(a: Box, b: Box): Boolean {
+        val small = min(a.h, b.h)
+        val big = max(a.h, b.h)
+        return overlap(a.t, a.b, b.t, b.b) >= small * 0.5f && small >= big * 0.3f &&
+            -overlap(a.l, a.r, b.l, b.r) <= big * 1.2f
+    }
+
+    private fun sameParagraph(a: Box, b: Box): Boolean {
+        val small = min(a.h, b.h)
+        val big = max(a.h, b.h)
+        return small >= big * 0.6f && -overlap(a.t, a.b, b.t, b.b) <= big * 0.8f && overlap(a.l, a.r, b.l, b.r) > 0
+    }
+
+    private fun merge(groups: MutableList<Group>, together: (Box, Box) -> Boolean) {
+        var changed = true
+        while (changed) {
+            changed = false
+            var i = 0
+            while (i < groups.size) {
+                var j = i + 1
+                while (j < groups.size) {
+                    val a = groups[i]
+                    val b = groups[j]
+                    if (a.words.none { it.manual } && b.words.none { it.manual } && together(a.box, b.box)) {
+                        a.box = a.box.union(b.box)
+                        a.words.addAll(b.words)
+                        groups.removeAt(j)
+                        changed = true
+                    } else j++
+                }
+                i++
+            }
+        }
+    }
+
+    /** The words of one line in reading order: Persian from the right, with Latin words and numbers kept together. */
+    private fun order(words: List<OcrWord>): List<OcrWord> {
+        val rtl = words.count { OcrResult.script(it.text) == 1 }
+        val ltr = words.count { w -> w.text.any { it.isLetter() } && OcrResult.script(w.text) != 1 }
+        if (rtl == 0 || rtl < ltr) return words.sortedBy { it.box.cx }
+        val out = ArrayList<OcrWord>()
+        val run = ArrayList<OcrWord>()
+        fun flush() {
+            out.addAll(run.asReversed())
+            run.clear()
+        }
+        for (w in words.sortedByDescending { it.box.cx }) {
+            val latin = OcrResult.script(w.text) != 1 && w.text.any { it.isLetterOrDigit() }
+            if (latin) run.add(w) else { flush(); out.add(w) }
+        }
+        flush()
+        return out
+    }
+
+    fun arrange(words: List<OcrWord>): List<OcrWord> {
+        val lines = words.map { Group(it.box, mutableListOf(it)) }.toMutableList()
+        merge(lines, ::sameLine)
+        // A lone dash or dot that belongs to no word is a speck of the picture
+        lines.removeAll { line -> line.words.none { real(it) } }
+        val parent = IntArray(lines.size) { it }
+        fun root(i: Int): Int = if (parent[i] == i) i else root(parent[i]).also { parent[i] = it }
+        for (i in lines.indices) for (j in i + 1 until lines.size) {
+            if (lines[i].words.none { it.manual } && lines[j].words.none { it.manual } && sameParagraph(lines[i].box, lines[j].box)) {
+                parent[root(j)] = root(i)
+            }
+        }
+        val grouped = lines.indices.groupBy { root(it) }.values
+            .map { ids -> ids.map { lines[it] }.sortedBy { it.box.cy } }
+            .sortedWith(compareBy<List<Group>>({ p -> p.minOf { it.box.t } }, { p -> p.minOf { it.box.l } }))
+        val out = ArrayList<OcrWord>(words.size)
+        var line = 0
+        grouped.forEachIndexed { paragraph, members ->
+            for (group in members) {
+                for (w in order(group.words)) out.add(w.copy(line = line, para = paragraph))
+                line++
+            }
+        }
+        return out
+    }
+}
+
+/** Where a rewritten text may go and how big its letters are. */
+object SmartPlace {
+    /** The widest the new text may be, in picture pixels, and the side that stays put (0 left, 1 centre, 2 right). */
+    data class Fit(val maxWidth: Float, val align: Int)
+
+    fun fit(result: OcrResult, ids: Collection<Int>, align: Int): Fit {
+        val box = result.box(ids) ?: return Fit(result.width.toFloat(), align)
+        val oneLine = ids.map { result.words[it].line to result.words[it].para }.distinct().size == 1
+        val gap = box.h * 0.15f
+        var left: Float? = null
+        var right: Float? = null
+        if (oneLine) for ((i, w) in result.words.withIndex()) {
+            if (i in ids || min(w.box.b, box.b) - max(w.box.t, box.t) < min(w.box.h, box.h) * 0.5f) continue
+            if (w.box.cx < box.cx) left = max(left ?: 0f, w.box.r + gap)
+            else right = min(right ?: result.width.toFloat(), w.box.l - gap)
+        }
+        val wanted = box.w * 1.6f
+        val l = left
+        val r = right
+        // Other words stay on the line: the text grows only into the room that is really free
+        return when {
+            l != null && r != null -> Fit(max(box.w.toFloat(), min(wanted, 2 * min(box.cx - l, r - box.cx))), 1)
+            l != null -> Fit(max(box.w.toFloat(), min(wanted, result.width - max(l, box.l.toFloat()))), 0)
+            r != null -> Fit(max(box.w.toFloat(), min(wanted, min(r, box.r.toFloat()))), 2)
+            else -> {
+                val room = when (align) {
+                    0 -> (result.width - box.l).toFloat()
+                    2 -> box.r.toFloat()
+                    else -> 2 * min(box.cx, result.width - box.cx)
+                }
+                Fit(max(box.w.toFloat(), min(wanted, room)), align)
+            }
+        }
+    }
+
+    /**
+     * How much a rendering of the old words must be scaled to be as big as the old letters: the height
+     * decides, and the width corrects it a little for fonts that are wider or narrower.
+     */
+    fun scale(height: Float, renderedHeight: Float, width: Float, renderedWidth: Float): Float {
+        val byHeight = height / max(1f, renderedHeight)
+        val byWidth = width / max(1f, renderedWidth)
+        return byHeight * sqrt((byWidth / byHeight).coerceIn(0.75f, 1.25f))
+    }
+}
+
 /** A picture as plain numbers (ARGB), cut from a bitmap by the Android side. */
 class Px(val w: Int, val h: Int, val data: IntArray) {
     operator fun get(x: Int, y: Int): Int = data[y * w + x]

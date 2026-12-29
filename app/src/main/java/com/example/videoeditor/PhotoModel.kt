@@ -35,7 +35,9 @@ data class PLayer(
     val filterAmount: Float = 1f,
     val bright: Float = 0f,
     val contrast: Float = 0f,
-    val sat: Float = 0f
+    val sat: Float = 0f,
+    /** For texts: the width in pixels at which a long line wraps. */
+    val wrap: Int = 1080
 ) {
     companion object {
         const val SHAPE = 0
