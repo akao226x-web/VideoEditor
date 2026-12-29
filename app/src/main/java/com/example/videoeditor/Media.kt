@@ -34,12 +34,16 @@ object Media {
         return if (copied) Uri.fromFile(file) else null
     }
 
-    /** Removes copies that no saved project uses any more. */
-    fun cleanUp(context: Context, projects: List<Project>) {
+    /**
+     * Removes copies that no saved project uses any more. Only copies made before the projects were read are
+     * looked at, so one that is being imported meanwhile is left alone.
+     */
+    fun cleanUp(context: Context, projects: List<Project>, readAt: Long) {
         val used = projects.flatMap { project ->
-            project.clips.map { it.uri } + project.sounds.map { it.uri } + project.overlays.map { it.uri }
+            project.clips.map { it.uri } + project.sounds.map { it.uri } + project.overlays.map { it.uri } +
+                project.clips.mapNotNull { it.chroma?.background } + project.overlays.mapNotNull { it.chroma?.background }
         }.mapNotNull { it.path }.toSet()
-        folder(context).listFiles()?.filter { it.path !in used }?.forEach { it.delete() }
+        folder(context).listFiles()?.filter { it.path !in used && it.lastModified() < readAt }?.forEach { it.delete() }
     }
 
     /** A picture, upright and no larger than maxSide. */

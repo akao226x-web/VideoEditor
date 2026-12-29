@@ -89,12 +89,12 @@ internal class CgiVideoExport(
         }
         val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
         val caps = codec.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
-        caps.videoCapabilities?.bitrateRange?.upper?.let { most ->
-            format.setInteger(MediaFormat.KEY_BIT_RATE, minOf(bitrate(w, h, fps, r.fine), most))
-        }
+        val rate = minOf(bitrate(w, h, fps, r.fine), caps.videoCapabilities?.bitrateRange?.upper ?: Int.MAX_VALUE)
+        format.setInteger(MediaFormat.KEY_BIT_RATE, rate)
         // Without asking, many phones use the simplest profile, which smears moving pictures
         val high = MediaCodecInfo.CodecProfileLevel.AVCProfileHigh
-        val level = caps.profileLevels.filter { it.profile == high }.maxOfOrNull { it.level }
+        val most = caps.profileLevels.filter { it.profile == high }.maxOfOrNull { it.level }
+        val level = AvcLevel.needed(w, h, fps, rate)?.takeIf { most != null && it <= most }
         val muxer = MediaMuxer(silent.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         val info = MediaCodec.BufferInfo()
         val shot = CgiShot(context.resources.displayMetrics.density)
@@ -142,6 +142,7 @@ internal class CgiVideoExport(
             }
         }
 
+        var broken: Throwable? = null
         try {
             try {
                 if (level != null) {
@@ -149,14 +150,15 @@ internal class CgiVideoExport(
                     format.setInteger(MediaFormat.KEY_LEVEL, level)
                 }
                 codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                codec.start()
             } catch (e: Exception) {
                 // An encoder that refuses the better profile is set up the plain way
                 codec.reset()
                 format.removeKey(MediaFormat.KEY_PROFILE)
                 format.removeKey(MediaFormat.KEY_LEVEL)
                 codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+                codec.start()
             }
-            codec.start()
             codecStarted = true
             for (i in 0 until frames) {
                 if (cancelled) break
@@ -197,10 +199,15 @@ internal class CgiVideoExport(
         } finally {
             if (codecStarted) runCatching { codec.stop() }
             runCatching { codec.release() }
-            if (started) runCatching { muxer.stop() }
+            if (started) runCatching { muxer.stop() }.onFailure { broken = it }
             runCatching { muxer.release() }
             bitmap.recycle()
             large?.recycle()
+        }
+        // A file that could not be closed properly does not play: that is reported, not saved
+        if (!cancelled) {
+            broken?.let { throw it }
+            if (!started) error("ویدیویی ساخته نشد")
         }
     }
 

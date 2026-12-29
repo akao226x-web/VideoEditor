@@ -2,6 +2,7 @@ package com.example.videoeditor
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
@@ -15,6 +16,7 @@ import androidx.annotation.OptIn
 import androidx.media3.common.C
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.OverlaySettings
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.audio.DefaultGainProvider
@@ -35,7 +37,20 @@ import androidx.media3.transformer.Effects
 import java.io.File
 
 fun Clip.toMediaItem(): MediaItem =
-    if (photo) photoItem(uri, endMs - startMs) else clipped(uri, startMs, endMs)
+    if (photo) photoItem(uri, endMs - startMs).buildUpon().setMimeType(pictureType(uri)).build() else clipped(uri, startMs, endMs)
+
+/**
+ * The export takes a picture for a picture only when it knows its type. Imported files have no ending, so
+ * the type is read from the file itself; anything unusual is called PNG, which only selects the picture reader.
+ */
+private fun pictureType(uri: Uri): String {
+    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    uri.path?.let { BitmapFactory.decodeFile(it, options) }
+    return options.outMimeType?.takeIf {
+        it == MimeTypes.IMAGE_JPEG || it == MimeTypes.IMAGE_PNG || it == MimeTypes.IMAGE_WEBP ||
+            it == MimeTypes.IMAGE_HEIF || it == MimeTypes.IMAGE_HEIC || it == MimeTypes.IMAGE_BMP
+    } ?: MimeTypes.IMAGE_PNG
+}
 
 fun photoItem(uri: Uri, length: Long): MediaItem = MediaItem.Builder().setUri(uri).setImageDurationMs(length).build()
 

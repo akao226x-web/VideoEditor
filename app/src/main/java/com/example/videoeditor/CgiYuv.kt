@@ -63,3 +63,24 @@ internal object CgiYuv {
         }
     }
 }
+
+/** H.264 levels, as the numbers Android uses for them (High profile). */
+internal object AvcLevel {
+    private class Row(val level: Int, val blocksPerSecond: Int, val blocks: Int, val bitsPerSecond: Int)
+
+    private val rows = listOf(
+        Row(0x100, 40_500, 1_620, 12_500_000), Row(0x200, 108_000, 3_600, 17_500_000), Row(0x400, 216_000, 5_120, 25_000_000),
+        Row(0x800, 245_760, 8_192, 25_000_000), Row(0x1000, 245_760, 8_192, 62_500_000), Row(0x2000, 522_240, 8_704, 62_500_000),
+        Row(0x4000, 589_824, 22_080, 168_750_000), Row(0x8000, 983_040, 36_864, 300_000_000),
+        Row(0x10000, 2_073_600, 36_864, 300_000_000)
+    )
+
+    /**
+     * The lowest level that can carry this video, or null when none can. A file marked with a higher level
+     * than it needs is refused by some players.
+     */
+    fun needed(width: Int, height: Int, fps: Int, bitrate: Int): Int? {
+        val blocks = ((width + 15) / 16) * ((height + 15) / 16)
+        return rows.firstOrNull { blocks <= it.blocks && blocks.toLong() * fps <= it.blocksPerSecond && bitrate <= it.bitsPerSecond }?.level
+    }
+}

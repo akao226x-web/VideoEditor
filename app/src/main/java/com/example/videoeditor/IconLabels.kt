@@ -15,6 +15,7 @@ object IconLabels {
 
     private val icons: Map<String, Int> = mapOf(
         "خروجی" to R.drawable.ic_export,
+        "اشتراک‌گذاری" to R.drawable.ic_share_out,
         "منو" to R.drawable.ic_home,
         "انصراف" to R.drawable.ic_close,
         "جاذبه" to R.drawable.ic_cgi_gravity,

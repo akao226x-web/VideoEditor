@@ -76,6 +76,12 @@ object Store {
 
     fun loadAll(context: Context): List<Project> = list(context).map { loadById(context, it.id) }
 
+    /** Every project, or null when one of them cannot be read: then nothing is known about the files it uses. */
+    fun loadAllOrNull(context: Context): List<Project>? = list(context).map { info ->
+        val text = prefs(context).getString("json_${info.id}", null)
+        if (text == null) Project() else parseOrNull(text) ?: return null
+    }
+
     fun savePosition(context: Context, position: Long) {
         val id = currentId(context) ?: return
         prefs(context).edit().putLong("position_$id", position).apply()
@@ -126,7 +132,18 @@ object Store {
         return (0 until array.length()).map { key(array.getJSONArray(it), old) }
     }
 
-    fun save(context: Context, project: Project) {
+    private val tickets = java.util.concurrent.atomic.AtomicLong()
+    private val written = HashMap<String, Long>()
+
+    /** Numbers the states of a project in the order they were taken, so an older one never replaces a newer one. */
+    fun ticket(): Long = tickets.incrementAndGet()
+
+    /**
+     * id and ticket are taken at the moment the project state is, which matters when the writing happens later
+     * on another thread: by then a different project may be open.
+     */
+    fun save(context: Context, project: Project, id: String? = currentId(context), ticket: Long = ticket()) {
+        if (id == null) return
         val clips = list(project.clips) { c ->
             JSONObject().put("uri", c.uri.toString()).put("duration", c.sourceDurationMs)
                 .put("width", c.width).put("height", c.height)
@@ -140,7 +157,7 @@ object Store {
                 .put("volKeys", keys(c.volumeKeys))
                 .put("cutout", cutoutJson(c.cutout))
                 .put("chroma", chromaJson(c.chroma))
-                .put("photo", c.photo).put("adjust", adjustJson(c.adjust))
+                .put("photo", c.photo).put("adjust", adjustJson(c.adjust)).put("velocity", c.velocity)
         }
         val sounds = list(project.sounds) {
             JSONObject().put("id", it.id).put("uri", it.uri.toString()).put("limit", it.limitMs)
@@ -187,9 +204,15 @@ object Store {
         }
         val json = JSONObject().put("effects", effects).put("aspect", project.aspect).put("fill", project.fill).put("clips", clips).put("sounds", sounds)
             .put("texts", texts).put("overlays", overlays).put("masks", MaskStore.toJson(project.masks)).put("camera", keys(project.camera))
-        val id = currentId(context) ?: return
-        prefs(context).edit().putString("json_$id", json.toString()).apply()
-        writeIndex(context, list(context).map { if (it.id == id) it.copy(modified = System.currentTimeMillis()) else it })
+        synchronized(written) {
+            if (ticket < (written[id] ?: 0L)) return
+            // A project that could not be read opens empty: that emptiness must not be written over it
+            val old = prefs(context).getString("json_$id", null)
+            if (project == Project() && old != null && parseOrNull(old) == null) return
+            written[id] = ticket
+            prefs(context).edit().putString("json_$id", json.toString()).apply()
+            writeIndex(context, list(context).map { if (it.id == id) it.copy(modified = System.currentTimeMillis()) else it })
+        }
     }
 
     private fun adjustJson(a: Adjust?): Any = a?.let {
@@ -227,7 +250,9 @@ object Store {
             it.optString("bg").takeIf { s -> s.isNotEmpty() }?.let { s -> Uri.parse(s) })
     }
 
-    private fun parse(text: String): Project = runCatching {
+    private fun parse(text: String): Project = parseOrNull(text) ?: Project()
+
+    private fun parseOrNull(text: String): Project? = runCatching {
         val json = JSONObject(text)
         val clips = read(json, "clips") { o ->
             val keys = o.getJSONArray("keys")
@@ -237,7 +262,7 @@ object Store {
                 o.getInt("rotation"), o.getBoolean("gray"),
                 (0 until keys.length()).map { key(keys.getJSONArray(it), Ease.HOLD) },
                 key(o.getJSONArray("base")), o.optInt("transition"),
-                o.optInt("swipeMs", 300), o.optDouble("swipePower", 0.35).toFloat(), 0, keys(o, "volKeys"),
+                o.optInt("swipeMs", 300), o.optDouble("swipePower", 0.35).toFloat(), o.optInt("velocity"), keys(o, "volKeys"),
                 cutoutOf(o.optJSONObject("cutout")),
                 chromaOf(o.optJSONObject("chroma")),
                 o.optBoolean("photo"),
@@ -314,5 +339,5 @@ object Store {
         }
         Project(clips.map { it.copy(gray = false) }, sounds, texts, overlays, effects, json.optInt("aspect"), json.optBoolean("fill", true),
             MaskStore.fromJson(json.optJSONArray("masks")), keys(json, "camera"))
-    }.getOrDefault(Project())
+    }.getOrNull()
 }

@@ -359,7 +359,7 @@ class MainActivity : AppCompatActivity() {
         Store.close(this)
         project = Project()
         positionMs = 0
-        val keepProjects = Store.loadAll(this); thread { runCatching { Media.cleanUp(this, keepProjects) } }
+        cleanUpMedia()
         buildUi()
         AssistantOverlay.attach(this) { if (home.visibility == View.VISIBLE) "home" else "video" }
         player.setVideoTextureView(texture)
@@ -1324,7 +1324,7 @@ class MainActivity : AppCompatActivity() {
             .setTitle("«${info.name}» حذف شود؟")
             .setPositiveButton("حذف") { _, _ ->
                 Store.delete(this, info.id)
-                val keepProjects = Store.loadAll(this); thread { runCatching { Media.cleanUp(this, keepProjects) } }
+                cleanUpMedia()
                 refreshHome()
             }
             .setNegativeButton("انصراف", null)
@@ -4831,7 +4831,16 @@ class MainActivity : AppCompatActivity() {
     private val saver = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val saveRun = Runnable {
         val snapshot = project
-        saver.execute { runCatching { Store.save(this, snapshot) } }
+        val id = Store.currentId(this)
+        val ticket = Store.ticket()
+        saver.execute { runCatching { Store.save(this, snapshot, id, ticket) } }
+    }
+
+    /** Deletes imported copies nothing points to any more; nothing is deleted when a project cannot be read. */
+    private fun cleanUpMedia() {
+        val readAt = System.currentTimeMillis()
+        val keep = Store.loadAllOrNull(this) ?: return
+        thread { runCatching { Media.cleanUp(this, keep, readAt) } }
     }
 
     /** Saving the project writes every text and effect, so it waits for a quiet moment and runs away from the screen thread. */
@@ -5468,18 +5477,15 @@ class MainActivity : AppCompatActivity() {
                     finishExport()
                     val reason = generateSequence<Throwable>(exportException) { it.cause }
                         .mapNotNull { it.message }.distinct().joinToString("\n")
-                    AlertDialog.Builder(this@MainActivity)
-                        .setTitle("خروجی ساخته نشد")
-                        .setMessage("${exportException.errorCodeName}\n\n$reason\n\nوضوح یا کیفیت را کمتر کن و دوباره امتحان کن.")
-                        .setPositiveButton("باشه", null)
-                        .show()
+                    exportFailed("${exportException.errorCodeName}\n\n$reason")
                 }
             })
             .build()
         transformer = running
         runCatching { running.start(job.composition(), output.absolutePath) }.onFailure {
+            output.delete()
             finishExport()
-            toast("خروجی شروع نشد: ${it.message}")
+            exportFailed(it.message ?: it.javaClass.simpleName)
             return
         }
         trackProgress()
@@ -5514,7 +5520,8 @@ class MainActivity : AppCompatActivity() {
                 put(MediaStore.Video.Media.IS_PENDING, 1)
             }
             var target: Uri? = null
-            val saved = runCatching {
+            val result = runCatching {
+                check(file.length() > 0) { "ویدیوی خالی ساخته شد" }
                 target = contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)!!
                 contentResolver.openOutputStream(target!!)!!.use { out ->
                     file.inputStream().use { it.copyTo(out) }
@@ -5522,14 +5529,76 @@ class MainActivity : AppCompatActivity() {
                 values.clear()
                 values.put(MediaStore.Video.Media.IS_PENDING, 0)
                 contentResolver.update(target!!, values, null, null)
-            }.isSuccess
-            if (!saved) target?.let { contentResolver.delete(it, null, null) }
+            }
+            if (result.isFailure) target?.let { runCatching { contentResolver.delete(it, null, null) } }
             file.delete()
             runOnUiThread {
                 finishExport()
-                toast(if (saved) "ذخیره شد: Movies/VideoEditor" else "ذخیره ناموفق بود")
+                val saved = target
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (result.isSuccess && saved != null) exportSaved(saved)
+                else exportFailed(result.exceptionOrNull()?.message ?: "ذخیره ناموفق بود")
             }
         }
+    }
+
+    private fun exportFailed(reason: String) {
+        if (isFinishing || isDestroyed) return
+        AlertDialog.Builder(this)
+            .setTitle("خروجی ساخته نشد")
+            .setMessage("$reason\n\nوضوح یا کیفیت را کمتر کن و دوباره امتحان کن.")
+            .setPositiveButton("باشه", null)
+            .show()
+    }
+
+    /** The video is in the gallery: a tick, with buttons to watch it, send it on, or go back. */
+    private fun exportSaved(video: Uri) {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(24), dp(24), dp(24), dp(16))
+        }
+        val tick = ImageView(this).apply {
+            setImageResource(R.drawable.ic_check)
+            setColorFilter(Color.WHITE)
+            setPadding(dp(18), dp(18), dp(18), dp(18))
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(VIOLET, RED)).apply { shape = GradientDrawable.OVAL }
+            contentDescription = "ذخیره شد: Movies/VideoEditor"
+            scaleX = 0.3f
+            scaleY = 0.3f
+        }
+        box.addView(tick, LinearLayout.LayoutParams(dp(84), dp(84)))
+        val row = LinearLayout(this).apply { gravity = Gravity.CENTER }
+        box.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(20) })
+        val dialog = AlertDialog.Builder(this).setView(box).create()
+        fun action(icon: Int, name: String, run: () -> Unit) {
+            val button = ImageView(this).apply {
+                setImageResource(icon)
+                setColorFilter(ACCENT)
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+                background = rounded(SURFACE, 24)
+                contentDescription = name
+                tooltipText = name
+                setOnClickListener { run() }
+            }
+            row.addView(button, LinearLayout.LayoutParams(dp(48), dp(48)).apply { setMargins(dp(8), 0, dp(8), 0) })
+        }
+        action(R.drawable.ic_play, "پخش") {
+            runCatching {
+                startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(video, "video/mp4").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+            }
+        }
+        action(R.drawable.ic_share_out, "اشتراک‌گذاری") {
+            val send = Intent(Intent.ACTION_SEND).setType("video/mp4").putExtra(Intent.EXTRA_STREAM, video)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            send.clipData = android.content.ClipData.newRawUri("", video)
+            runCatching { startActivity(Intent.createChooser(send, null)) }
+        }
+        action(R.drawable.ic_close, "بستن") { dialog.dismiss() }
+        dialog.show()
+        dialog.window?.setBackgroundDrawable(rounded(0xFF140D1F.toInt(), 24))
+        tick.animate().scaleX(1f).scaleY(1f).setDuration(280)
+            .setInterpolator(android.view.animation.OvershootInterpolator()).start()
     }
 
     private fun setBusy(isBusy: Boolean) {
