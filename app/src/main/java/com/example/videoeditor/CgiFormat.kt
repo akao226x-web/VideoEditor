@@ -127,11 +127,12 @@ internal object CgiFormat {
 
     private fun JSONObject.f(name: String, fallback: Float): Float = optDouble(name, fallback.toDouble()).toFloat()
 
-    private fun objectFrom(o: JSONObject): CgiObj {
+    /** Null for an item of a kind the app no longer has. */
+    private fun objectFrom(o: JSONObject): CgiObj? {
         val obj = CgiObj(
             o.getInt("id"),
             o.getString("name"),
-            CgiKind.valueOf(o.getString("kind")),
+            CgiKind.values().firstOrNull { it.name == o.getString("kind") } ?: return null,
             CgiMaterial(o.getInt("color"), o.f("metallic", 0f), o.f("gloss", 0.2f), o.f("glow", 0f), o.f("emit", 0f)),
             poseFrom(o.getJSONObject("base")),
             keysFrom(o.getJSONArray("keys"))
@@ -203,7 +204,7 @@ internal object CgiFormat {
         val j = JSONObject(text)
         val s = CgiScene()
         val objs = j.getJSONArray("objects")
-        for (i in 0 until objs.length()) s.objects.add(objectFrom(objs.getJSONObject(i)))
+        for (i in 0 until objs.length()) objectFrom(objs.getJSONObject(i))?.let { s.objects.add(it) }
         // A group link to something that is not a group is dropped rather than hiding the object
         for (o in s.objects) if (o.parent != 0 && (o.kind == CgiKind.GROUP || s.byId(o.parent)?.kind != CgiKind.GROUP)) o.parent = 0
         // Sculpt and paint data saved on the coarser mesh is padded with zeros, so each point keeps its data

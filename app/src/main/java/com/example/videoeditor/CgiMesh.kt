@@ -352,11 +352,6 @@ internal object CgiMeshes {
             CgiKind.TORII -> torii(b)
             CgiKind.LANTERN -> lantern(b)
             CgiKind.GRASS -> grass(b, low)
-            CgiKind.WATERFALL -> {
-                // A standing sheet of water; it flows in worldVerts
-                b.grid(CgiVec(-H, -H, 0f), CgiVec(1f, 0f, 0f), CgiVec(0f, 1f, 0f), if (low) 6 else 16, if (low) 10 else 30, smooth = true)
-                return b.build(true)
-            }
             CgiKind.BUSH -> {
                 blob(b, CgiVec(0f, 0f, 0f), 0.34f, low)
                 blob(b, CgiVec(0.26f, -0.08f, 0.1f), 0.24f, low)

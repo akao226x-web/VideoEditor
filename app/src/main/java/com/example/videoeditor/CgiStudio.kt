@@ -172,13 +172,6 @@ class CgiActivity : AppCompatActivity() {
         AssistantOverlay.attach(this) { "cgi" }
     }
 
-    companion object {
-        /** Folder of a scan that was just taken; its points open in the studio as a model. */
-        const val EXTRA_SCAN_DIR = "scan_dir"
-        private const val SCAN_NAME = "اسکن.ply"
-        private const val SCAN_WAIT_MS = 20 * 60 * 1000L
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val problem = loadStart()
@@ -186,7 +179,6 @@ class CgiActivity : AppCompatActivity() {
         showUi()
         refresh()
         loadAudio()
-        intent.getStringExtra(EXTRA_SCAN_DIR)?.let { waitForScan(File(it)) }
         if (problem != null) Notice.show(this, problem, Notice.Kind.ERROR)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -365,7 +357,6 @@ class CgiActivity : AppCompatActivity() {
         CgiKind.GRASS -> "علف"
         CgiKind.PEBBLE -> "حصا"
         CgiKind.SLAB -> "تخته‌سنگ"
-        CgiKind.WATERFALL -> "آبشار"
         CgiKind.BUSH -> "بوته"
         CgiKind.PINE -> "کاج"
         CgiKind.ROUND_TREE -> "درخت گرد"
@@ -397,7 +388,6 @@ class CgiActivity : AppCompatActivity() {
         CgiKind.SMOKE -> R.drawable.ic_cgi_smoke
         CgiKind.GRASS -> R.drawable.ic_cgi_plane
         CgiKind.PEBBLE, CgiKind.SLAB -> R.drawable.ic_cgi_rock
-        CgiKind.WATERFALL -> R.drawable.ic_cgi_water
         CgiKind.BUSH, CgiKind.PINE, CgiKind.ROUND_TREE -> R.drawable.ic_cgi_tree
         CgiKind.DEAD_TREE -> R.drawable.ic_cgi_dead_tree
         CgiKind.STUMP -> R.drawable.ic_cgi_stump
@@ -424,7 +414,7 @@ class CgiActivity : AppCompatActivity() {
                 CgiKind.TORUS, CgiKind.TORII, CgiKind.LANTERN, CgiKind.PLANE, CgiKind.GROUP
             ),
             "سنگ‌ها" to listOf(CgiKind.ROCK, CgiKind.PEBBLE, CgiKind.SLAB),
-            "آب و آسمان" to listOf(CgiKind.WATER, CgiKind.WATERFALL, CgiKind.SMOKE, CgiKind.MOON),
+            "آب و آسمان" to listOf(CgiKind.WATER, CgiKind.SMOKE, CgiKind.MOON),
             "نور" to listOf(CgiKind.SUN, CgiKind.LIGHT)
         )
         var dialog: AlertDialog? = null
@@ -543,7 +533,7 @@ class CgiActivity : AppCompatActivity() {
         CgiKind.TREE to "tree درخت", CgiKind.TORII to "gate دروازه",
         CgiKind.LANTERN to "lamp چراغ فانوس", CgiKind.SMOKE to "fog مه ابر",
         CgiKind.GRASS to "fur موی hair blade", CgiKind.PEBBLE to "stone pebble سنگریزه",
-        CgiKind.SLAB to "stone slab rock", CgiKind.WATERFALL to "fall آب",
+        CgiKind.SLAB to "stone slab rock",
         CgiKind.BUSH to "shrub plant گیاه", CgiKind.DEAD_TREE to "dead bare خشک", CgiKind.STUMP to "stump کنده",
         CgiKind.LOG to "log trunk تنه", CgiKind.REEDS to "reed cattail نی", CgiKind.MUSHROOM to "mushroom قارچ", CgiKind.PINE to "fir کاج tree",
         CgiKind.ROUND_TREE to "oak tree درخت", CgiKind.GROUP to "folder پوشه",
@@ -833,7 +823,7 @@ class CgiActivity : AppCompatActivity() {
         val back = iconButton(R.drawable.ic_chevron, "برگشت", small) { finish() }
         val brand = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
-            addView(ImageView(this@CgiActivity).apply { setImageResource(R.drawable.ic_launcher) }, LinearLayout.LayoutParams(dp(24), dp(24)))
+            addView(ImageView(this@CgiActivity).apply { setImageResource(R.drawable.ic_logo) }, LinearLayout.LayoutParams(dp(24), dp(24)))
             addView(text("Creative", if (narrow) 16f else 18f, Color.WHITE).apply {
                 typeface = Typeface.DEFAULT_BOLD
                 setPadding(dp(6), 0, dp(6), 0)
@@ -1269,12 +1259,6 @@ class CgiActivity : AppCompatActivity() {
                 val bytes = runCatching { contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull() ?: continue
                 files[name.lowercase()] = bytes
             }
-            importFiles(files)
-        }
-    }
-
-    /** Puts the model made of these files (already read) in front of the camera. Call it from a background thread. */
-    internal fun importFiles(files: Map<String, ByteArray>) {
             val model = CgiImport.load(files)
             val title = files.keys.firstOrNull { it.substringAfterLast('.', "") in setOf("obj", "glb", "gltf", "stl", "ply") }
                 ?.substringBeforeLast('.') ?: "مدل"
@@ -1295,18 +1279,6 @@ class CgiActivity : AppCompatActivity() {
                     select(o.id)
                 }
             }
-    }
-
-    /** A scan still being worked out: its model is imported once the scan file appears in the scan folder. */
-    private fun waitForScan(dir: File) {
-        thread {
-            val file = File(dir, ScanExport.OUTPUT)
-            var waited = 0L
-            while (!file.exists() && waited < SCAN_WAIT_MS) {
-                Thread.sleep(2000)
-                waited += 2000
-            }
-            if (file.exists()) importFiles(mapOf(SCAN_NAME to file.readBytes()))
         }
     }
 

@@ -4,7 +4,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CgiKindsTest {
-    private val added = listOf(CgiKind.GRASS, CgiKind.WATERFALL, CgiKind.BUSH, CgiKind.PINE, CgiKind.ROUND_TREE)
+    private val added = listOf(CgiKind.GRASS, CgiKind.BUSH, CgiKind.PINE, CgiKind.ROUND_TREE)
 
     @Test
     fun everyNewKindBuildsAUsableMeshInBothQualities() {

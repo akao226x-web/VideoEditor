@@ -275,8 +275,6 @@ ICONS = {
     "cgi_reeds": [S("M8,21L8,6M12,21L12,3M16,21L16,8", 1.6), T(rect(6.9, 3, 2.2, 4, 1.1)), T(rect(10.9, 1, 2.2, 4, 1.1))],
     "cgi_mushroom": [T("M3.5,12c0,-4.7 3.9,-8 8.5,-8s8.5,3.3 8.5,8z"), S("M3.5,12c0,-4.7 3.9,-8 8.5,-8s8.5,3.3 8.5,8z", 1.4), S("M9.5,12v7h5v-7", 1.6)],
     "cgi_import_file": [S("M14,3H6v18h12V7z", 1.6), S("M12,10v6M9.5,13.5L12,16l2.5,-2.5", 1.6)],
-    "cgi_scan_model": [S("M3,7.5A1.5,1.5 0 0 1 4.5,6h2.8l1.7,-2.5h7l1.7,2.5h2.8A1.5,1.5 0 0 1 21,7.5v11A1.5,1.5 0 0 1 19.5,20h-15A1.5,1.5 0 0 1 3,18.5z", 1.6), S("M9,13a3,3 0 1,0 6,0a3,3 0 1,0 -6,0", 1.6)],
-    "cgi_scan_shoot": [T("M12,9.5a3.5,3.5 0 1,0 0.01,0z"), S("M3,7.5A1.5,1.5 0 0 1 4.5,6h2.8l1.7,-2.5h7l1.7,2.5h2.8A1.5,1.5 0 0 1 21,7.5v11A1.5,1.5 0 0 1 19.5,20h-15A1.5,1.5 0 0 1 3,18.5z", 1.6)],
     "cgi_path": [S("M4,18c3,-8 6,4 9,-4s4,-6 7,-8", 1.8), F(circle(4, 18, 1.6)), F(circle(20, 6, 1.6))],
 }
 
@@ -305,25 +303,11 @@ def svg(layers, size, color):
     return f'<svg width="{size}" height="{size}" viewBox="0 0 24 24">{"".join(body)}</svg>'
 
 
-# The launcher icon keeps its own colours: a dark tile, a violet-to-red ring and a white play mark.
-LAUNCHER = '''<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#07050B" android:pathData="M24,4h60a20,20 0,0 1,20 20v60a20,20 0,0 1,-20 20H24A20,20 0,0 1,4 84V24A20,20 0,0 1,24 4z" />
-    <path android:fillColor="#8E5CFF" android:fillAlpha="0.3" android:pathData="M54,20a34,34 0,1 1,-0.1 0z" />
-    <path android:fillColor="#00000000" android:strokeColor="#8E5CFF" android:strokeWidth="6" android:strokeLineCap="round" android:pathData="M54,20a34,34 0,0 0,0 68" />
-    <path android:fillColor="#00000000" android:strokeColor="#FF3B5C" android:strokeWidth="6" android:strokeLineCap="round" android:pathData="M54,20a34,34 0,0 1,0 68" />
-    <path android:fillColor="#FFFFFF" android:pathData="M45,39.5a3,3 0,0 1,4.5 -2.6l21,14.5a3,3 0,0 1,0 5l-21,14.5a3,3 0,0 1,-4.5 -2.6z" />
-</vector>
-'''
-
-
 def main():
     os.makedirs(OUT, exist_ok=True)
     for name, layers in ICONS.items():
         with open(os.path.join(OUT, f"ic_{name}.xml"), "w") as f:
             f.write(xml(layers))
-    with open(os.path.join(OUT, "ic_launcher.xml"), "w") as f:
-        f.write(LAUNCHER)
     if "--sheet" in sys.argv:
         cells = "".join(
             f'<div class="c"><div class="t">{svg(l, 40, "#C9A6FF")}</div><div class="s">{svg(l, 24, "#FFFFFF")}</div><span>{n}</span></div>'

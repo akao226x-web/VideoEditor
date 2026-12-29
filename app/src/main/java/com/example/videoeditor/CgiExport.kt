@@ -2,6 +2,9 @@ package com.example.videoeditor
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
 import android.media.Image
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
@@ -85,10 +88,26 @@ internal class CgiVideoExport(
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
         }
         val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        val caps = codec.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        caps.videoCapabilities?.bitrateRange?.upper?.let { most ->
+            format.setInteger(MediaFormat.KEY_BIT_RATE, minOf(bitrate(w, h, fps, r.fine), most))
+        }
+        // Without asking, many phones use the simplest profile, which smears moving pictures
+        val high = MediaCodecInfo.CodecProfileLevel.AVCProfileHigh
+        val level = caps.profileLevels.filter { it.profile == high }.maxOfOrNull { it.level }
         val muxer = MediaMuxer(silent.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         val info = MediaCodec.BufferInfo()
         val shot = CgiShot(context.resources.displayMetrics.density)
         val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        // A fine render is drawn larger and shrunk: triangle edges come out smooth and do not crawl when they move
+        val over = if (r.fine) 1.5f else 1f
+        val large = if (over > 1f) runCatching {
+            Bitmap.createBitmap((w * over).toInt(), (h * over).toInt(), Bitmap.Config.ARGB_8888)
+        }.getOrNull() else null
+        val bigShot = large?.let { CgiShot(context.resources.displayMetrics.density * over) }
+        val shrink = Canvas(bitmap)
+        val smooth = Paint(Paint.FILTER_BITMAP_FLAG)
+        val whole = Rect(0, 0, w, h)
         var track = -1
         var started = false
         var codecStarted = false
@@ -124,13 +143,29 @@ internal class CgiVideoExport(
         }
 
         try {
-            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            try {
+                if (level != null) {
+                    format.setInteger(MediaFormat.KEY_PROFILE, high)
+                    format.setInteger(MediaFormat.KEY_LEVEL, level)
+                }
+                codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            } catch (e: Exception) {
+                // An encoder that refuses the better profile is set up the plain way
+                codec.reset()
+                format.removeKey(MediaFormat.KEY_PROFILE)
+                format.removeKey(MediaFormat.KEY_LEVEL)
+                codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            }
             codec.start()
             codecStarted = true
             for (i in 0 until frames) {
                 if (cancelled) break
                 // Saved video always uses the full mesh, whatever the preview quality is
-                shot.render(scene, i * scene.fps / fps.toFloat(), bitmap, false)
+                val at = i * scene.fps / fps.toFloat()
+                if (large != null && bigShot != null) {
+                    bigShot.render(scene, at, large, false)
+                    shrink.drawBitmap(large, null, whole, smooth)
+                } else shot.render(scene, at, bitmap, false)
                 val last = i == frames - 1
                 var input: Int
                 var waited = 0
@@ -165,12 +200,14 @@ internal class CgiVideoExport(
             if (started) runCatching { muxer.stop() }
             runCatching { muxer.release() }
             bitmap.recycle()
+            large?.recycle()
         }
     }
 
     private fun bitrate(w: Int, h: Int, fps: Int, fine: Boolean): Int {
-        val perPixel = if (fine) 0.12 else 0.07
-        return (w * h * fps * perPixel).toInt().coerceIn(1_000_000, 16_000_000)
+        // Moving pictures with fine detail need far more than still ones
+        val perPixel = if (fine) 0.3 else 0.14
+        return (w * h * fps * perPixel).toInt().coerceIn(2_000_000, 40_000_000)
     }
 
     /** Media3 adds the sound to the silent picture. Runs on the main thread, as Transformer requires. */
@@ -230,7 +267,7 @@ internal class CgiVideoExport(
                 })
                 .build()
             transformer = t
-            t.start(Composition.Builder(listOf(video, soundBuilder.build())).build(), mixed.absolutePath)
+            t.start(Composition.Builder(listOf(video, soundBuilder.build())).setTransmuxVideo(true).build(), mixed.absolutePath)
         }
     }
 

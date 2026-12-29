@@ -101,8 +101,6 @@ internal object CgiGeom {
                 sway(px, py, pz, time, wind, windAngle, bent, stiff)
                 px += bent[0]; pz += bent[2]
             }
-            // Water falls: a wave runs down the sheet
-            if (o.kind == CgiKind.WATERFALL) pz += sin(py * 4f + time * 3f) * 0.05f
             if (o.kind == CgiKind.WATER) {
                 py += waveHeight(px, pz, time)
                 if (flow != null) py += CgiWater.wave(flow, v, px, pz, time)
@@ -377,7 +375,6 @@ internal class CgiPipeline {
         if (scene.shadows && ly > 0.05f) shadows(scene, frame, time, camera, low, out)
         if (scene.world.glow > 0f) halos(scene, frame, camera, out)
         particles(scene, time, camera, out)
-        spray(scene, time, camera, out)
         out.sort()
     }
 
@@ -709,28 +706,6 @@ internal class CgiPipeline {
             val p = camera.project(c) ?: continue
             val radius = camera.focal * size * (0.14f + h(5) * 0.14f) / p[2]
             out.sprites.add(CgiSprite(CgiSpriteType.SMOKE, p[0], p[1], p[2], radius, o.material.color, o.opacity * (0.28f + h(6) * 0.2f)))
-        }
-    }
-
-    /** Mist that rises from the foot of each waterfall and drifts outward. */
-    private fun spray(scene: CgiScene, time: Float, camera: CgiCamera, out: CgiFrame) {
-        for (o in scene.objects) {
-            if (o.kind != CgiKind.WATERFALL || !scene.shown(o)) continue
-            val xf = scene.world(o, time * max(1, scene.fps))
-            val h = hash(o.id * 97)
-            for (i in 0 until 36) {
-                val r = hash(o.id * 97 + i + 1)
-                val age = (time * 1.6f + r(1)) % 1f
-                val foot = xf.point(CgiVec((r(2) - 0.5f) * 1.6f, -0.45f, 0.02f))
-                val p = CgiVec(
-                    foot.x + (r(3) - 0.5f) * 0.2f,
-                    foot.y + age * 0.35f,
-                    foot.z + age * 0.5f * (0.5f + r(4))
-                )
-                val s = camera.project(p) ?: continue
-                val radius = camera.focal * 0.03f * (0.6f + r(5) * 0.8f) / s[2]
-                out.sprites.add(CgiSprite(CgiSpriteType.HALO, s[0], s[1], s[2], radius, 0xFFCFE9FF.toInt(), 0.7f * (1f - age), 0f))
-            }
         }
     }
 

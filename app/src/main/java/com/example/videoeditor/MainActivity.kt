@@ -1135,7 +1135,6 @@ class MainActivity : AppCompatActivity() {
             homeList.addView(LinearLayout(this).apply {
                 gravity = Gravity.END
                 addView(cgiButton(), LinearLayout.LayoutParams(dp(38), dp(38)))
-                addView(scanButton(), LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginStart = dp(8) })
             })
             homeList.addView(TextView(this).apply {
                 text = "هنوز پروژه‌ای نداری"
@@ -1235,26 +1234,6 @@ class MainActivity : AppCompatActivity() {
         setOnClickListener { startActivity(android.content.Intent(this@MainActivity, CgiActivity::class.java)) }
     }
 
-    /** When a scan is finished, its photos are matched on a background thread. */
-    private val scanLauncher = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { result ->
-        val dir = result.data?.getStringExtra(ScanActivity.EXTRA_DIR) ?: return@registerForActivityResult
-        startActivity(Intent(this, CgiActivity::class.java).putExtra(CgiActivity.EXTRA_SCAN_DIR, dir))
-        kotlin.concurrent.thread {
-            if (ScanMatcher.run(java.io.File(dir))) ScanReconstruct.run(java.io.File(dir))
-        }
-    }
-
-    /** The door to the 3D scan: photos of an object from all sides, made into a model. */
-    private fun scanButton(): ImageView = ImageView(this).apply {
-        setImageResource(R.drawable.ic_cgi_scan_model)
-        setColorFilter(0xFFC9A6FF.toInt())
-        setPadding(dp(8), dp(6), dp(8), dp(6))
-        contentDescription = "اسکن سه‌بعدی"
-        tooltipText = "اسکن سه‌بعدی"
-        background = rounded(SURFACE, 16).apply { setStroke(dp(1), 0x44C9A6FF) }
-        setOnClickListener { scanLauncher.launch(android.content.Intent(this@MainActivity, ScanActivity::class.java)) }
-    }
-
     private fun homeHeader(categories: List<String>): View {
         val sorts = listOf("جدیدترین", "قدیمی‌ترین", "نام", "طولانی‌ترین")
         val header = LinearLayout(this).apply {
@@ -1302,7 +1281,6 @@ class MainActivity : AppCompatActivity() {
             }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         }
         header.addView(cgiButton(), LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginStart = dp(8) })
-        header.addView(scanButton(), LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginStart = dp(8) })
         return header
     }
 
