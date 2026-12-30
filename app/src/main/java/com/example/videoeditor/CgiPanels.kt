@@ -3,6 +3,7 @@ package com.example.videoeditor
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import kotlin.math.PI
 
@@ -300,7 +301,30 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
 
         CgiPanel.SCULPT -> {
             val modes = CgiSculpt.values().toList()
-            add(segmented(listOf("کشیدن", "فشردن", "صاف", "جابه‌جا"), modes.indexOf(brushMode)) { i -> brushMode = modes[i] })
+            // Icons only, as every tool: the words are the long-press name
+            val names = listOf("کشیدن", "فشردن", "صاف", "جابه‌جا", "نقطه‌زن فشردن", "نقطه‌زن کشیدن")
+            val icons = listOf(
+                R.drawable.ic_cgi_pull, R.drawable.ic_cgi_push, R.drawable.ic_cgi_smooth,
+                R.drawable.ic_cgi_move, R.drawable.ic_cgi_poke_in, R.drawable.ic_cgi_poke_out
+            )
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            fun markMode(index: Int) {
+                for (k in 0 until row.childCount) (row.getChildAt(k) as CgiToolButton).mark(k == index)
+            }
+            modes.forEachIndexed { i, mode ->
+                row.addView(
+                    CgiToolButton(this, icons[i], names[i], false, 40, 40) {
+                        brushMode = mode
+                        markMode(i)
+                    },
+                    LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(4) }
+                )
+            }
+            markMode(modes.indexOf(brushMode))
+            add(HorizontalScrollView(this).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(row)
+            })
             live("اندازه قلم", 0.1f, 1f, brushSize) { v -> brushSize = v }
             live("قدرت", 0.05f, 1f, brushStrength) { v -> brushStrength = v }
             if (o != null && o.kind.editable) {

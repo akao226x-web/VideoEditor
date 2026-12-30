@@ -252,6 +252,9 @@ internal object CgiSurface {
     private val lacquerAlong = CgiSurfaceSpec(LACQUER, CgiMap.ALONG_X, 260f, 0.7f)
     private val paper = CgiSurfaceSpec(PAPER, CgiMap.SHOJI, 256f, 0.5f)
     private val tile = CgiSurfaceSpec(TILE, CgiMap.BOX, 520f, 1.5f)
+    // Slabs are layered, and the cut blocks of a ruin are marble-like: each stone kind reads differently
+    private val slab = CgiSurfaceSpec(STRATA, CgiMap.BOX, 200f, 1.2f)
+    private val cutBlock = CgiSurfaceSpec(MARBLE, CgiMap.BOX, 200f, 0.9f)
     private val cap = CgiSurfaceSpec(CAP, CgiMap.BOX, 370f, 0.9f)
     private val gill = CgiSurfaceSpec(GILL, CgiMap.BOX, 370f, 1.4f)
     private val fibre = CgiSurfaceSpec(FIBRE, CgiMap.BOX, 500f, 1.0f)
@@ -280,11 +283,14 @@ internal object CgiSurface {
             CgiKind.TORUS -> if (shinyMetal) torusMetal else torusMarble
             CgiKind.PLANE -> if (shinyMetal) metal else ground
             CgiKind.WATER -> water
-            CgiKind.ROCK, CgiKind.SLAB -> stone
+            CgiKind.ROCK -> stone
+            CgiKind.SLAB -> slab
             // Broken stone: cut stone for the faces, the ground picture for the moss on the tops
-            CgiKind.RUIN_ARCH, CgiKind.RUIN_PILLAR, CgiKind.RUIN_WALL, CgiKind.RUIN_WELL, CgiKind.RUIN_BLOCK ->
-                if (part == 2) ground else stone
-            CgiKind.RUIN_PAVING -> if (part == 2) ground else stone
+            CgiKind.RUIN_ARCH, CgiKind.RUIN_WELL -> if (part == 2) ground else stone
+            CgiKind.RUIN_PILLAR -> if (part == 2) ground else flute
+            CgiKind.RUIN_WALL -> if (part == 2) ground else brick
+            CgiKind.RUIN_BLOCK -> if (part == 2) ground else cutBlock
+            CgiKind.RUIN_PAVING -> if (part == 2) ground else tile
             CgiKind.RUIN_RUBBLE -> pebbleStone
             CgiKind.PEBBLE -> pebbleStone
             CgiKind.MOON -> crater
@@ -323,7 +329,11 @@ internal object CgiSurface {
      * Lays the picture of [s] onto the triangle whose points are in [c]; [sx], [sy], [sz] are the item's
      * scale, which the points already include.
      */
-    fun map(s: CgiSurfaceSpec, c: Corners, sx: Float, sy: Float, sz: Float) {
+    /**
+     * Lays the picture on the triangle. A [seed] (not zero) makes a box-mapped picture of its own: its scale and
+     * where it starts differ a little, so the same stone does not repeat exactly from one item to the next.
+     */
+    fun map(s: CgiSurfaceSpec, c: Corners, sx: Float, sy: Float, sz: Float, seed: Int = 0) {
         val p = c.p
         val uv = c.uv
         val e1x = p[3] - p[0]; val e1y = p[4] - p[1]; val e1z = p[5] - p[2]
@@ -331,13 +341,17 @@ internal object CgiSurface {
         val nx = abs(e1y * e2z - e1z * e2y)
         val ny = abs(e1z * e2x - e1x * e2z)
         val nz = abs(e1x * e2y - e1y * e2x)
-        val d = s.density
+        val d = if (seed == 0) s.density else s.density * (0.8f + (seed and 255) * (0.5f / 255f))
+        val ox = if (seed == 0) 0f else ((seed ushr 8) and 255).toFloat()
+        val oy = if (seed == 0) 0f else ((seed ushr 16) and 255).toFloat()
         when (s.map) {
             CgiMap.BOX -> for (k in 0..2) {
                 val x = p[k * 3]; val y = p[k * 3 + 1]; val z = p[k * 3 + 2]
                 if (ny >= nx && ny >= nz) { uv[k * 2] = x * d; uv[k * 2 + 1] = z * d }
                 else if (nx >= nz) { uv[k * 2] = z * d; uv[k * 2 + 1] = -y * d }
                 else { uv[k * 2] = x * d; uv[k * 2 + 1] = -y * d }
+                uv[k * 2] += ox
+                uv[k * 2 + 1] += oy
             }
             CgiMap.ALONG_X -> for (k in 0..2) {
                 val x = p[k * 3]; val y = p[k * 3 + 1]; val z = p[k * 3 + 2]

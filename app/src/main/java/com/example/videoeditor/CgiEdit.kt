@@ -354,9 +354,13 @@ internal object CgiEdit {
     }
 }
 
-internal enum class CgiSculpt { PULL, PUSH, SMOOTH, GRAB }
+internal enum class CgiSculpt { PULL, PUSH, SMOOTH, GRAB, POKE_IN, POKE_OUT }
 
 internal object CgiBrush {
+    /** The point tools reach this fraction of the brush, and move the touched spot this far. */
+    private const val POKE_REACH = 0.3f
+    private const val POKE_DEPTH = 0.4f
+
     /** Gives the object fresh arrays to draw on, so the undo snapshot keeps the old ones. */
     fun beginStroke(o: CgiObj, paint: Boolean) {
         val n = CgiGeom.editMesh(o).vertexCount
@@ -382,12 +386,21 @@ internal object CgiBrush {
         if (offsets.size != mesh.pos.size) return 0
         val w = FloatArray(mesh.pos.size)
         CgiGeom.worldVerts(o, mesh, x, 0f, w)
+        val poke = mode == CgiSculpt.POKE_IN || mode == CgiSculpt.POKE_OUT
+        // A point tool works on the touched spot alone: a small reach, but never shorter than the distance to the
+        // nearest point, so a coarse mesh still moves something
+        var reach = radius
+        if (poke) {
+            var nearest = Float.MAX_VALUE
+            for (v in 0 until mesh.vertexCount) nearest = min(nearest, (CgiGeom.vec(w, v) - center).length())
+            reach = if (nearest * 2f > radius * POKE_REACH) nearest * 2f else radius * POKE_REACH
+        }
         val weights = FloatArray(mesh.vertexCount)
         var touched = 0
         for (v in 0 until mesh.vertexCount) {
             val d = (CgiGeom.vec(w, v) - center).length()
-            if (d < radius) {
-                weights[v] = falloff(d, radius)
+            if (d < reach && d < radius) {
+                weights[v] = if (poke) (1f - d / reach).coerceIn(0f, 1f) else falloff(d, radius)
                 touched++
             }
         }
@@ -419,6 +432,10 @@ internal object CgiBrush {
                 for (v in 0 until mesh.vertexCount) if (weights[v] > 0f) move(v, normal * (sign * strength * radius * 0.25f * weights[v]))
             }
             CgiSculpt.GRAB -> for (v in 0 until mesh.vertexCount) if (weights[v] > 0f) move(v, drag * weights[v])
+            CgiSculpt.POKE_IN, CgiSculpt.POKE_OUT -> {
+                val sign = if (mode == CgiSculpt.POKE_OUT) 1f else -1f
+                for (v in 0 until mesh.vertexCount) if (weights[v] > 0f) move(v, normal * (sign * strength * radius * POKE_DEPTH * weights[v]))
+            }
             CgiSculpt.SMOOTH -> {
                 val sum = FloatArray(mesh.pos.size)
                 val count = IntArray(mesh.vertexCount)

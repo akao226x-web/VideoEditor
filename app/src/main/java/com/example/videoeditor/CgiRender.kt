@@ -466,6 +466,9 @@ internal class CgiPipeline {
      * and for the sway of plants, and the sphere is tested against the view. Shadows are not culled here: an item
      * out of view can still cast a shadow into it, and the shadow pass works from every item.
      */
+    /** Stone kinds whose pictures get a seed of their own per item. */
+    private fun variesAsStone(kind: CgiKind) = kind == CgiKind.ROCK || kind == CgiKind.SLAB || kind.name.startsWith("RUIN_")
+
     private fun inView(scene: CgiScene, o: CgiObj, mesh: CgiMesh, x: CgiXform, camera: CgiCamera): Boolean {
         val half = (mesh.max - mesh.min) * 0.5f
         val scale = max(
@@ -529,6 +532,8 @@ internal class CgiPipeline {
         val rim = if (o.kind == CgiKind.PLANE || o.kind == CgiKind.MOON) 0f else if (o.kind == CgiKind.WATER) 0.7f else 1f
         // A texture the user chose replaces the item's own surface
         val textured = CgiSurface.textureSpec(o.texture)
+        // Stone items each get their own seed, so two of the same stone do not look identical
+        val stoneSeed = o.id * -1640531535
         for (t in 0 until mesh.triCount) {
             val a = tri[t * 3]; val b = tri[t * 3 + 1]; val c = tri[t * 3 + 2]
             val ax = world[a * 3]; val ay = world[a * 3 + 1]; val az = world[a * 3 + 2]
@@ -564,7 +569,7 @@ internal class CgiPipeline {
                 val middle = (p[1] + p[4] + p[7]) / 3f / max(1e-4f, sy)
                 val surface = textured ?: CgiSurface.of(o.kind, part, m, painted, upward, middle)
                 if (surface != null) {
-                    CgiSurface.map(surface, corners, sx, sy, sz)
+                    CgiSurface.map(surface, corners, sx, sy, sz, if (textured == null && variesAsStone(o.kind)) stoneSeed else 0)
                     surfaceId = surface.picture
                     if (surfaceId == CgiSurface.WATER) for (k in 0..2) { corners.uv[k * 2] += slideU; corners.uv[k * 2 + 1] += slideV }
                     // Whole pictures are taken away from the coordinates, so they stay small and exact

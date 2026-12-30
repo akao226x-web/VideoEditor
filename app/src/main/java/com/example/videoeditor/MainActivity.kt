@@ -3885,7 +3885,7 @@ class MainActivity : AppCompatActivity() {
 
     /** A picture on the main line lasts 3 seconds; it can be cut and stretched like a video. */
     private fun addMainPhoto(uri: Uri) = importFile(uri, { local, _ ->
-        val picture = Media.picture(this, local, 1280)
+        val picture = Media.picture(this, local, 2160)
         Clip(local, 600_000, picture.width, picture.height, 0, 3000, photo = true)
     }) { clip ->
         positionMs = project.videoMs
@@ -3913,7 +3913,7 @@ class MainActivity : AppCompatActivity() {
                 val sound = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes"
                 Overlay(newId(), local, true, sound, width, height, length, at, at + length)
             } else {
-                val picture = Media.picture(this, local, 1280)
+                val picture = Media.picture(this, local, 2160)
                 Overlay(newId(), local, false, false, picture.width, picture.height, Long.MAX_VALUE, at, end)
             }
         }) { overlay ->
@@ -5169,7 +5169,7 @@ class MainActivity : AppCompatActivity() {
             else mover.setLayerType(View.LAYER_TYPE_HARDWARE, android.graphics.Paint().apply { colorFilter = adjustment.filter() })
         }
         if (clip.photo) {
-            if (photoShown?.first != clip.uri) photoShown = clip.uri to runCatching { Media.picture(this, clip.uri, 1280) }.getOrNull()
+            if (photoShown?.first != clip.uri) photoShown = clip.uri to runCatching { Media.picture(this, clip.uri, 2160) }.getOrNull()
             photoView.setImageBitmap(photoShown?.second)
             resize(photoView, size.width, size.height)
             photoView.rotation = texture.rotation
