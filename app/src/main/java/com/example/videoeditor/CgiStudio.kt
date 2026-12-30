@@ -1357,24 +1357,22 @@ class CgiActivity : AppCompatActivity() {
     private fun showProjectMenu(anchor: View) {
         val menu = PopupMenu(this, anchor)
         listOf(
-            "پروژه جدید", "صحنه نمونه", "دنیای فضایی", "دنیای مه", "تپه سبز",
+            "پروژه جدید", "صحنه نمونه", "دنیای کامل",
             "بازکردن پروژه", "ذخیره به‌عنوان نسخه تازه", "وارد کردن فایل پروژه", "حذف این پروژه"
         ).forEachIndexed { i, s -> menu.menu.add(0, i, i, s) }
         menu.setOnMenuItemClickListener {
             when (it.itemId) {
                 0 -> start(CgiDemo.blank("${kindName(CgiKind.CUBE)} 1"), "پروژه سه‌بعدی", null)
                 1 -> start(CgiDemo.night(), "صحنه نمونه", null)
-                2 -> start(CgiDemo.space(), "دنیای فضایی", null)
-                3 -> start(CgiDemo.mist(), "دنیای مه", null)
-                4 -> start(CgiDemo.hill(), "تپه سبز", null)
-                5 -> showOpenProjects()
-                6 -> {
+                2 -> start(CgiDemo.full(), "دنیای کامل", null)
+                3 -> showOpenProjects()
+                4 -> {
                     projectId = null
                     projectTitle = "$projectTitle (نسخه)"
                     save(announce = true)
                 }
-                7 -> pickProject.launch(arrayOf("application/zip", "application/json", "application/octet-stream"))
-                8 -> confirm("پروژه «$projectTitle» برای همیشه حذف شود؟") {
+                5 -> pickProject.launch(arrayOf("application/zip", "application/json", "application/octet-stream"))
+                6 -> confirm("پروژه «$projectTitle» برای همیشه حذف شود؟") {
                     projectId?.let { id -> File(projectsDir(), "$id.json").delete() }
                     getSharedPreferences("cgi", MODE_PRIVATE).edit().remove("last").apply()
                     projectId = null
