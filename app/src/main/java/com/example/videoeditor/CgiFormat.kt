@@ -78,6 +78,11 @@ internal object CgiFormat {
             .put("drop", o.dropFrame)
             .put("wind", o.windAmount.toDouble())
             .put("water", o.water)
+        // A gallery texture is kept with the project, a ready one is always there
+        o.texture?.let { key ->
+            j.put("texture", key)
+            if (key.startsWith("u")) CgiSurface.textureBase(key)?.let { j.put("textureData", CgiSurface.packBase(it)) }
+        }
         o.edits?.offsets?.let { off ->
             val sparse = JSONArray()
             for (v in 0 until off.size / 3) {
@@ -173,6 +178,13 @@ internal object CgiFormat {
         }
         if (offsets != null || paint != null) obj.edits = CgiEdits(offsets, paint)
         o.optJSONObject("custom")?.let { c -> customFrom(c)?.let { obj.custom = it } }
+        o.optString("texture", "").takeIf { it.isNotEmpty() }?.let { key ->
+            obj.texture = key
+            // A project that holds no picture for its gallery texture shows the item's own look
+            if (key.startsWith("u")) o.optString("textureData", "").takeIf { it.isNotEmpty() }?.let { text ->
+                CgiSurface.unpackBase(text)?.let { CgiSurface.putTexture(key, it) }
+            }
+        }
         return obj
     }
 

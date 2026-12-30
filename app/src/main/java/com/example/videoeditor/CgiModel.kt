@@ -134,6 +134,8 @@ internal class CgiObj(
     /** A group shows its children in the layers list and timeline when open. */
     var open = true
     var edits: CgiEdits? = null
+    /** The texture wrapped round the item (see CgiSurface.putTexture), or null for the item's own look. */
+    var texture: String? = null
     /** Gravity: from [dropFrame] on, the object falls to the floor and is not moved up or down by its keys. */
     var gravity = false
     var dropFrame = 0
@@ -164,6 +166,7 @@ internal class CgiObj(
         it.parent = parent
         it.open = open
         it.edits = edits
+        it.texture = texture
         it.gravity = gravity
         it.dropFrame = dropFrame
         it.windAmount = windAmount

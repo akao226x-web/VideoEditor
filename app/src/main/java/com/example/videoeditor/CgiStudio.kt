@@ -17,6 +17,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.GridLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -944,8 +945,9 @@ class CgiActivity : AppCompatActivity() {
             setPadding(dp(7), dp(4), dp(7), dp(4))
         }
         stage.addView(infoChip, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.START).apply { setMargins(dp(8), 0, 0, dp(12)) })
-        // Bottom right: ready-made textures (the button only, for now)
-        val textures = iconButton(R.drawable.ic_cgi_textures, "تکسچر های آماده", 40) { }
+        // Bottom right: the ready-made textures, wrapped round the selected item
+        thread { loadReadyTextures() }
+        val textures = iconButton(R.drawable.ic_cgi_textures, "تکسچر های آماده", 40) { showReadyTextures() }
         textures.background = shape(CgiTheme.PANEL, 10f, CgiTheme.LINE)
         stage.addView(textures, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(8), dp(12)) })
 
@@ -1242,19 +1244,101 @@ class CgiActivity : AppCompatActivity() {
 
     internal fun chooseTexture() = pickTexture.launch("image/*")
 
-    /** Wraps the picture round the selected item. The picture is read in the background, then set as the item's colours. */
+    /**
+     * Wraps the picture from the gallery round the selected item. It is read at up to 1024 pixels on its longest side
+     * and kept as a texture of its own, so its colours are not turned into one colour per point.
+     */
     private fun applyTexture(uri: Uri) {
         val o = selected() ?: return
         if (!o.kind.hasMesh) return
         thread {
-            val mesh = CgiGeom.editMesh(o)
-            val image = runCatching {
-                contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = 2 }) }
-            }.getOrNull()
-            val baked = image?.let { CgiTexture.bake(mesh, it) }
+            val base = runCatching { Media.picture(this, uri, 1024) }.getOrNull()?.let { bmp ->
+                val pixels = IntArray(bmp.width * bmp.height)
+                bmp.getPixels(pixels, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+                CgiSurface.baseOf(bmp.width, bmp.height, pixels)
+            }
+            val key = "u" + java.util.UUID.randomUUID().toString().replace("-", "").take(16)
+            val placed = base != null && CgiSurface.putTexture(key, base)
             runOnUiThread {
-                if (baked == null) Notice.show(this, "تصویر خوانده نشد", Notice.Kind.ERROR)
-                else edit { o.edits = CgiEdits(o.edits?.offsets, baked) }
+                if (!placed) Notice.show(this, "تصویر خوانده نشد یا جای تکسچر تمام شده", Notice.Kind.ERROR)
+                else edit {
+                    o.texture = key
+                    o.edits = CgiEdits(o.edits?.offsets, null)
+                    o.material = o.material.copy(color = 0xFFFFFFFF.toInt())
+                }
+            }
+        }
+    }
+
+    /** The ready textures the user supplied, in the order of the menu. */
+    private val readyTextures = intArrayOf(
+        R.raw.texture_stone_grey, R.raw.texture_floor_pixel, R.raw.texture_paving,
+        R.raw.texture_green_fabric, R.raw.texture_grass, R.raw.texture_carpet,
+        R.raw.texture_gravel, R.raw.texture_water, R.raw.texture_slate
+    )
+
+    private val readyNames = listOf(
+        "سنگ خاکستری", "کف سنگی پیکسلی", "سنگفرش رنگی", "پارچه سبز", "چمن", "قالی سبز", "شن و خاک", "آب", "سنگ تیره"
+    )
+
+    /** Small copies of the ready textures for the menu, made the first time the menu opens. */
+    private val readyThumbs: List<Bitmap?> by lazy {
+        readyTextures.map { res ->
+            BitmapFactory.decodeResource(resources, res, BitmapFactory.Options().apply { inSampleSize = 3 })
+        }
+    }
+
+    /** Decodes the ready textures into the picture store, on a thread of their own, so the screen does not wait. */
+    private fun loadReadyTextures() {
+        for ((i, res) in readyTextures.withIndex()) {
+            val bmp = BitmapFactory.decodeResource(resources, res) ?: continue
+            val pixels = IntArray(bmp.width * bmp.height)
+            bmp.getPixels(pixels, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+            CgiSurface.setReady(i, bmp.width, bmp.height, pixels)
+            bmp.recycle()
+        }
+        runOnUiThread { if (::viewport.isInitialized) viewport.invalidate() }
+    }
+
+    /** The ready textures as a grid of pictures. A tap asks whether the selected item gets it. */
+    private fun showReadyTextures() {
+        val grid = GridLayout(this).apply {
+            columnCount = 3
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+        }
+        val dialog = AlertDialog.Builder(this).setView(ScrollView(this).apply { addView(grid) }).create()
+        for (i in readyTextures.indices) {
+            val picture = ImageView(this).apply {
+                setImageBitmap(readyThumbs[i])
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                contentDescription = readyNames[i]
+                setOnClickListener {
+                    dialog.dismiss()
+                    pickReady(i)
+                }
+            }
+            grid.addView(picture, GridLayout.LayoutParams().apply {
+                width = dp(96)
+                height = dp(96)
+                setMargins(dp(4), dp(4), dp(4), dp(4))
+            })
+        }
+        dialog.also { style(it) }.show()
+    }
+
+    /** Asks whether the selected item gets ready texture [index]. Nothing changes unless the answer is yes. */
+    private fun pickReady(index: Int) {
+        val o = selected()
+        if (o == null || !o.kind.hasMesh) {
+            AlertDialog.Builder(this).setMessage("اول یک جسم را انتخاب کن").setPositiveButton("باشه", null)
+                .create().also { style(it) }.show()
+            return
+        }
+        confirm("تکسچر «${readyNames[index]}» روی «${o.name}» عوض شود؟") {
+            edit {
+                o.texture = "r$index"
+                o.edits = CgiEdits(o.edits?.offsets, null)
+                o.material = o.material.copy(color = 0xFFFFFFFF.toInt())
             }
         }
     }

@@ -372,7 +372,10 @@ internal fun CgiActivity.panelContent(p: CgiPanel, body: LinearLayout) {
             val row = LinearLayout(this@panelContent)
             row.addView(iconButton(R.drawable.ic_import, "تکسچر از گالری", 36) { chooseTexture() })
             row.addView(iconButton(R.drawable.ic_reset, "پاک کردن رنگ و تکسچر", 36) {
-                once { o.edits = CgiEdits(o.edits?.offsets, null) }
+                once {
+                    o.edits = CgiEdits(o.edits?.offsets, null)
+                    o.texture = null
+                }
             }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { marginStart = dp(8) })
             gap(row)
             live("فلزی", 0f, 1f, m.metallic) { v -> o.material = o.material.copy(metallic = v) }

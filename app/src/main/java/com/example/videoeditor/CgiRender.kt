@@ -20,6 +20,9 @@ internal class CgiCamera(pose: CgiPose, fov: Float, val cx: Float, val cy: Float
     val r: CgiVec
     val u: CgiVec
     val focal: Float
+    /** Half the frame's width and height, as a fraction of the distance: a point is in view while its sideways offset is within these. */
+    val tanX: Float
+    val tanY: Float
 
     init {
         val yaw = pose.pos.x
@@ -29,6 +32,8 @@ internal class CgiCamera(pose: CgiPose, fov: Float, val cx: Float, val cy: Float
         r = f.cross(CgiVec(0f, 1f, 0f)).norm()
         u = r.cross(f)
         focal = max(1f, min(frameW, frameH)) / 2f / tan(fov * PI.toFloat() / 360f)
+        tanX = frameW / 2f / focal
+        tanY = frameH / 2f / focal
     }
 
     fun depth(p: CgiVec): Float = (p - eye).dot(f)
@@ -335,6 +340,9 @@ internal class CgiPipeline {
     /** Off only in tests, to compare against the full shadow. */
     var cullShadows = true
 
+    /** Off only in tests, to compare against drawing every item. */
+    var cullObjects = true
+
     // Light and fog, prepared once per picture
     private var lx = 0f
     private var ly = 1f
@@ -405,7 +413,7 @@ internal class CgiPipeline {
             val o = scene.byId(g.id) ?: continue
             if (o.kind.hasMesh) addObject(scene, o, g.frame, time, camera, true, out, g)
         }
-        if (scene.shadows && ly > 0.05f) shadows(scene, frame, time, camera, low, out)
+        if (scene.shadows && ly > 0.05f) shadows(scene, frame, time, camera, low, out, coarseFar)
         if (scene.world.glow > 0f) halos(scene, frame, camera, out)
         particles(scene, time, camera, out)
         out.sort()
@@ -442,11 +450,10 @@ internal class CgiPipeline {
     }
 
     /**
-     * A sculpted item that is small on screen is drawn with its coarse mesh. The coarse mesh uses the first
-     * points of the fine one, so the sculpting still applies. Only the preview asks for this; export never does.
+     * A small item, far off on screen, is drawn with its coarse mesh. For a sculpted item the coarse mesh uses the
+     * first points of the fine one, so the sculpting still applies. Only the preview asks for this; export never does.
      */
-    private fun isFar(o: CgiObj, full: CgiMesh, x: CgiXform, camera: CgiCamera): Boolean {
-        if (o.edits == null || !o.kind.editable) return false
+    private fun isFar(full: CgiMesh, x: CgiXform, camera: CgiCamera): Boolean {
         val centre = x.point((full.min + full.max) * 0.5f)
         val d = (centre - camera.eye).length()
         if (d <= 1e-3f) return false
@@ -454,16 +461,44 @@ internal class CgiPipeline {
         return radius < COARSE_RATIO * d
     }
 
+    /**
+     * Whether any part of the item can be in view. Its box is wrapped in a sphere, grown for the lift to the floor
+     * and for the sway of plants, and the sphere is tested against the view. Shadows are not culled here: an item
+     * out of view can still cast a shadow into it, and the shadow pass works from every item.
+     */
+    private fun inView(scene: CgiScene, o: CgiObj, mesh: CgiMesh, x: CgiXform, camera: CgiCamera): Boolean {
+        val half = (mesh.max - mesh.min) * 0.5f
+        val scale = max(
+            x.vector(CgiVec(1f, 0f, 0f)).length(),
+            max(x.vector(CgiVec(0f, 1f, 0f)).length(), x.vector(CgiVec(0f, 0f, 1f)).length())
+        )
+        val windy = scene.world.wind > 0f && o.windAmount > 0f
+        val r = half.length() * scale * 1.5f + 0.5f + if (windy) 1f else 0f
+        val d = x.point((mesh.min + mesh.max) * 0.5f) - camera.eye
+        val z = d.dot(camera.f)
+        if (z < -r) return false
+        // Close to the eye, or the eye is inside the sphere: always worth working out
+        if (z < r) return true
+        if (abs(d.dot(camera.r)) - r > z * camera.tanX) return false
+        if (abs(d.dot(camera.u)) - r > z * camera.tanY) return false
+        return true
+    }
+
     private fun addObject(
         scene: CgiScene, o: CgiObj, frame: Float, time: Float, camera: CgiCamera, low: Boolean,
         out: CgiFrame, ghost: CgiGhost?, coarseFar: Boolean = false
     ) {
-        val full = CgiLiquid.meshAt(scene, o, frame) ?: CgiGeom.meshOf(o, low)
+        val liquid = CgiLiquid.meshAt(scene, o, frame)
+        var full = liquid ?: CgiGeom.meshOf(o, low)
         val x = scene.world(o, frame)
+        if (ghost == null && cullObjects && !inView(scene, o, full, x, camera)) return
+        val far = coarseFar && ghost == null && o.custom == null && liquid == null && o.kind != CgiKind.WATER && isFar(full, x, camera)
+        // An item nobody has sculpted is drawn with its low detail mesh when it is far off
+        if (far && o.edits == null) full = CgiMeshes.get(o.kind, true)
         ensure(full.pos.size)
         CgiGeom.worldVerts(o, full, x, time, world, scene.world.wind, scene.world.windAngle)
         toCamera(camera, full.vertexCount)
-        val mesh = if (coarseFar && ghost == null && o.custom == null && isFar(o, full, x, camera)) CgiMeshes.get(o.kind, false) else full
+        val mesh = if (far && o.edits != null && o.kind.editable) CgiMeshes.get(o.kind, false) else full
         vertexNormals(mesh)
         val layer = when {
             ghost != null -> CgiFrame.MAIN
@@ -492,6 +527,8 @@ internal class CgiPipeline {
         val slideU = if (o.kind == CgiKind.WATER) (time * 9f) % 256f else 0f
         val slideV = if (o.kind == CgiKind.WATER) (time * 6f) % 256f else 0f
         val rim = if (o.kind == CgiKind.PLANE || o.kind == CgiKind.MOON) 0f else if (o.kind == CgiKind.WATER) 0.7f else 1f
+        // A texture the user chose replaces the item's own surface
+        val textured = CgiSurface.textureSpec(o.texture)
         for (t in 0 until mesh.triCount) {
             val a = tri[t * 3]; val b = tri[t * 3 + 1]; val c = tri[t * 3 + 2]
             val ax = world[a * 3]; val ay = world[a * 3 + 1]; val az = world[a * 3 + 2]
@@ -525,7 +562,7 @@ internal class CgiPipeline {
                 val upX = uy * wz - uz * wy; val upY = uz * wx - ux * wz; val upZ = ux * wy - uy * wx
                 val upward = upY / (sqrt(upX * upX + upY * upY + upZ * upZ) + 1e-12f)
                 val middle = (p[1] + p[4] + p[7]) / 3f / max(1e-4f, sy)
-                val surface = CgiSurface.of(o.kind, part, m, painted, upward, middle)
+                val surface = textured ?: CgiSurface.of(o.kind, part, m, painted, upward, middle)
                 if (surface != null) {
                     CgiSurface.map(surface, corners, sx, sy, sz)
                     surfaceId = surface.picture
@@ -775,14 +812,19 @@ internal class CgiPipeline {
     }
 
     /** Sun shadows flattened onto the ground (y = 0). */
-    private fun shadows(scene: CgiScene, frame: Float, time: Float, camera: CgiCamera, low: Boolean, out: CgiFrame) {
+    private fun shadows(
+        scene: CgiScene, frame: Float, time: Float, camera: CgiCamera, low: Boolean, out: CgiFrame, coarseFar: Boolean
+    ) {
         val black = 0xFF000000.toInt()
         surfaceId = CgiSurface.NONE
         for (o in scene.objects) {
             if (!scene.shown(o) || !o.kind.hasMesh || o.kind == CgiKind.PLANE || o.kind == CgiKind.WATER || o.kind == CgiKind.MOON) continue
-            val mesh = CgiGeom.meshOf(o, low)
+            var mesh = CgiGeom.meshOf(o, low)
+            val x = scene.world(o, frame)
+            // A small shadow far off is drawn from the low detail mesh, as the item itself is
+            if (coarseFar && o.edits == null && o.custom == null && isFar(mesh, x, camera)) mesh = CgiMeshes.get(o.kind, true)
             ensure(mesh.pos.size)
-            CgiGeom.worldVerts(o, mesh, scene.world(o, frame), time, world, scene.world.wind, scene.world.windAngle)
+            CgiGeom.worldVerts(o, mesh, x, time, world, scene.world.wind, scene.world.windAngle)
             for (v in 0 until mesh.vertexCount) {
                 val h = max(0f, world[v * 3 + 1])
                 world[v * 3] -= lx * h / ly

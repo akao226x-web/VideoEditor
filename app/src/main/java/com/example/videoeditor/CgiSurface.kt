@@ -60,14 +60,28 @@ internal object CgiSurface {
     const val FUZZ = 23
     const val GRAIN = 24
     const val METAL = 25
-    private const val COUNT = 26
+    /** The first number after the pictures made by rule. */
+    const val READY = 26
+    /** The ready textures the user supplied: [READY] + index. */
+    const val READY_COUNT = 9
+    /** Textures taken from the gallery share these numbers: [USER] + a free slot. */
+    const val USER = READY + READY_COUNT
+    const val USER_COUNT = 32
+    private const val COUNT = USER + USER_COUNT
+    private const val PROCEDURAL = READY
 
     private val pictures = java.util.concurrent.atomic.AtomicReferenceArray<CgiPicture>(COUNT)
-    private val locks = Array(COUNT) { Any() }
+    private val locks = Array(PROCEDURAL) { Any() }
     private var warming = false
 
-    /** The picture with number [id], made the first time it is asked for. */
+    // Textures by key ("r0".."r8" for the ready ones, "u..." for the gallery ones): their number and base level
+    private val textureIds = HashMap<String, Int>()
+    private val textureBases = HashMap<String, IntArray>()
+    private val textureLock = Any()
+
+    /** The picture with number [id], made the first time it is asked for. A texture not loaded yet is stone. */
     fun picture(id: Int): CgiPicture {
+        if (id >= PROCEDURAL) return pictures.get(id) ?: picture(STONE)
         pictures.get(id)?.let { return it }
         return synchronized(locks[id]) {
             pictures.get(id) ?: make(id).also { pictures.set(id, it) }
@@ -79,12 +93,140 @@ internal object CgiSurface {
     fun warm() {
         if (warming) return
         warming = true
-        Thread { for (id in 1 until COUNT) picture(id) }.apply {
+        Thread { for (id in 1 until PROCEDURAL) picture(id) }.apply {
             name = "cgi-surfaces"
             isDaemon = true
             priority = Thread.NORM_PRIORITY - 1
         }.start()
     }
+
+    // ---- textures the user chose -------------------------------------------------------------------
+
+    /** How a texture is laid on: a picture per unit of length, with a little relief. */
+    private const val TEXTURE_DENSITY = 256f
+    private const val TEXTURE_BUMP = 0.9f
+
+    /** The spec for the texture with [key], or null while it is not loaded: the item then keeps its own look. */
+    fun textureSpec(key: String?): CgiSurfaceSpec? {
+        if (key == null) return null
+        val id = synchronized(textureLock) { textureIds[key] } ?: return null
+        return CgiSurfaceSpec(id, CgiMap.BOX, TEXTURE_DENSITY, TEXTURE_BUMP)
+    }
+
+    /**
+     * Puts the texture [key] in place from its base level. A ready texture is given its [fixed] number; a gallery
+     * one takes a free slot. Returns false when no slot is free.
+     */
+    fun putTexture(key: String, base: IntArray, fixed: Int = 0): Boolean {
+        require(base.size == CgiPicture.SIZE * CgiPicture.SIZE)
+        synchronized(textureLock) {
+            val id = fixed.takeIf { it != 0 } ?: textureIds[key] ?: freeSlot() ?: return false
+            textureIds[key] = id
+            textureBases[key] = base
+            pictures.set(id, pictureOf(base))
+        }
+        return true
+    }
+
+    /** Puts ready texture [index] in place, from its pixels as they were given. */
+    fun setReady(index: Int, width: Int, height: Int, pixels: IntArray): Boolean =
+        index in 0 until READY_COUNT && putTexture("r$index", baseOf(width, height, pixels), READY + index)
+
+    /** Forgets the gallery textures, so a test can fill the slots without leaving them full for the next. */
+    internal fun forgetGalleryTextures() = synchronized(textureLock) {
+        textureIds.keys.removeAll { it.startsWith("u") }
+        textureBases.keys.removeAll { it.startsWith("u") }
+    }
+
+    private fun freeSlot(): Int? {
+        val used = textureIds.values.toHashSet()
+        return (USER until USER + USER_COUNT).firstOrNull { it !in used }
+    }
+
+    /** The base level of the texture [key], as a project keeps it. Null for a ready texture or an unknown key. */
+    fun textureBase(key: String): IntArray? = synchronized(textureLock) { textureBases[key] }
+
+    /**
+     * The base level of a picture of [width] x [height] texels. The square in the middle is kept and folded back on
+     * its edges, so the texture repeats without a seam. Each texel averages four points of the square.
+     */
+    fun baseOf(width: Int, height: Int, pixels: IntArray): IntArray {
+        require(width > 0 && height > 0 && pixels.size >= width * height)
+        val size = CgiPicture.SIZE
+        val side = max(1, min(width, height))
+        val left = (width - side) / 2
+        val top = (height - side) / 2
+        val base = IntArray(size * size)
+        for (y in 0 until size) for (x in 0 until size) {
+            var r = 0
+            var g = 0
+            var b = 0
+            var lum = 0
+            for (sy in 0..1) for (sx in 0..1) {
+                val ix = left + min(side - 1, (fold(x, sx, size) * side).toInt())
+                val iy = top + min(side - 1, (fold(y, sy, size) * side).toInt())
+                val c = pixels[iy * width + ix]
+                val cr = (c shr 16) and 255
+                val cg = (c shr 8) and 255
+                val cb = c and 255
+                r += cr
+                g += cg
+                b += cb
+                lum += (cr * 77 + cg * 151 + cb * 28) shr 8
+            }
+            // The four points are added up, so they are divided by four (and by 255 for the colour)
+            val h = (lum / 4).coerceIn(0, 255)
+            base[y * size + x] = (h shl 24) or (part(r / 1020f) shl 16) or (part(g / 1020f) shl 8) or part(b / 1020f)
+        }
+        return base
+    }
+
+    /** Where sample [half] of texel [i] is on the square: it runs up to the far edge and back, so both ends meet. */
+    private fun fold(i: Int, half: Int, size: Int): Float {
+        val t = (i * 2 + half + 0.5f) / size
+        return if (t <= 1f) t else 2f - t
+    }
+
+    /** A base level as text for a project file (compressed, then base64). */
+    fun packBase(base: IntArray): String {
+        val bytes = ByteArray(base.size * 4)
+        for (i in base.indices) {
+            val v = base[i]
+            bytes[i * 4] = (v ushr 24).toByte()
+            bytes[i * 4 + 1] = (v ushr 16).toByte()
+            bytes[i * 4 + 2] = (v ushr 8).toByte()
+            bytes[i * 4 + 3] = v.toByte()
+        }
+        val deflater = java.util.zip.Deflater(9)
+        deflater.setInput(bytes)
+        deflater.finish()
+        val out = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(16384)
+        while (!deflater.finished()) out.write(buffer, 0, deflater.deflate(buffer))
+        deflater.end()
+        return java.util.Base64.getEncoder().encodeToString(out.toByteArray())
+    }
+
+    /** The base level from [packBase] text, or null when the text does not hold a whole picture. */
+    fun unpackBase(text: String): IntArray? = runCatching<IntArray?> {
+        val raw = java.util.Base64.getDecoder().decode(text)
+        val size = CgiPicture.SIZE * CgiPicture.SIZE
+        val inflater = java.util.zip.Inflater()
+        inflater.setInput(raw)
+        val bytes = ByteArray(size * 4)
+        var n = 0
+        while (n < bytes.size && !inflater.finished()) {
+            val k = inflater.inflate(bytes, n, bytes.size - n)
+            if (k == 0 && (inflater.needsInput() || inflater.needsDictionary())) break
+            n += k
+        }
+        inflater.end()
+        if (n != bytes.size) return@runCatching null
+        IntArray(size) { i ->
+            ((bytes[i * 4].toInt() and 255) shl 24) or ((bytes[i * 4 + 1].toInt() and 255) shl 16) or
+                ((bytes[i * 4 + 2].toInt() and 255) shl 8) or (bytes[i * 4 + 3].toInt() and 255)
+        }
+    }.getOrNull()
 
     // ---- what each item wears ----
 
@@ -507,6 +649,12 @@ internal object CgiSurface {
             val h = (t.h * 255f).toInt().coerceIn(0, 255)
             base[y * size + x] = if (t.spot) h shl 24 else (h shl 24) or (part(t.r) shl 16) or (part(t.g) shl 8) or part(t.b)
         }
+        return pictureOf(base)
+    }
+
+    /** A picture with its smaller copies, made from its largest level. */
+    private fun pictureOf(base: IntArray): CgiPicture {
+        val size = CgiPicture.SIZE
         val levels = ArrayList<IntArray>(CgiPicture.LEVELS)
         levels.add(base)
         var side = size
