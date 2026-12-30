@@ -1,5 +1,6 @@
 package com.example.videoeditor
 
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
@@ -28,6 +29,13 @@ internal class CgiRaster(threads: Int = CgiWorkers.lanes) {
 
     /** Depth of the blend layer being drawn. */
     private var zl = FloatArray(0)
+
+    /** Small copies of the depth, for [shadeDepth]. */
+    private var coarse = FloatArray(0)
+    private var blurred = FloatArray(0)
+    private var columnAt = IntArray(0)
+    private var columnMix = FloatArray(0)
+    private var lines = emptyArray<FloatArray>()
 
     /** Pixels in shadow, so overlapping shadow triangles darken a pixel only once. */
     private var mask = ByteArray(0)
@@ -125,6 +133,107 @@ internal class CgiRaster(threads: Int = CgiWorkers.lanes) {
         return i
     }
 
+    /**
+     * Darkens what lies behind its surroundings: corners, gaps between leaves and the ground round an item.
+     * Each pixel's depth is compared with the average around it. One over depth changes evenly across a flat
+     * surface, so floors and walls stay as they are. Where the colour has already been shown (the ground,
+     * when helpers are drawn over it) the darkening is left as a see-through shade.
+     */
+    fun shadeDepth(strength: Float = 1f) {
+        if (strength <= 0f || w < 8 || h < 8) return
+        val cw = (w + COARSE - 1) / COARSE
+        val ch = (h + COARSE - 1) / COARSE
+        val n = cw * ch
+        if (coarse.size < n) {
+            coarse = FloatArray(n)
+            blurred = FloatArray(n)
+        }
+        val radius = max(1, min(cw, ch) / 40)
+        val small = coarse
+        val around = blurred
+        CgiWorkers.run(ch, threads) { cy, _ ->
+            val at = cy * cw
+            java.util.Arrays.fill(small, at, at + cw, 0f)
+            val top = cy * COARSE
+            val bottom = min(h, top + COARSE)
+            for (y in top until bottom) {
+                var i = y * w
+                for (x in 0 until w) small[at + x / COARSE] += zb[i++]
+            }
+            val tall = bottom - top
+            for (cx in 0 until cw) small[at + cx] /= (tall * min(COARSE, w - cx * COARSE)).toFloat()
+        }
+        // Average along rows, then along columns. The window narrows evenly at the edges, so it stays centred
+        CgiWorkers.run(ch, threads) { cy, _ ->
+            val at = cy * cw
+            for (cx in 0 until cw) {
+                val r = min(radius, min(cx, cw - 1 - cx))
+                var sum = 0f
+                for (k in -r..r) sum += small[at + cx + k]
+                around[at + cx] = sum / (2 * r + 1)
+            }
+        }
+        CgiWorkers.run(cw, threads) { cx, _ ->
+            for (cy in 0 until ch) {
+                val r = min(radius, min(cy, ch - 1 - cy))
+                var sum = 0f
+                for (k in -r..r) sum += around[(cy + k) * cw + cx]
+                small[cy * cw + cx] = sum / (2 * r + 1)
+            }
+        }
+        // Where each column of pixels falls between the blocks. Past the first and last block centres the line
+        // through them is carried on, so a flat surface stays flat right up to the edge
+        if (columnAt.size < w) {
+            columnAt = IntArray(w)
+            columnMix = FloatArray(w)
+        }
+        for (x in 0 until w) {
+            val gx = (x + 0.5f) / COARSE - 0.5f
+            columnAt[x] = gx.toInt().coerceIn(0, cw - 2)
+            columnMix[x] = gx - columnAt[x]
+        }
+        val from = columnAt
+        val mix = columnMix
+        val rows = min(h, threads * 4)
+        if (lines.size < threads || lines[0].size < cw) lines = Array(threads) { FloatArray(cw) }
+        CgiWorkers.run(rows, threads) { band, lane ->
+            val line = lines[lane]
+            for (y in h * band / rows until h * (band + 1) / rows) {
+                val gy = (y + 0.5f) / COARSE - 0.5f
+                val y0 = gy.toInt().coerceIn(0, ch - 2)
+                val y1 = y0 + 1
+                val fy = gy - y0
+                // The averages along this row of pixels
+                for (cx in 0 until cw) {
+                    val top = small[y0 * cw + cx]
+                    line[cx] = top + (small[y1 * cw + cx] - top) * fy
+                }
+                var i = y * w
+                for (x in 0 until w) {
+                    val z = zb[i]
+                    if (z > 0f) {
+                        val c = from[x]
+                        val here = line[c] + (line[c + 1] - line[c]) * mix[x]
+                        if (here > z * (1f + DEPTH_SLACK)) {
+                            val dark = min(DEPTH_MOST, (here / z - 1f - DEPTH_SLACK) * DEPTH_GAIN) * strength
+                            val p = pix[i]
+                            pix[i] = if (p ushr 24 == 0) {
+                                (dark * 255f).toInt() shl 24
+                            } else {
+                                val keep = ((1f - dark) * 256f).toInt()
+                                (p and (0xFF shl 24)) or
+                                    ((((p shr 16) and 255) * keep shr 8) shl 16) or
+                                    ((((p shr 8) and 255) * keep shr 8) shl 8) or
+                                    ((p and 255) * keep shr 8)
+                            }
+                        }
+                    }
+                    i++
+                }
+            }
+        }
+    }
+
     private fun indexAt(f: CgiFrame, i: Int): Int = (f.order[i] and CgiFrame.INDEX_MASK).toInt()
     private fun layerAt(f: CgiFrame, i: Int): Int = f.layer[indexAt(f, i)].toInt()
 
@@ -216,8 +325,8 @@ internal class CgiRaster(threads: Int = CgiWorkers.lanes) {
             if (y2 - y0 < 1e-4f) return
             // Half-open: a pixel belongs to a triangle when its centre is at or after the top and before the
             // bottom, so a pixel on an edge shared by two triangles is drawn once, not twice
-            val row0 = max(from, ceil(y0 - 0.5f).toInt())
-            val row1 = min(to - 1, ceil(y2 - 0.5f).toInt() - 1)
+            val row0 = max(from, ceil(y0 - EDGE).toInt())
+            val row1 = min(to - 1, ceil(y2 - EDGE).toInt() - 1)
             if (row0 > row1) return
 
             val color0 = f.color[c + i0]
@@ -225,7 +334,15 @@ internal class CgiRaster(threads: Int = CgiWorkers.lanes) {
             val color2 = f.color[c + i2]
             val solid = mode == MODE_OPAQUE && (color0 and color1 and color2) ushr 24 == 255
             val flat = solid && color0 == color1 && color1 == color2
-            if (mode != MODE_COVER && !flat) {
+            val z0 = f.invZ[c + i0]
+            val z1 = f.invZ[c + i1]
+            val z2 = f.invZ[c + i2]
+
+            // A picture on the triangle: its coordinates divided by depth change evenly across the screen
+            val picture = if (mode == MODE_COVER) 0 else f.picture[t].toInt()
+            if (picture != 0) wear(f, t, picture, i0, i1, i2, x0, y0, x1, y1, x2, y2, z0, z1, z2)
+            val plain = flat && picture == 0
+            if (mode != MODE_COVER && !plain) {
                 for (k in 0..3) {
                     val shift = 24 - k * 8
                     corner[k] = ((color0 ushr shift) and 0xFF).toFloat()
@@ -233,9 +350,6 @@ internal class CgiRaster(threads: Int = CgiWorkers.lanes) {
                     corner[8 + k] = ((color2 ushr shift) and 0xFF).toFloat()
                 }
             }
-            val z0 = f.invZ[c + i0]
-            val z1 = f.invZ[c + i1]
-            val z2 = f.invZ[c + i2]
 
             val tall = 1f / (y2 - y0)
             val upperHeight = y1 - y0
@@ -252,8 +366,8 @@ internal class CgiRaster(threads: Int = CgiWorkers.lanes) {
                 val swapped = xb < xa
                 val left = if (swapped) xb else xa
                 val right = if (swapped) xa else xb
-                val px0 = max(0, ceil(left - 0.5f).toInt())
-                val px1 = min(w - 1, ceil(right - 0.5f).toInt() - 1)
+                val px0 = max(0, ceil(left - EDGE).toInt())
+                val px1 = min(w - 1, ceil(right - EDGE).toInt() - 1)
                 if (px0 > px1) continue
                 val at = row * w + px0
                 val n = px1 - px0
@@ -267,7 +381,7 @@ internal class CgiRaster(threads: Int = CgiWorkers.lanes) {
                 val zLeft = if (swapped) zs else za
                 val dz = ((if (swapped) za else zs) - zLeft) * inv
                 val z = zLeft + dz * (px0 + 0.5f - left)
-                if (flat) {
+                if (plain) {
                     flatRow(at, n, z, dz, color0)
                     continue
                 }
@@ -279,7 +393,18 @@ internal class CgiRaster(threads: Int = CgiWorkers.lanes) {
                     end[k] = if (swapped) long else short
                 }
                 val t0 = ((px0 + 0.5f - left) * inv).coerceIn(0f, 1f)
-                if (solid) {
+                if (picture != 0) {
+                    val ua = uz0 + (uz2 - uz0) * tl
+                    val va = vz0 + (vz2 - vz0) * tl
+                    val us = if (upper) uz0 + (uz1 - uz0) * ts else uz1 + (uz2 - uz1) * ts
+                    val vs = if (upper) vz0 + (vz1 - vz0) * ts else vz1 + (vz2 - vz1) * ts
+                    val uLeft = if (swapped) us else ua
+                    val vLeft = if (swapped) vs else va
+                    val du = ((if (swapped) ua else us) - uLeft) * inv
+                    val dv = ((if (swapped) va else vs) - vLeft) * inv
+                    val off = px0 + 0.5f - left
+                    texturedRow(at, n, z, dz, uLeft + du * off, du, vLeft + dv * off, dv, off, inv, mode, solid)
+                } else if (solid) {
                     // Fixed point (16 bits of fraction). Both ends lie inside the triangle, so no clamping is needed
                     val t1 = ((px1 + 0.5f - left) * inv).coerceIn(0f, 1f)
                     val r = fixed(1, t0)
@@ -296,6 +421,179 @@ internal class CgiRaster(threads: Int = CgiWorkers.lanes) {
         }
 
         private fun fixed(k: Int, t: Float): Int = ((start[k] + (end[k] - start[k]) * t) * 65536f).toInt()
+
+        // The picture of the triangle being filled
+        private var data = IntArray(1)
+        private var bits = 0
+        private var shift = 16
+        private var mask2 = 0
+        private var soft = false
+        private var toSunU = 0
+        private var toSunV = 0
+        private var depthOfRelief = 0
+        private var uz0 = 0f
+        private var uz1 = 0f
+        private var uz2 = 0f
+        private var vz0 = 0f
+        private var vz1 = 0f
+        private var vz2 = 0f
+
+        /** Picks the copy of the picture whose texels are about the size of a pixel, and prepares its use. */
+        private fun wear(
+            f: CgiFrame, t: Int, picture: Int, i0: Int, i1: Int, i2: Int,
+            x0: Float, y0: Float, x1: Float, y1: Float, x2: Float, y2: Float, z0: Float, z1: Float, z2: Float
+        ) {
+            val uv = f.uv
+            val b = t * 6
+            val u0 = uv[b + i0 * 2]; val v0 = uv[b + i0 * 2 + 1]
+            val u1 = uv[b + i1 * 2]; val v1 = uv[b + i1 * 2 + 1]
+            val u2 = uv[b + i2 * 2]; val v2 = uv[b + i2 * 2 + 1]
+            uz0 = u0 * z0; uz1 = u1 * z1; uz2 = u2 * z2
+            vz0 = v0 * z0; vz1 = v1 * z1; vz2 = v2 * z2
+            val pixels = abs((x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0))
+            val texels = abs((u1 - u0) * (v2 - v0) - (u2 - u0) * (v1 - v0))
+            val ratio = texels / max(1e-3f, pixels)
+            // Texels per pixel along one side is the square root of the ratio of the areas
+            val level = if (ratio < 2f) 0 else min(CgiPicture.LEVELS - 1, (Math.getExponent(ratio * 2f)) / 2)
+            data = CgiSurface.picture(picture).levels[level]
+            bits = CgiPicture.BITS - level
+            shift = 16 + level
+            mask2 = (1 shl bits) - 1
+            soft = ratio < 0.45f
+            val r = t * 3
+            val reach = 1.6f * (1 shl level) * 65536f
+            toSunU = (f.relief[r] * reach).toInt()
+            toSunV = (f.relief[r + 1] * reach).toInt()
+            // Height differences become brightness; finer copies of the picture have smaller differences
+            depthOfRelief = (f.relief[r + 2] * 256f * (if (soft) 1.6f else 1f)).toInt()
+        }
+
+        /** The texel at fixed-point place ([u], [v]), blended with its neighbours when the picture is enlarged. */
+        private fun texel(u: Int, v: Int): Int {
+            val m = mask2
+            if (!soft) return data[(((v shr shift) and m) shl bits) or ((u shr shift) and m)]
+            val us = u - (1 shl (shift - 1))
+            val vs = v - (1 shl (shift - 1))
+            val x = (us shr shift) and m
+            val y = (vs shr shift) and m
+            val x1 = (x + 1) and m
+            val row0 = y shl bits
+            val row1 = ((y + 1) and m) shl bits
+            val fx = (us ushr (shift - 8)) and 255
+            val fy = (vs ushr (shift - 8)) and 255
+            return blend(blend(data[row0 or x], data[row0 or x1], fx), blend(data[row1 or x], data[row1 or x1], fx), fy)
+        }
+
+        /** Mixes two packed texels, [f] parts of 256 of the second, all four bytes at once. */
+        private fun blend(a: Int, b: Int, f: Int): Int {
+            val low = (((a and 0x00FF00FF) * (256 - f) + (b and 0x00FF00FF) * f) ushr 8) and 0x00FF00FF
+            val high = (((a ushr 8) and 0x00FF00FF) * (256 - f) + ((b ushr 8) and 0x00FF00FF) * f) and 0xFF00FF00.toInt()
+            return low or high
+        }
+
+        /**
+         * One row of a triangle that wears a picture. [uz], [vz] are the coordinates divided by depth at the
+         * first pixel and [z] one over depth; the true coordinates are found every few pixels and stepped between.
+         */
+        private fun texturedRow(
+            at: Int, n: Int, z: Float, dz: Float, uz: Float, duz: Float, vz: Float, dvz: Float,
+            offset: Float, inv: Float, mode: Int, solid: Boolean
+        ) {
+            val depth = zb
+            val out = pix
+            var k = 0
+            var w0 = 1f / max(1e-9f, z)
+            var u = (uz * w0 * 65536f).toInt()
+            var v = (vz * w0 * 65536f).toInt()
+            var r = 0
+            var g = 0
+            var bl = 0
+            var dr = 0
+            var dg = 0
+            var db = 0
+            if (solid) {
+                val t0 = (offset * inv).coerceIn(0f, 1f)
+                val t1 = ((offset + n) * inv).coerceIn(0f, 1f)
+                r = fixed(1, t0)
+                g = fixed(2, t0)
+                bl = fixed(3, t0)
+                if (n > 0) {
+                    dr = (fixed(1, t1) - r) / n
+                    dg = (fixed(2, t1) - g) / n
+                    db = (fixed(3, t1) - bl) / n
+                }
+            }
+            while (k <= n) {
+                val run = min(PERSPECTIVE_STEP, n - k + 1)
+                val stop = k + run
+                w0 = 1f / max(1e-9f, z + dz * stop)
+                val uEnd = ((uz + duz * stop) * w0 * 65536f).toInt()
+                val vEnd = ((vz + dvz * stop) * w0 * 65536f).toInt()
+                val du = (uEnd - u) / run
+                val dv = (vEnd - v) / run
+                while (k < stop) {
+                    val i = at + k
+                    val d = z + dz * k
+                    if (solid) {
+                        if (d > depth[i]) {
+                            depth[i] = d
+                            out[i] = surfaced(r shr 16, g shr 16, bl shr 16, 255, u, v)
+                        }
+                        r += dr
+                        g += dg
+                        bl += db
+                    } else if (d > depth[i] && !(mode == MODE_LAYER && d <= zl[i])) {
+                        val t = ((offset + k) * inv).coerceIn(0f, 1f)
+                        val alpha = clamp(start[0] + (end[0] - start[0]) * t)
+                        if (alpha > 0) {
+                            val c = surfaced(
+                                clamp(start[1] + (end[1] - start[1]) * t), clamp(start[2] + (end[2] - start[2]) * t),
+                                clamp(start[3] + (end[3] - start[3]) * t), 255, u, v
+                            )
+                            out[i] = over(out[i], (c shr 16) and 255, (c shr 8) and 255, c and 255, alpha)
+                            if (alpha >= SOLID) {
+                                if (mode == MODE_LAYER) zl[i] = d else depth[i] = d
+                            }
+                        }
+                    }
+                    u += du
+                    v += dv
+                    k++
+                }
+                u = uEnd
+                v = vEnd
+            }
+        }
+
+        /** The colour of a pixel with the picture's tint and relief on it. */
+        private fun surfaced(r: Int, g: Int, b: Int, a: Int, u: Int, v: Int): Int {
+            val t = texel(u, v)
+            // Where the surface rises towards the sun, this spot faces away from it
+            val lit = (((t ushr 24) - (texel(u + toSunU, v + toSunV) ushr 24)) * depthOfRelief) shr 8
+            var cr: Int
+            var cg: Int
+            var cb: Int
+            if (t and 0xFFFFFF == 0) {
+                // A pale spot: as bright as the brightest part of the colour under it
+                val m = max(r, max(g, b))
+                cr = m
+                cg = (m * 250) shr 8
+                cb = (m * 236) shr 8
+            } else {
+                cr = (r * ((t shr 16) and 255)) shr 7
+                cg = (g * ((t shr 8) and 255)) shr 7
+                cb = (b * (t and 255)) shr 7
+            }
+            // Dark colours take less of the added light, so black stays black
+            val add = (lit * (96 + ((cr + cg + cg + cb) shr 2))) shr 8
+            cr += add
+            cg += add
+            cb += add
+            if (cr > 255) cr = 255 else if (cr < 0) cr = 0
+            if (cg > 255) cg = 255 else if (cg < 0) cg = 0
+            if (cb > 255) cb = 255 else if (cb < 0) cb = 0
+            return (a shl 24) or (cr shl 16) or (cg shl 8) or cb
+        }
 
         private fun flatRow(at: Int, n: Int, z: Float, dz: Float, color: Int) {
             val depth = zb
@@ -365,8 +663,25 @@ internal class CgiRaster(threads: Int = CgiWorkers.lanes) {
         const val MODE_OPAQUE = 0
         const val MODE_LAYER = 1
 
+        /** The depth is averaged over blocks of this many pixels for [shadeDepth]. */
+        const val COARSE = 4
+
+        /** Differences in depth smaller than this part of the distance are left alone. */
+        const val DEPTH_SLACK = 0.004f
+        const val DEPTH_GAIN = 6f
+        const val DEPTH_MOST = 0.3f
+
         /** Only marks the shadow mask. */
         const val MODE_COVER = 2
+
+        /** The true picture coordinates are found this often along a row. */
+        const val PERSPECTIVE_STEP = 16
+
+        /**
+         * Half a pixel, plus a little: the edge between two triangles can fall exactly on a pixel centre, and float
+         * rounding would then send that pixel to neither triangle. The tolerance is the same for both, so it goes to one.
+         */
+        const val EDGE = 0.501f
 
         /** A pixel this opaque counts as solid and is written to the depth buffer. */
         const val SOLID = 250

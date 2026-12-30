@@ -81,6 +81,7 @@ internal class CgiDrawer(private val density: Float) {
             raster.clearColor()
         }
         i = raster.objects(f, i)
+        raster.shadeDepth()
         present(cv, view, null, 1)
         var sprite = 0
         while (sprite < f.sprites.size) {
@@ -410,6 +411,7 @@ internal class CgiShot(density: Float) {
     private val pipeline = CgiPipeline()
     private val frame = CgiFrame()
     private val drawer = CgiDrawer(density)
+    private val raster by lazy { CgiRaster() }
 
     /** Draws the scene at [at] through its own camera over the whole bitmap. */
     fun render(scene: CgiScene, at: Float, into: Bitmap, low: Boolean) {
@@ -449,18 +451,11 @@ internal class CgiShot(density: Float) {
         val half = size / 2f
         val camera = CgiCamera(pose, fov, half, half, size.toFloat(), size.toFloat())
         pipeline.build(scene, 0f, camera, true, frame)
+        raster.reset(size, size)
+        raster.objects(frame, raster.ground(frame, 0))
+        raster.shadeDepth()
         val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
-        val paint = Paint().apply { color = Color.WHITE }
-        val xy = FloatArray(6)
-        val col = IntArray(6)
-        for (i in 0 until frame.count) {
-            val index = (frame.order[i] and CgiFrame.INDEX_MASK).toInt()
-            if (frame.layer[index].toInt() == CgiFrame.SHADOW) continue
-            System.arraycopy(frame.xy, index * 6, xy, 0, 6)
-            System.arraycopy(frame.color, index * 3, col, 0, 3)
-            canvas.drawVertices(Canvas.VertexMode.TRIANGLES, 6, xy, 0, null, 0, col, 0, null, 0, 0, paint)
-        }
+        bitmap.setPixels(raster.pix, 0, size, 0, 0, size, size)
         return bitmap
     }
 }

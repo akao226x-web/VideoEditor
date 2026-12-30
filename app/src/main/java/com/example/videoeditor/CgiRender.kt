@@ -4,6 +4,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -229,6 +230,14 @@ internal class CgiFrame {
         private set
     var layer = ByteArray(4096)
         private set
+    /** The picture laid on each triangle ([CgiSurface.NONE] for none), and where its corners lie on it. */
+    var picture = ByteArray(4096)
+        private set
+    var uv = FloatArray(6 * 4096)
+        private set
+    /** The step on the picture towards the sun (x, y) and how strongly the relief shows, per triangle. */
+    var relief = FloatArray(3 * 4096)
+        private set
     var count = 0
         private set
     var order = LongArray(4096)
@@ -257,6 +266,7 @@ internal class CgiFrame {
         d: Float, l: Int, z0: Float, z1: Float, z2: Float
     ) {
         if (count == depth.size) grow()
+        picture[count] = 0
         val i = count * 6
         xy[i] = x0; xy[i + 1] = y0; xy[i + 2] = x1; xy[i + 3] = y1; xy[i + 4] = x2; xy[i + 5] = y2
         color[count * 3] = c0; color[count * 3 + 1] = c1; color[count * 3 + 2] = c2
@@ -266,6 +276,17 @@ internal class CgiFrame {
         count++
     }
 
+    /** Lays a picture on the triangle added last. */
+    fun texture(
+        id: Int, u0: Float, v0: Float, u1: Float, v1: Float, u2: Float, v2: Float, towardU: Float, towardV: Float, strength: Float
+    ) {
+        val i = (count - 1) * 6
+        uv[i] = u0; uv[i + 1] = v0; uv[i + 2] = u1; uv[i + 3] = v1; uv[i + 4] = u2; uv[i + 5] = v2
+        val r = (count - 1) * 3
+        relief[r] = towardU; relief[r + 1] = towardV; relief[r + 2] = strength
+        picture[count - 1] = id.toByte()
+    }
+
     private fun grow() {
         val n = depth.size * 2
         xy = xy.copyOf(n * 6)
@@ -273,6 +294,9 @@ internal class CgiFrame {
         depth = depth.copyOf(n)
         invZ = invZ.copyOf(n * 3)
         layer = layer.copyOf(n)
+        picture = picture.copyOf(n)
+        uv = uv.copyOf(n * 6)
+        relief = relief.copyOf(n * 3)
         order = LongArray(n)
     }
 
@@ -329,6 +353,15 @@ internal class CgiPipeline {
     private val clipOut = Array(4) { FloatArray(3) }
     private val clipColIn = IntArray(3)
     private val clipColOut = IntArray(4)
+    private val clipUvIn = Array(3) { FloatArray(2) }
+    private val clipUvOut = Array(4) { FloatArray(2) }
+
+    // The picture of the triangle being sent out, and its relief
+    private var surfaceId = 0
+    private var towardU = 0f
+    private var towardV = 0f
+    private var strength = 0f
+    private val corners = CgiSurface.Corners()
 
     fun build(
         scene: CgiScene,
@@ -445,6 +478,20 @@ internal class CgiPipeline {
         val tri = mesh.tri
         val ex = camera.eye.x; val ey = camera.eye.y; val ez = camera.eye.z
         val serial = nextShadeSerial(mesh.vertexCount)
+        val open = if (ghost == null) openness(mesh, o.kind) else null
+        // The pictures are fixed to the item: they are sized by its scale at the start, so they do not slide
+        // while it moves or grows
+        val rest = scene.world(o, 0f)
+        val sx = rest.vector(CgiVec(1f, 0f, 0f)).length()
+        val sy = rest.vector(CgiVec(0f, 1f, 0f)).length()
+        val sz = rest.vector(CgiVec(0f, 0f, 1f)).length()
+        val shape = full.pos
+        val bent = o.edits?.offsets?.takeIf { it.size == shape.size }
+        val height = max(1e-4f, mesh.max.y - mesh.min.y)
+        // Ripples travel over water
+        val slideU = if (o.kind == CgiKind.WATER) (time * 9f) % 256f else 0f
+        val slideV = if (o.kind == CgiKind.WATER) (time * 6f) % 256f else 0f
+        val rim = if (o.kind == CgiKind.PLANE || o.kind == CgiKind.MOON) 0f else if (o.kind == CgiKind.WATER) 0.7f else 1f
         for (t in 0 until mesh.triCount) {
             val a = tri[t * 3]; val b = tri[t * 3 + 1]; val c = tri[t * 3 + 2]
             val ax = world[a * 3]; val ay = world[a * 3 + 1]; val az = world[a * 3 + 2]
@@ -463,6 +510,38 @@ internal class CgiPipeline {
             val part = mesh.part[t]
             val partBase = if (ghost != null) ghost.tint else CgiMeshes.partColor(o.kind, part, m.color)
             val glow = max(m.glow, CgiMeshes.partGlow(o.kind, part))
+            surfaceId = CgiSurface.NONE
+            if (ghost == null) {
+                val p = corners.p
+                for (k in 0..2) {
+                    val v = tri[t * 3 + k]
+                    p[k * 3] = (shape[v * 3] + (bent?.get(v * 3) ?: 0f)) * sx
+                    p[k * 3 + 1] = (shape[v * 3 + 1] + (bent?.get(v * 3 + 1) ?: 0f)) * sy
+                    p[k * 3 + 2] = (shape[v * 3 + 2] + (bent?.get(v * 3 + 2) ?: 0f)) * sz
+                }
+                val painted = paint != null && (paint[a] != 0 || paint[b] != 0 || paint[c] != 0)
+                val ux = p[3] - p[0]; val uy = p[4] - p[1]; val uz = p[5] - p[2]
+                val wx = p[6] - p[0]; val wy = p[7] - p[1]; val wz = p[8] - p[2]
+                val upX = uy * wz - uz * wy; val upY = uz * wx - ux * wz; val upZ = ux * wy - uy * wx
+                val upward = upY / (sqrt(upX * upX + upY * upY + upZ * upZ) + 1e-12f)
+                val middle = (p[1] + p[4] + p[7]) / 3f / max(1e-4f, sy)
+                val surface = CgiSurface.of(o.kind, part, m, painted, upward, middle)
+                if (surface != null) {
+                    CgiSurface.map(surface, corners, sx, sy, sz)
+                    surfaceId = surface.picture
+                    if (surfaceId == CgiSurface.WATER) for (k in 0..2) { corners.uv[k * 2] += slideU; corners.uv[k * 2 + 1] += slideV }
+                    // Whole pictures are taken away from the coordinates, so they stay small and exact
+                    val baseU = floor(corners.uv[0] / 256f) * 256f
+                    val baseV = floor(corners.uv[1] / 256f) * 256f
+                    for (k in 0..2) {
+                        clipUvIn[k][0] = corners.uv[k * 2] - baseU
+                        clipUvIn[k][1] = corners.uv[k * 2 + 1] - baseV
+                    }
+                    lightOnPicture(e1x, e1y, e1z, e2x, e2y, e2z)
+                    val facingSun = max(0f, nx * lx + ny * ly + nz * lz)
+                    strength = surface.bump * (0.55f + 0.45f * facingSun) * (1f - 0.6f * glow)
+                }
+            }
             for (k in 0..2) {
                 val v = tri[t * 3 + k]
                 clipIn[k][0] = cam[v * 3]; clipIn[k][1] = cam[v * 3 + 1]; clipIn[k][2] = cam[v * 3 + 2]
@@ -488,9 +567,12 @@ internal class CgiPipeline {
                     }
                 }
                 val painted = paint?.get(v) ?: 0
+                var openHere = open?.get(v) ?: 1f
+                // Grass is dark at its root and bright at its tip
+                if (o.kind == CgiKind.GRASS) openHere = 0.68f + 0.55f * ((shape[v * 3 + 1] - mesh.min.y) / height).coerceIn(0f, 1f)
                 val color = shade(
                     if (painted != 0) painted else partBase, m, glow, alpha,
-                    vx, vy, vz, world[v * 3], world[v * 3 + 1], world[v * 3 + 2], camera, cam[v * 3 + 2]
+                    vx, vy, vz, world[v * 3], world[v * 3 + 1], world[v * 3 + 2], camera, cam[v * 3 + 2], openHere, rim
                 )
                 clipColIn[k] = color
                 if (shared) {
@@ -501,6 +583,35 @@ internal class CgiPipeline {
             emit(camera, layer, out)
         }
     }
+
+    /**
+     * Which way on the picture the sun is, for a triangle with the world edges [e1x].. and [e2x]..: the
+     * relief is lit from there. A little is added so that it also shows where the sun shines straight on.
+     */
+    private fun lightOnPicture(e1x: Float, e1y: Float, e1z: Float, e2x: Float, e2y: Float, e2z: Float) {
+        towardU = -0.6f
+        towardV = -0.8f
+        val du1 = clipUvIn[1][0] - clipUvIn[0][0]; val dv1 = clipUvIn[1][1] - clipUvIn[0][1]
+        val du2 = clipUvIn[2][0] - clipUvIn[0][0]; val dv2 = clipUvIn[2][1] - clipUvIn[0][1]
+        val det = du1 * dv2 - du2 * dv1
+        if (abs(det) < 1e-6f) return
+        val sign = if (det < 0f) -1f else 1f
+        val tx = (e1x * dv2 - e2x * dv1) * sign; val ty = (e1y * dv2 - e2y * dv1) * sign; val tz = (e1z * dv2 - e2z * dv1) * sign
+        val bx = (e2x * du1 - e1x * du2) * sign; val by = (e2y * du1 - e1y * du2) * sign; val bz = (e2z * du1 - e1z * du2) * sign
+        val tl = sqrt(tx * tx + ty * ty + tz * tz)
+        val bl = sqrt(bx * bx + by * by + bz * bz)
+        if (tl < 1e-12f || bl < 1e-12f) return
+        val u = (tx * lx + ty * ly + tz * lz) / tl - 0.22f
+        val v = (bx * lx + by * ly + bz * lz) / bl - 0.3f
+        val len = sqrt(u * u + v * v)
+        if (len < 1e-4f) return
+        towardU = u / len
+        towardV = v / len
+    }
+
+    /** How open each point of a mesh is, worked out once and kept with the mesh. */
+    private fun openness(mesh: CgiMesh, kind: CgiKind): FloatArray =
+        mesh.openness ?: CgiSurface.openness(mesh, kind).also { mesh.openness = it }
 
     /** A new number for the next item, so colours kept for the one before are not reused. */
     private fun nextShadeSerial(points: Int): Int {
@@ -541,6 +652,7 @@ internal class CgiPipeline {
                 val p = clipIn[k]
                 clipOut[k][0] = p[0]; clipOut[k][1] = p[1]; clipOut[k][2] = p[2]
                 clipColOut[k] = clipColIn[k]
+                clipUvOut[k][0] = clipUvIn[k][0]; clipUvOut[k][1] = clipUvIn[k][1]
             }
             n = 3
         } else {
@@ -552,6 +664,7 @@ internal class CgiPipeline {
                 if (inA && n < 4) {
                     clipOut[n][0] = a[0]; clipOut[n][1] = a[1]; clipOut[n][2] = a[2]
                     clipColOut[n] = clipColIn[i]
+                    clipUvOut[n][0] = clipUvIn[i][0]; clipUvOut[n][1] = clipUvIn[i][1]
                     n++
                 }
                 if (inA != inB && n < 4) {
@@ -561,6 +674,10 @@ internal class CgiPipeline {
                     clipOut[n][2] = near
                     clipColOut[n] = CgiMeshes.mix(clipColIn[i], clipColIn[(i + 1) % 3], t) and 0xFFFFFF or
                         (clipColIn[i] and (0xFF shl 24))
+                    val ua = clipUvIn[i]
+                    val ub = clipUvIn[(i + 1) % 3]
+                    clipUvOut[n][0] = ua[0] + (ub[0] - ua[0]) * t
+                    clipUvOut[n][1] = ua[1] + (ub[1] - ua[1]) * t
                     n++
                 }
             }
@@ -575,21 +692,29 @@ internal class CgiPipeline {
                 (p[2] + q[2] + s[2]) / 3f, layer,
                 1f / p[2], 1f / q[2], 1f / s[2]
             )
+            if (surfaceId != CgiSurface.NONE) out.texture(
+                surfaceId, clipUvOut[0][0], clipUvOut[0][1], clipUvOut[i][0], clipUvOut[i][1], clipUvOut[i + 1][0], clipUvOut[i + 1][1],
+                towardU, towardV, strength
+            )
         }
     }
 
     private fun shade(
         base: Int, m: CgiMaterial, glow: Float, alpha: Int,
-        nx: Float, ny: Float, nz: Float, px: Float, py: Float, pz: Float, c: CgiCamera, depth: Float
+        nx: Float, ny: Float, nz: Float, px: Float, py: Float, pz: Float, c: CgiCamera, depth: Float,
+        open: Float, rim: Float
     ): Int {
         val br = ((base shr 16) and 255) / 255f
         val bg = ((base shr 8) and 255) / 255f
         val bb = (base and 255) / 255f
         val ndl = max(0f, nx * lx + ny * ly + nz * lz)
         val diffuse = 1f - 0.45f * m.metallic
-        var r = br * (ambient + ndl * sun[0]) * diffuse
-        var g = bg * (ambient + ndl * sun[1]) * diffuse
-        var b = bb * (ambient + ndl * sun[2]) * diffuse
+        // Faces turned to the sky are lit by it; faces turned down only get what the ground sends back
+        val sky = ambient * (1f + 0.34f * ny) * open
+        val direct = ndl * (0.55f + 0.45f * open)
+        var r = br * (sky * (1f - 0.04f * ny) + direct * sun[0]) * diffuse
+        var g = bg * (sky + direct * sun[1]) * diffuse
+        var b = bb * (sky * (1f + 0.08f * ny) + direct * sun[2]) * diffuse
         for (l in lights) {
             val dx = l.pos.x - px; val dy = l.pos.y - py; val dz = l.pos.z - pz
             val d2 = dx * dx + dy * dy + dz * dz
@@ -612,10 +737,22 @@ internal class CgiPipeline {
             g += k * (1f + (bg - 1f) * m.metallic)
             b += k * (1f + (bb - 1f) * m.metallic)
         }
+        if (rim > 0f) {
+            // A thin light along the edge that turns away from the eye lifts the shape off what is behind it
+            val vx = c.eye.x - px; val vy = c.eye.y - py; val vz = c.eye.z - pz
+            val facing = abs(nx * vx + ny * vy + nz * vz) / (sqrt(vx * vx + vy * vy + vz * vz) + 1e-6f)
+            var edge = 1f - min(1f, facing)
+            edge *= edge * edge
+            val k = edge * rim * open * (0.32f + 0.14f * ny)
+            r += k * (br * 0.6f + 0.36f)
+            g += k * (bg * 0.6f + 0.28f)
+            b += k * (bb * 0.6f + 0.55f)
+        }
         if (glow > 0f) {
-            r += (br * 1.15f - r) * glow
-            g += (bg * 1.15f - g) * glow
-            b += (bb * 1.15f - b) * glow
+            val lit = 1.15f * (0.6f + 0.4f * min(1.1f, open))
+            r += (br * lit - r) * glow
+            g += (bg * lit - g) * glow
+            b += (bb * lit - b) * glow
         }
         if (fog > 0f) {
             // Glowing things cut through fog better
@@ -640,6 +777,7 @@ internal class CgiPipeline {
     /** Sun shadows flattened onto the ground (y = 0). */
     private fun shadows(scene: CgiScene, frame: Float, time: Float, camera: CgiCamera, low: Boolean, out: CgiFrame) {
         val black = 0xFF000000.toInt()
+        surfaceId = CgiSurface.NONE
         for (o in scene.objects) {
             if (!scene.shown(o) || !o.kind.hasMesh || o.kind == CgiKind.PLANE || o.kind == CgiKind.WATER || o.kind == CgiKind.MOON) continue
             val mesh = CgiGeom.meshOf(o, low)

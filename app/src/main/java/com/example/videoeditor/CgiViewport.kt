@@ -36,6 +36,10 @@ internal class CgiViewport(private val host: CgiActivity) : View(host) {
     private var smallCanvas: Canvas? = null
     private val smallPaint = Paint(Paint.FILTER_BITMAP_FLAG)
 
+    init {
+        CgiSurface.warm()
+    }
+
     private var drag = Drag.NONE
     private var grab = -1
     private var target: CgiObj? = null

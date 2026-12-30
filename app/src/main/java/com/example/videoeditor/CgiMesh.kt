@@ -37,6 +37,10 @@ internal class CgiMesh(
         edges.values.all { it == 0 }
     }
 
+    /** How open each point is to the light (see [CgiSurface.openness]); filled in when first drawn. */
+    @Volatile
+    var openness: FloatArray? = null
+
     val min: CgiVec
     val max: CgiVec
 
@@ -232,7 +236,8 @@ internal object CgiMeshes {
             2 -> 0xFFFFD6A0.toInt()
             else -> base
         }
-        CgiKind.MOON -> if (part == 1) mix(base, 0xFF000000.toInt(), 0.16f) else base
+        // Its seas and craters come from its surface picture
+        CgiKind.MOON -> if (part == 1) mix(base, 0xFF000000.toInt(), 0.05f) else base
         else -> base
     }
 
