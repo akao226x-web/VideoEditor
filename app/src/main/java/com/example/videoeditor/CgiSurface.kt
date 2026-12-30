@@ -139,6 +139,11 @@ internal object CgiSurface {
             CgiKind.PLANE -> if (shinyMetal) metal else ground
             CgiKind.WATER -> water
             CgiKind.ROCK, CgiKind.SLAB -> stone
+            // Broken stone: cut stone for the faces, the ground picture for the moss on the tops
+            CgiKind.RUIN_ARCH, CgiKind.RUIN_PILLAR, CgiKind.RUIN_WALL, CgiKind.RUIN_WELL, CgiKind.RUIN_BLOCK ->
+                if (part == 2) ground else stone
+            CgiKind.RUIN_PAVING -> if (part == 2) ground else stone
+            CgiKind.RUIN_RUBBLE -> pebbleStone
             CgiKind.PEBBLE -> pebbleStone
             CgiKind.MOON -> crater
             CgiKind.TREE -> if (part == 1) bark else petal

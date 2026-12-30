@@ -357,6 +357,13 @@ class CgiActivity : AppCompatActivity() {
         CgiKind.GRASS -> "علف"
         CgiKind.PEBBLE -> "حصا"
         CgiKind.SLAB -> "تخته‌سنگ"
+        CgiKind.RUIN_ARCH -> "طاق سنگی"
+        CgiKind.RUIN_PILLAR -> "ستون شکسته"
+        CgiKind.RUIN_WALL -> "دیوار شکسته"
+        CgiKind.RUIN_WELL -> "چاه سنگی"
+        CgiKind.RUIN_BLOCK -> "بلوک سنگی"
+        CgiKind.RUIN_RUBBLE -> "آوار سنگی"
+        CgiKind.RUIN_PAVING -> "سنگفرش شکسته"
         CgiKind.BUSH -> "بوته"
         CgiKind.PINE -> "کاج"
         CgiKind.ROUND_TREE -> "درخت گرد"
@@ -388,6 +395,8 @@ class CgiActivity : AppCompatActivity() {
         CgiKind.SMOKE -> R.drawable.ic_cgi_smoke
         CgiKind.GRASS -> R.drawable.ic_cgi_plane
         CgiKind.PEBBLE, CgiKind.SLAB -> R.drawable.ic_cgi_rock
+        CgiKind.RUIN_ARCH, CgiKind.RUIN_PILLAR, CgiKind.RUIN_WALL, CgiKind.RUIN_WELL, CgiKind.RUIN_BLOCK,
+        CgiKind.RUIN_RUBBLE, CgiKind.RUIN_PAVING -> R.drawable.ic_cgi_ruin
         CgiKind.BUSH, CgiKind.PINE, CgiKind.ROUND_TREE -> R.drawable.ic_cgi_tree
         CgiKind.DEAD_TREE -> R.drawable.ic_cgi_dead_tree
         CgiKind.STUMP -> R.drawable.ic_cgi_stump
@@ -413,7 +422,10 @@ class CgiActivity : AppCompatActivity() {
                 CgiKind.CUBE, CgiKind.SPHERE, CgiKind.PYRAMID, CgiKind.CYLINDER, CgiKind.CONE,
                 CgiKind.TORUS, CgiKind.TORII, CgiKind.LANTERN, CgiKind.PLANE, CgiKind.GROUP
             ),
-            "سنگ‌ها" to listOf(CgiKind.ROCK, CgiKind.PEBBLE, CgiKind.SLAB),
+            "سنگ‌ها" to listOf(
+                CgiKind.ROCK, CgiKind.PEBBLE, CgiKind.SLAB, CgiKind.RUIN_ARCH, CgiKind.RUIN_PILLAR, CgiKind.RUIN_WALL,
+                CgiKind.RUIN_WELL, CgiKind.RUIN_BLOCK, CgiKind.RUIN_RUBBLE, CgiKind.RUIN_PAVING
+            ),
             "آب و آسمان" to listOf(CgiKind.WATER, CgiKind.SMOKE, CgiKind.MOON),
             "نور" to listOf(CgiKind.SUN, CgiKind.LIGHT)
         )
@@ -534,6 +546,10 @@ class CgiActivity : AppCompatActivity() {
         CgiKind.LANTERN to "lamp چراغ فانوس", CgiKind.SMOKE to "fog مه ابر",
         CgiKind.GRASS to "fur موی hair blade", CgiKind.PEBBLE to "stone pebble سنگریزه",
         CgiKind.SLAB to "stone slab rock",
+        CgiKind.RUIN_ARCH to "arch gate ruin طاق دروازه سنگی", CgiKind.RUIN_PILLAR to "column pillar broken ستون شکسته",
+        CgiKind.RUIN_WALL to "wall ruin دیوار شکسته", CgiKind.RUIN_WELL to "well چاه",
+        CgiKind.RUIN_BLOCK to "block cube cut بلوک", CgiKind.RUIN_RUBBLE to "rubble debris heap آوار",
+        CgiKind.RUIN_PAVING to "paving tiles floor سنگفرش",
         CgiKind.BUSH to "shrub plant گیاه", CgiKind.DEAD_TREE to "dead bare خشک", CgiKind.STUMP to "stump کنده",
         CgiKind.LOG to "log trunk تنه", CgiKind.REEDS to "reed cattail نی", CgiKind.MUSHROOM to "mushroom قارچ", CgiKind.PINE to "fir کاج tree",
         CgiKind.ROUND_TREE to "oak tree درخت", CgiKind.GROUP to "folder پوشه",

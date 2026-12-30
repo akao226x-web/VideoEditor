@@ -89,6 +89,8 @@ internal enum class CgiKind(val editable: Boolean = false) {
     CUBE(true), SPHERE(true), PYRAMID(true), PLANE(true), CYLINDER(true), CONE(true), TORUS(true),
     ROCK(true), MOON(true), WATER(true), TREE(true), TORII(true), LANTERN(true), GRASS, BUSH(true), PINE(true), ROUND_TREE(true), PEBBLE(true), SLAB(true),
     DEAD_TREE(true), STUMP(true), LOG(true), REEDS(true), MUSHROOM(true),
+    /** Broken stone: an arch, a broken column, a wall, a well, a block, rubble and paving. */
+    RUIN_ARCH(true), RUIN_PILLAR(true), RUIN_WALL(true), RUIN_WELL(true), RUIN_BLOCK(true), RUIN_RUBBLE(true), RUIN_PAVING(true),
     /** A model read from a file on the phone. Its mesh is kept with the item (custom). */
     IMPORTED(true),
     SMOKE, GROUP, SUN, LIGHT;

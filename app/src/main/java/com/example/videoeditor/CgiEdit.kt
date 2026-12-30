@@ -221,6 +221,8 @@ internal object CgiEdit {
 
     fun defaultMaterial(kind: CgiKind): CgiMaterial = when (kind) {
         CgiKind.ROCK, CgiKind.PEBBLE, CgiKind.SLAB -> CgiMaterial(0xFF5C5270.toInt(), gloss = 0.05f)
+        CgiKind.RUIN_ARCH, CgiKind.RUIN_PILLAR, CgiKind.RUIN_WALL, CgiKind.RUIN_WELL, CgiKind.RUIN_BLOCK,
+        CgiKind.RUIN_RUBBLE, CgiKind.RUIN_PAVING -> CgiMaterial(0xFFA79F94.toInt(), gloss = 0.04f)
         CgiKind.MOON -> CgiMaterial(0xFFF2ECFF.toInt(), gloss = 0f, glow = 0.75f)
         CgiKind.WATER -> CgiMaterial(0xFF34286A.toInt(), metallic = 0.3f, gloss = 0.85f)
         CgiKind.TREE -> CgiMaterial(0xFFEE72D2.toInt(), gloss = 0.05f, glow = 0.18f)

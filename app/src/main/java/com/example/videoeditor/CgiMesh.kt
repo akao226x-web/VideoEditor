@@ -85,6 +85,22 @@ private class MeshBuilder(private val step: Float) {
 
     fun tri(a: CgiVec, b: CgiVec, c: CgiVec, part: Int = 0, smooth: Boolean = false) = tri(v(a), v(b), v(c), part, smooth)
 
+    /** Runs [block], then turns the triangles it added so that they face outwards: a solid piece is lit from outside. */
+    fun piece(block: () -> Unit) {
+        val from = parts.size
+        block()
+        var volume = 0.0
+        for (t in from until parts.size) {
+            val a = tris[t * 3] * 3; val b = tris[t * 3 + 1] * 3; val c = tris[t * 3 + 2] * 3
+            volume += verts[a] * (verts[b + 1] * verts[c + 2] - verts[b + 2] * verts[c + 1]) +
+                verts[a + 1] * (verts[b + 2] * verts[c] - verts[b] * verts[c + 2]) +
+                verts[a + 2] * (verts[b] * verts[c + 1] - verts[b + 1] * verts[c])
+        }
+        if (volume < 0) for (t in from until parts.size) {
+            val s = tris[t * 3 + 1]; tris[t * 3 + 1] = tris[t * 3 + 2]; tris[t * 3 + 2] = s
+        }
+    }
+
     /** A flat grid from [o] along [u] and [w]; its front faces the direction u × w. */
     fun grid(o: CgiVec, u: CgiVec, w: CgiVec, n: Int, m: Int = n, part: Int = 0, smooth: Boolean = false) {
         fun at(i: Int, j: Int) = o + u * (i.toFloat() / n) + w * (j.toFloat() / m)
@@ -238,6 +254,9 @@ internal object CgiMeshes {
         }
         // Its seas and craters come from its surface picture
         CgiKind.MOON -> if (part == 1) mix(base, 0xFF000000.toInt(), 0.05f) else base
+        // Moss grows on the tops of broken stone
+        CgiKind.RUIN_ARCH, CgiKind.RUIN_PILLAR, CgiKind.RUIN_WALL, CgiKind.RUIN_WELL, CgiKind.RUIN_BLOCK,
+        CgiKind.RUIN_RUBBLE, CgiKind.RUIN_PAVING -> if (part == 2) 0xFF5E8A3E.toInt() else base
         else -> base
     }
 
@@ -353,6 +372,8 @@ internal object CgiMeshes {
                 val c = sin(7f * d.x + 2f * d.y) * sin(6f * d.y + 3f * d.z) * sin(5f * d.z + d.x)
                 Pair(d * H, if (c > 0.18f) 1 else 0)
             }
+            CgiKind.RUIN_ARCH, CgiKind.RUIN_PILLAR, CgiKind.RUIN_WALL, CgiKind.RUIN_WELL, CgiKind.RUIN_BLOCK,
+            CgiKind.RUIN_RUBBLE, CgiKind.RUIN_PAVING -> return ruin(kind, low)
             CgiKind.TREE -> return tree(low)
             CgiKind.TORII -> torii(b)
             CgiKind.LANTERN -> lantern(b)
@@ -431,6 +452,128 @@ internal object CgiMeshes {
             CgiKind.SMOKE, CgiKind.GROUP, CgiKind.SUN, CgiKind.LIGHT -> {}
         }
         return b.build(false)
+    }
+
+    /** Broken stone. Moss is a thin green pad on a top (part 2). Every solid piece is built by [MeshBuilder.piece]. */
+    private fun ruin(kind: CgiKind, low: Boolean): CgiMesh {
+        val b = MeshBuilder(if (low) 0.3f else 0.11f)
+        val r = java.util.Random(31L + kind.ordinal)
+        when (kind) {
+            CgiKind.RUIN_ARCH -> {
+                // Two legs, and a half ring of stone springing from their tops
+                for (side in intArrayOf(-1, 1)) {
+                    val x = 0.28f * side
+                    b.piece { b.box(x, -0.25f, 0f, 0.16f, 0.5f, 0.28f, 0) }
+                    pad(b, x, 0f, 0f, 0.16f, 0.28f)
+                }
+                val n = if (low) 6 else 12
+                for (i in 0 until n) {
+                    val a0 = PI.toFloat() * i / n
+                    val a1 = PI.toFloat() * (i + 1) / n
+                    b.piece { segment(b, 0.2f, 0.36f, a0, a1, 0.14f) }
+                }
+            }
+            CgiKind.RUIN_PILLAR -> {
+                // A column with a broken top: four stubs of different heights, and a piece fallen beside it
+                b.piece { b.box(0f, -0.44f, 0f, 0.5f, 0.12f, 0.5f, 0) }
+                pad(b, 0f, -0.38f, 0f, 0.46f, 0.46f)
+                b.piece { b.box(0f, -0.05f, 0f, 0.38f, 0.78f, 0.38f, 0) }
+                val tops = floatArrayOf(0.1f, 0.02f, 0.16f, 0.05f)
+                for (k in 0..3) {
+                    val x = if (k == 1 || k == 2) 0.12f else -0.12f
+                    val z = if (k >= 2) 0.12f else -0.12f
+                    b.piece { b.box(x, 0.34f + tops[k] / 2f, z, 0.14f, tops[k], 0.14f, 0) }
+                }
+                b.piece { b.box(0.42f, -0.42f, 0.1f, 0.22f, 0.16f, 0.2f, 0) }
+            }
+            CgiKind.RUIN_WALL -> {
+                // Seven blocks in a row, each a different height, so the top is broken
+                val heights = floatArrayOf(0.45f, 0.72f, 0.3f, 0.6f, 0.38f, 0.85f, 0.5f)
+                for (i in heights.indices) {
+                    val x = -0.43f + i * 0.143f
+                    val h = heights[i]
+                    b.piece { b.box(x, -0.5f + h / 2f, 0f, 0.12f, h, 0.24f, 0) }
+                    if (h > 0.55f) pad(b, x, -0.5f + h, 0f, 0.12f, 0.24f)
+                }
+                b.piece { b.box(0.1f, -0.42f, 0.36f, 0.2f, 0.16f, 0.18f, 0) }
+            }
+            CgiKind.RUIN_WELL -> {
+                // A ring of stone with a moss top; the hole goes all the way down
+                val sides = if (low) 8 else 16
+                ring(b, 0.3f, 0.42f, -0.5f, -0.05f, sides)
+            }
+            CgiKind.RUIN_BLOCK -> {
+                // A cut block with a ledge on top
+                b.piece { b.box(0f, -0.15f, 0f, 0.84f, 0.7f, 0.8f, 0) }
+                b.piece { b.box(0.05f, 0.23f, -0.05f, 0.74f, 0.06f, 0.7f, 0) }
+                pad(b, 0.05f, 0.26f, -0.05f, 0.36f, 0.3f)
+            }
+            CgiKind.RUIN_RUBBLE -> {
+                // Nine broken chunks in a heap, squashed a little
+                for (i in 0 until 9) {
+                    val a = r.nextFloat() * 2f * PI.toFloat()
+                    val d = 0.05f + r.nextFloat() * 0.28f
+                    val cx = cos(a) * d
+                    val cz = sin(a) * d
+                    val rad = 0.1f + r.nextFloat() * 0.1f
+                    val cy = -0.5f + rad * 0.55f
+                    icosphere(b, if (low) 1 else 2, smooth = false) { dir ->
+                        val wobble = 1f + 0.15f * sin(dir.x * 7f + dir.z * 5f + i)
+                        Pair(CgiVec(cx + dir.x * rad * wobble, cy + dir.y * rad * 0.55f, cz + dir.z * rad * wobble), 0)
+                    }
+                }
+            }
+            CgiKind.RUIN_PAVING -> {
+                // Slabs in a three by three grid, some missing, some with moss in the joints
+                for (i in 0..2) for (j in 0..2) {
+                    if (r.nextFloat() < 0.18f) continue
+                    val x = -0.33f + i * 0.33f + (r.nextFloat() - 0.5f) * 0.04f
+                    val z = -0.33f + j * 0.33f + (r.nextFloat() - 0.5f) * 0.04f
+                    val h = 0.07f + r.nextFloat() * 0.04f
+                    val s = 0.29f + r.nextFloat() * 0.03f
+                    b.piece { b.box(x, -0.5f + h / 2f, z, s, h, s, 0) }
+                    if (r.nextFloat() < 0.3f) pad(b, x, -0.5f + h, z, s * 0.8f, s * 0.8f)
+                }
+            }
+            else -> {}
+        }
+        return b.build(false)
+    }
+
+    /** A thin green pad on top of a piece, so moss shows there. */
+    private fun pad(b: MeshBuilder, x: Float, top: Float, z: Float, sx: Float, sz: Float) {
+        b.piece { b.box(x, top + 0.015f, z, sx, 0.03f, sz, 2) }
+    }
+
+    /** One part of a ring, between two radii, from angle a0 to a1 (radians), [h] deep on each side of the plane. */
+    private fun segment(b: MeshBuilder, r0: Float, r1: Float, a0: Float, a1: Float, h: Float) {
+        fun p(r: Float, a: Float, z: Float) = CgiVec(r * cos(a), r * sin(a), z)
+        b.hexa(arrayOf(p(r0, a0, -h), p(r0, a1, -h), p(r1, a1, -h), p(r1, a0, -h), p(r0, a0, h), p(r0, a1, h), p(r1, a1, h), p(r1, a0, h)), 0)
+    }
+
+    /** A tube with a hole in it, standing between two heights: the wall, the inside, and both rims (the top rim is moss). */
+    private fun ring(b: MeshBuilder, rIn: Float, rOut: Float, y0: Float, y1: Float, sides: Int) {
+        fun p(r: Float, j: Int, y: Float): CgiVec {
+            val a = 2f * PI.toFloat() * j / sides
+            return CgiVec(r * cos(a), y, r * sin(a))
+        }
+        b.piece {
+            for (j in 0 until sides) {
+                val k = (j + 1) % sides
+                val oA = p(rOut, j, y0); val oB = p(rOut, k, y0); val oC = p(rOut, k, y1); val oD = p(rOut, j, y1)
+                b.tri(oA, oC, oB, 0)
+                b.tri(oA, oD, oC, 0)
+                val iA = p(rIn, j, y0); val iB = p(rIn, k, y0); val iC = p(rIn, k, y1); val iD = p(rIn, j, y1)
+                b.tri(iA, iB, iC, 0)
+                b.tri(iA, iC, iD, 0)
+                // Moss on every third part of the rim, so it grows in patches
+                val moss = if (j % 3 == 0) 2 else 0
+                b.tri(p(rOut, j, y1), p(rIn, j, y1), p(rIn, k, y1), moss)
+                b.tri(p(rOut, j, y1), p(rIn, k, y1), p(rOut, k, y1), moss)
+                b.tri(p(rOut, j, y0), p(rIn, k, y0), p(rIn, j, y0), 0)
+                b.tri(p(rOut, j, y0), p(rOut, k, y0), p(rIn, k, y0), 0)
+            }
+        }
     }
 
     /** A grass patch: thin blades standing on the ground, leaning in different directions. */
