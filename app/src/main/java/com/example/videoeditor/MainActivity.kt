@@ -1,5 +1,6 @@
 package com.example.videoeditor
 
+import android.content.Context
 import android.content.Intent
 import android.app.Dialog
 import android.graphics.Path
@@ -500,6 +501,8 @@ class MainActivity : AppCompatActivity() {
         // Zoom of the timeline, on the right of the same row
         val right = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         underRight = right
+        stretchButton = roundButton(R.drawable.ic_stretch, closes = false) { toggleStretch() }.apply { alpha = 0.6f }
+        right.addView(stretchButton, LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(5) })
         right.addView(roundButton(R.drawable.ic_expand, closes = false) { toggleTimelineSize() }, dp(36), dp(36))
         right.addView(
             roundButton(R.drawable.ic_zoom_out, closes = false) { timeline.zoomStep(false) },
@@ -1404,6 +1407,8 @@ class MainActivity : AppCompatActivity() {
         // Everything the viewer sees lives in the scene; the virtual camera moves the scene
         scene = FrameLayout(this)
         screen.addView(scene, MATCH_PARENT, MATCH_PARENT)
+        stretchFrame = StretchFrame(this)
+        screen.addView(stretchFrame, MATCH_PARENT, MATCH_PARENT)
         scene.addView(maskFrame, MATCH_PARENT, MATCH_PARENT)
         maskImage = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_XY
@@ -2802,6 +2807,101 @@ class MainActivity : AppCompatActivity() {
 
     // ---------- Gestures inside the frame ----------
 
+    /** While on, the selected picture or video shows corner handles that stretch it freely. */
+    private var stretchMode = false
+    private var cornerGrab = -1
+    private lateinit var stretchFrame: StretchFrame
+    private var stretchButton: View? = null
+
+    /** Draws the dashed box and the four corner handles of the stretched picture, over the picture. */
+    class StretchFrame(context: Context) : View(context) {
+        var rect: RectF? = null
+            set(value) { field = value; invalidate() }
+        private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = resources.displayMetrics.density * 1.5f
+            color = 0xFFFFFFFF.toInt()
+            pathEffect = android.graphics.DashPathEffect(floatArrayOf(10f, 6f), 0f)
+        }
+        private val dot = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF8E5CFF.toInt() }
+        private val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = resources.displayMetrics.density * 2f
+            color = 0xFFFFFFFF.toInt()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val r = rect ?: return
+            canvas.drawRect(r, line)
+            val d = resources.displayMetrics.density
+            for (x in listOf(r.left, r.right)) for (y in listOf(r.top, r.bottom)) {
+                canvas.drawCircle(x, y, 8 * d, dot)
+                canvas.drawCircle(x, y, 8 * d, ring)
+            }
+        }
+    }
+
+    /** Which corner of the stretch frame the finger is on, or -1. Coordinates are those of the screen. */
+    private fun stretchCornerAt(e: MotionEvent): Int {
+        val r = stretchFrame.rect ?: return -1
+        val reach = 30 * dp
+        val points = listOf(r.left to r.top, r.right to r.top, r.left to r.bottom, r.right to r.bottom)
+        val x = e.x - screen.left
+        val y = e.y - screen.top
+        var best = -1
+        var bestDistance = reach
+        points.forEachIndexed { i, (px, py) ->
+            val d = hypot((x - px).toDouble(), (y - py).toDouble()).toFloat()
+            if (d < bestDistance) { bestDistance = d; best = i }
+        }
+        return best
+    }
+
+    /** Puts the frame around the selected picture or video, or hides it. */
+    private fun updateStretchFrame() {
+        if (!::stretchFrame.isInitialized) return
+        val sel = selected?.let { project.find(it) } as? Overlay
+        val view = sel?.let { layerViews[it.id]?.view }
+        if (!stretchMode || sel == null || view == null || view.visibility != View.VISIBLE) {
+            stretchFrame.rect = null
+            return
+        }
+        val cx = view.translationX + view.width / 2f
+        val cy = view.translationY + view.height / 2f
+        val hw = view.width / 2f * abs(view.scaleX)
+        val hh = view.height / 2f * abs(view.scaleY)
+        stretchFrame.rect = RectF(cx - hw, cy - hh, cx + hw, cy + hh)
+    }
+
+    /** Moves one corner: the picture is stretched so that the corner follows the finger. */
+    private fun resizeByCorner(e: MotionEvent) {
+        val sel = selected?.let { project.find(it) } as? Overlay ?: return
+        val view = layerViews[sel.id]?.view ?: return
+        val x = e.x - screen.left
+        val y = e.y - screen.top
+        val cx = view.translationX + view.width / 2f
+        val cy = view.translationY + view.height / 2f
+        val hw = view.width / 2f * abs(view.scaleX)
+        val hh = view.height / 2f * abs(view.scaleY)
+        if (hw < 1f || hh < 1f) return
+        val nsx = (sel.sx * abs(x - cx) / hw).coerceIn(0.1f, 4f)
+        val nsy = (sel.sy * abs(y - cy) / hh).coerceIn(0.1f, 4f)
+        project = project.replace(sel.copy(sx = nsx, sy = nsy))
+        updatePreview()
+    }
+
+    private fun toggleStretch() {
+        val sel = selected?.let { project.find(it) } as? Overlay
+        if (!stretchMode && sel == null) {
+            toast("اول یک عکس یا ویدیوی روی ویدیو رو انتخاب کن")
+            return
+        }
+        stretchMode = !stretchMode
+        stretchButton?.alpha = if (stretchMode) 1f else 0.6f
+        updateStretchFrame()
+        toast(if (stretchMode) "کشیدن فعاله: گوشه‌های بنفش رو بکش" else "کشیدن خاموش شد")
+    }
+
     private var held: Long? = null
     private var moved = false
     private var startX = 0f
@@ -2855,6 +2955,15 @@ class MainActivity : AppCompatActivity() {
                     pause()
                     return false
                 }
+                cornerGrab = -1
+                if (stretchMode) {
+                    val corner = stretchCornerAt(e)
+                    if (corner >= 0) {
+                        cornerGrab = corner
+                        remember()
+                        return true
+                    }
+                }
                 // Text moves only while it is being edited; a selected overlay can always move
                 val under = layerAt(e)
                 held = under?.takeIf { id ->
@@ -2866,8 +2975,14 @@ class MainActivity : AppCompatActivity() {
             }
             MotionEvent.ACTION_POINTER_DOWN -> anchor(e)
             MotionEvent.ACTION_POINTER_UP -> anchor(e, e.actionIndex)
-            MotionEvent.ACTION_MOVE -> drag(e)
+            MotionEvent.ACTION_MOVE -> if (cornerGrab >= 0) resizeByCorner(e) else drag(e)
+            MotionEvent.ACTION_CANCEL -> cornerGrab = -1
             MotionEvent.ACTION_UP -> {
+                if (cornerGrab >= 0) {
+                    cornerGrab = -1
+                    Store.save(this, project)
+                    return true
+                }
                 val tapped = layerAt(e)
                 if (moved) Store.save(this, project)
                 else if (editingId != null) {}
@@ -5060,6 +5175,7 @@ class MainActivity : AppCompatActivity() {
         updateMask(clip, index, width, height)
 
         updateLayers(outWidth, width, height, scale)
+        updateStretchFrame()
     }
 
     /** Shake, spin and glitch cuts move the whole picture, as in the export. */
@@ -5283,8 +5399,9 @@ class MainActivity : AppCompatActivity() {
                 h = (bitmap.height * scale).toInt()
             } else {
                 val overlay = item as Overlay
-                w = (overlay.scale * width).toInt()
-                h = w * overlay.height / overlay.width
+                val base = overlay.scale * width
+                w = (base * overlay.sx).toInt()
+                h = (base * overlay.height / overlay.width * overlay.sy).toInt()
                 if (view.visibility == View.VISIBLE) loadPicture(overlay, holder)
             }
             resize(view, w, h)

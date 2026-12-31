@@ -338,8 +338,9 @@ class Exporter(private val context: Context, private val project: Project, short
         val layers = mutableListOf<BitmapOverlay>()
         if (below != null) layers += below
         project.overlays.filter { inRange(it) }.forEach { overlay ->
-            val w = maxOf(2, (overlay.scale * width).toInt())
-            val h = maxOf(2, w * overlay.height / overlay.width)
+            val base = overlay.scale * width
+            val w = maxOf(2, (base * overlay.sx).toInt())
+            val h = maxOf(2, (base * overlay.height / overlay.width * overlay.sy).toInt())
             layers += layer(overlay, from) { time -> overlayPicture(overlay, time, w, h) }
         }
         project.texts.filter { inRange(it) }.forEach { text ->
@@ -487,15 +488,15 @@ class Exporter(private val context: Context, private val project: Project, short
 
     private fun overlayPicture(overlay: Overlay, time: Long, w: Int, h: Int): Bitmap {
         if (!overlay.isVideo) {
-            return stillPictures.getOrPut(overlay.id) {
-                val still = Bitmap.createScaledBitmap(Media.picture(context, overlay.uri, maxOf(w, h)), w, h, true)
-                val keyed = overlay.chroma?.let { ChromaKey.apply(still, it, ChromaKey.load(context, it.background, maxOf(w, h))) } ?: still
-                overlay.adjust?.apply(keyed) ?: keyed
-            }
+            // A stretched picture is made again at its new size
+            stillPictures[overlay.id]?.takeIf { it.width == w && it.height == h }?.let { return it }
+            val still = Bitmap.createScaledBitmap(Media.picture(context, overlay.uri, maxOf(w, h)), w, h, true)
+            val keyed = overlay.chroma?.let { ChromaKey.apply(still, it, ChromaKey.load(context, it.background, maxOf(w, h))) } ?: still
+            return (overlay.adjust?.apply(keyed) ?: keyed).also { stillPictures[overlay.id] = it }
         }
         // Reading single frames is slow, so the small video runs at 15 pictures a second
         val step = overlay.localTime(time) / 66
-        videoFrames[overlay.id]?.let { if (it.first == step) return it.second }
+        videoFrames[overlay.id]?.let { if (it.first == step && it.second.width == w && it.second.height == h) return it.second }
         val retriever = retrievers.getOrPut(overlay.id) {
             MediaMetadataRetriever().apply { setDataSource(context, overlay.uri) }
         }

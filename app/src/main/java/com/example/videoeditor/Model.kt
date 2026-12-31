@@ -378,7 +378,10 @@ data class Overlay(
     val velocity: Int = 0,
     /** Kept so that the background removal comes back when the video returns to the main line. */
     val cutout: Cutout? = null,
-    val adjust: Adjust? = null
+    val adjust: Adjust? = null,
+    /** Stretch: the width and the height of the picture or video are multiplied by these (1 is normal). */
+    val sx: Float = 1f,
+    val sy: Float = 1f
 ) : Timed {
     override val rate: Float get() = speed
     override fun localTime(time: Long) = fromMs + ((time - atMs) * speed).toLong()

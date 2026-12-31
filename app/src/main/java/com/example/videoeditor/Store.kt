@@ -173,6 +173,7 @@ object Store {
                 .put("limit", it.limitMs).put("at", it.atMs).put("end", it.endMs).put("from", it.fromMs)
                 .put("x", it.x.toDouble()).put("y", it.y.toDouble())
                 .put("scale", it.scale.toDouble()).put("volume", it.volume.toDouble()).put("keys", keys(it.keys))
+                .put("sx", it.sx.toDouble()).put("sy", it.sy.toDouble())
                 .put("volKeys", keys(it.volumeKeys))
                 .put("follow", keys(it.follow)).put("followDx", it.followDx.toDouble())
                 .put("followDy", it.followDy.toDouble()).put("meta", metaJson(it.meta))
@@ -297,7 +298,8 @@ object Store {
                 it.float("x"), it.float("y"), it.float("scale"), it.float("volume"), keys(it, old = Ease.HOLD), keys(it, "volKeys"),
                 keys(it, "follow"), it.optDouble("followDx", 0.0).toFloat(), it.optDouble("followDy", 0.0).toFloat(), meta(it),
                 chromaOf(it.optJSONObject("chroma")), it.optDouble("speed", 1.0).toFloat(), it.optInt("velocity"),
-                cutoutOf(it.optJSONObject("cutout")), adjustOf(it.optJSONObject("adjust"))
+                cutoutOf(it.optJSONObject("cutout")), adjustOf(it.optJSONObject("adjust")),
+                it.optDouble("sx", 1.0).toFloat(), it.optDouble("sy", 1.0).toFloat()
             )
         }
         var effects = read(json, "effects") {
