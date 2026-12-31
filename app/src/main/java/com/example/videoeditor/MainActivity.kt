@@ -2845,7 +2845,7 @@ class MainActivity : AppCompatActivity() {
     /** Which corner of the stretch frame the finger is on, or -1. Coordinates are those of the screen. */
     private fun stretchCornerAt(e: MotionEvent): Int {
         val r = stretchFrame.rect ?: return -1
-        val reach = 30 * dp
+        val reach = dp(30).toFloat()
         val points = listOf(r.left to r.top, r.right to r.top, r.left to r.bottom, r.right to r.bottom)
         val x = e.x - screen.left
         val y = e.y - screen.top
