@@ -501,8 +501,9 @@ class MainActivity : AppCompatActivity() {
         // Zoom of the timeline, on the right of the same row
         val right = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         underRight = right
-        stretchButton = roundButton(R.drawable.ic_stretch, closes = false) { toggleStretch() }.apply { alpha = 0.6f }
-        right.addView(stretchButton, LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(5) })
+        val stretch = roundButton(R.drawable.ic_stretch, closes = false) { toggleStretch() }.apply { alpha = 0.6f }
+        stretchButton = stretch
+        right.addView(stretch, LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(5) })
         right.addView(roundButton(R.drawable.ic_expand, closes = false) { toggleTimelineSize() }, dp(36), dp(36))
         right.addView(
             roundButton(R.drawable.ic_zoom_out, closes = false) { timeline.zoomStep(false) },
