@@ -923,17 +923,8 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(Color.BLACK)
             isClickable = true
         }
-        fun glow(color: Int, gravity: Int, size: Int) {
-            home.addView(View(this).apply {
-                background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(color, 0)).apply {
-                    gradientType = GradientDrawable.RADIAL_GRADIENT
-                    gradientRadius = dp(size) / 2f
-                    shape = GradientDrawable.OVAL
-                }
-            }, FrameLayout.LayoutParams(dp(size), dp(size), gravity))
-        }
-        glow(0x668E5CFF, Gravity.TOP or Gravity.LEFT, 420)
-        glow(0x55FF3B5C, Gravity.BOTTOM or Gravity.RIGHT, 420)
+        // The background: a galaxy turning slowly in three dimensions
+        home.addView(GalaxyView(this), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
