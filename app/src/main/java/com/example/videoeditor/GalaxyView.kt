@@ -34,6 +34,7 @@ class GalaxyView @JvmOverloads constructor(
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val coreGlow = Paint(Paint.ANTI_ALIAS_FLAG)
     private var yaw = 0f
+    private var clock = 0f
     private var lastFrame = 0L
     private var coreShader: RadialGradient? = null
     private var coreShaderSize = 0f
@@ -74,6 +75,13 @@ class GalaxyView @JvmOverloads constructor(
         }
     }
 
+    companion object {
+        /** Seconds spent gliding from one viewing angle to the next */
+        private const val ANGLE_TIME = 7f
+        /** Tilt toward the eye, in radians: 0 is seen face-on, about 1.57 is edge-on */
+        private val TILTS = floatArrayOf(0.25f, 0.95f, 1.5f, 0.6f, 1.25f)
+    }
+
     private fun gauss(random: Random): Float {
         // Two uniform numbers into one roughly normal one
         val u = max(random.nextFloat(), 1e-4f)
@@ -88,16 +96,23 @@ class GalaxyView @JvmOverloads constructor(
         val dt = if (lastFrame == 0L) 0f else ((now - lastFrame) / 1_000_000_000f).coerceAtMost(0.05f)
         lastFrame = now
         yaw += dt * 0.12f
+        clock = (clock + dt) % (ANGLE_TIME * TILTS.size)
 
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
         val cx = w / 2f
-        val cy = h * 0.46f
+        val cy = h * 0.6f
         val scale = max(w, h) * 0.46f
         val cosY = cos(yaw)
         val sinY = sin(yaw)
-        val tilt = 0.95f
+        // The view glides between tilts: face-on, sideways, edge-on, and back
+        val step = clock / ANGLE_TIME
+        val from = step.toInt() % TILTS.size
+        val to = (from + 1) % TILTS.size
+        val f = step - step.toInt()
+        val smooth = f * f * (3f - 2f * f)
+        val tilt = TILTS[from] + (TILTS[to] - TILTS[from]) * smooth
         val cosX = cos(tilt)
         val sinX = sin(tilt)
         val focal = 1.9f

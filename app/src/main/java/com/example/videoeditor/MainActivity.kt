@@ -1150,10 +1150,6 @@ class MainActivity : AppCompatActivity() {
     private fun fillHome(rows: List<Triple<ProjectInfo, Project, Bitmap?>>) {
         homeList.removeAllViews()
         if (rows.isEmpty()) {
-            homeList.addView(LinearLayout(this).apply {
-                gravity = Gravity.END
-                addView(cgiButton(), LinearLayout.LayoutParams(dp(38), dp(38)))
-            })
             homeList.addView(TextView(this).apply {
                 text = "هنوز پروژه‌ای نداری"
                 setTextColor(0xFF9D93B5.toInt())
