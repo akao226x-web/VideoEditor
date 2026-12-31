@@ -401,6 +401,17 @@ class MainActivity : AppCompatActivity() {
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
 
+    /** A button that shrinks a little while it is pressed, and springs back when it is let go. */
+    private fun View.pressFeedback() {
+        setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> v.animate().scaleX(0.96f).scaleY(0.96f).setDuration(90).start()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.animate().scaleX(1f).scaleY(1f).setDuration(160).start()
+            }
+            false
+        }
+    }
+
     private fun rounded(color: Int, radius: Int = 14) = GradientDrawable().apply {
         setColor(color)
         cornerRadius = dp(radius).toFloat()
@@ -946,10 +957,14 @@ class MainActivity : AppCompatActivity() {
         val video = LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(18), 0, dp(18), 0)
-            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF8E5CFF.toInt(), 0xFFC23C9E.toInt(), 0xFFFF3B5C.toInt()))
-                .apply { cornerRadius = dp(26).toFloat() }
-            elevation = dp(6).toFloat()
+            background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF8E5CFF.toInt(), 0xFFFF3B5C.toInt()))
+                .apply {
+                    cornerRadius = dp(26).toFloat()
+                    setStroke(dp(1), 0x66FFFFFF)
+                }
+            elevation = dp(8).toFloat()
             setOnClickListener { startProject() }
+            pressFeedback()
         }
         video.addView(ImageView(this).apply {
             setImageResource(R.drawable.ic_play)
@@ -978,13 +993,25 @@ class MainActivity : AppCompatActivity() {
             val box = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                background = rounded(SURFACE, 22).apply { setStroke(dp(1), 0x558E5CFF) }
+                background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(0xFF261241.toInt(), 0xFF0C0814.toInt()))
+                    .apply {
+                        cornerRadius = dp(22).toFloat()
+                        setStroke(dp(1), 0x668E5CFF)
+                    }
                 setOnClickListener { action() }
+                pressFeedback()
             }
+            val disc = if (height > 90) 56 else 40
             box.addView(ImageView(this).apply {
                 setImageResource(icon)
-                setColorFilter(0xFFC9A6FF.toInt())
-            }, LinearLayout.LayoutParams(dp(if (height > 90) 34 else 24), dp(if (height > 90) 34 else 24)))
+                setColorFilter(Color.WHITE)
+                setPadding(dp(disc / 4), dp(disc / 4), dp(disc / 4), dp(disc / 4))
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(0x338E5CFF)
+                    setStroke(dp(1), 0x88FF3B5C.toInt())
+                }
+            }, LinearLayout.LayoutParams(dp(disc), dp(disc)))
             box.addView(TextView(this).apply {
                 text = title
                 setTextColor(Color.WHITE)
