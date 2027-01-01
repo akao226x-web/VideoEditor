@@ -137,15 +137,6 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
     }
 
     var project = Project()
-
-    /** Set when the empty timeline's round "+" is tapped; the "+" is only drawn while the project has no clips. */
-    var onAdd: (() -> Unit)? = null
-    private var addPressed = false
-    private fun addCenter(): Pair<Float, Float> = width - dp * 36f to height - dp * 36f
-    private fun onAddButton(x: Float, y: Float): Boolean {
-        val (cx, cy) = addCenter()
-        return onAdd != null && project.clips.isEmpty() && (x - cx) * (x - cx) + (y - cy) * (y - cy) <= (dp * 30f) * (dp * 30f)
-    }
         set(value) { field = value; invalidate() }
     var positionMs = 0L
         set(value) { field = value; invalidate() }
@@ -317,6 +308,15 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
             val y = top + (rowOf[item.id] ?: 0) * step
             item to RectF(xOf(item.atMs), y, xOf(item.endMs), y + rowHeight)
         }
+    }
+
+    /** Set when the empty timeline's round "+" is tapped; the "+" is only drawn while the project has no clips. */
+    var onAdd: (() -> Unit)? = null
+    private var addPressed = false
+    private fun addCenter(): Pair<Float, Float> = width - dp * 36f to height - dp * 36f
+    private fun onAddButton(x: Float, y: Float): Boolean {
+        val (cx, cy) = addCenter()
+        return onAdd != null && project.clips.isEmpty() && (x - cx) * (x - cx) + (y - cy) * (y - cy) <= (dp * 30f) * (dp * 30f)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
