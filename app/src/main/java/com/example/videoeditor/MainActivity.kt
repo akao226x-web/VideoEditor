@@ -531,10 +531,6 @@ class MainActivity : AppCompatActivity() {
         // Zoom of the timeline, on the right of the same row
         val right = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         underRight = right
-        // "+" opens the dock with the categories; a tap on the timeline closes it
-        dockPlus = roundButton(R.drawable.ic_add, closes = false) { toggleDock() }
-        right.addView(dockPlus, LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(5) })
-        right.addView(roundButton(R.drawable.ic_expand, closes = false) { toggleTimelineSize() }, dp(36), dp(36))
         right.addView(
             roundButton(R.drawable.ic_zoom_out, closes = false) { timeline.zoomStep(false) },
             LinearLayout.LayoutParams(dp(36), dp(36)).apply { leftMargin = dp(5) }
@@ -709,7 +705,13 @@ class MainActivity : AppCompatActivity() {
             override fun onCameraKeyEnd() = saveSoon()
         })
         timeline.layoutDirection = View.LAYOUT_DIRECTION_LTR
-        column.addView(timeline, MATCH_PARENT, idleTimelineHeight())
+        // "+" sits at the bottom of the timeline and opens the dock
+        dockPlus = roundButton(R.drawable.ic_add, closes = false) { toggleDock() }
+        timelineHolder = FrameLayout(this).apply {
+            addView(timeline, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(dockPlus, FrameLayout.LayoutParams(dp(36), dp(36), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(8), dp(6)) })
+        }
+        column.addView(timelineHolder, MATCH_PARENT, idleTimelineHeight())
 
         panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -781,7 +783,7 @@ class MainActivity : AppCompatActivity() {
         else android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         if (wide == landscape) return
         landscape = wide
-        listOf(topBar, stage, underRow, pickBarView, timeline, panelScroll, toolbar).forEach { detach(it) }
+        listOf(topBar, stage, underRow, pickBarView, timeline, timelineHolder, panelScroll, toolbar).forEach { detach(it) }
         if (::dock.isInitialized) detach(dock)
         detach(uiColumn)
         wideRoot?.let { detach(it) }
@@ -798,9 +800,9 @@ class MainActivity : AppCompatActivity() {
                 setMargins(dp(10), dp(2), dp(10), dp(4))
             })
             uiColumn.addView(pickBarView, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            uiColumn.addView(timeline, MATCH_PARENT, idleTimelineHeight())
+            if (timeline.parent == null) timelineHolder.addView(timeline, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            uiColumn.addView(timelineHolder, MATCH_PARENT, idleTimelineHeight())
             uiColumn.addView(dock, MATCH_PARENT, WRAP_CONTENT)
-            if (dockPlus.parent == null) underRight.addView(dockPlus, 0, LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(5) })
             refreshDock()
             uiRoot.addView(uiColumn, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             stage.post { updatePreview() }
@@ -2088,6 +2090,7 @@ class MainActivity : AppCompatActivity() {
     private class Act(val icon: Int, val label: String, val run: () -> Unit)
 
     private lateinit var dockPlus: View
+    private lateinit var timelineHolder: FrameLayout
     private lateinit var dock: LinearLayout
     private lateinit var dockCategoriesView: View
     private lateinit var dockSelection: LinearLayout
@@ -2102,13 +2105,23 @@ class MainActivity : AppCompatActivity() {
     )
 
     /** An icon-only tile; its name is kept as the content description. */
-    private fun dockTile(icon: Int, label: String, action: () -> Unit): View = ImageView(this).apply {
-        setImageResource(icon)
-        setColorFilter(0xFFE6E0F0.toInt())
-        setPadding(dp(10), dp(10), dp(10), dp(10))
+    private fun dockTile(icon: Int, label: String, action: () -> Unit): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_HORIZONTAL
         contentDescription = label
         isClickable = true
         setOnClickListener { action() }
+        addView(ImageView(this@MainActivity).apply {
+            setImageResource(icon)
+            setColorFilter(0xFFE6E0F0.toInt())
+        }, LinearLayout.LayoutParams(dp(26), dp(26)))
+        addView(TextView(this@MainActivity).apply {
+            text = label
+            textSize = 9f
+            maxLines = 1
+            gravity = Gravity.CENTER
+            setTextColor(0xFFB9B3C9.toInt())
+        })
     }
 
     /** A category tab: the icon with its name under it; the chosen one is filled purple. */
@@ -2122,10 +2135,10 @@ class MainActivity : AppCompatActivity() {
         addView(ImageView(this@MainActivity).apply {
             setImageResource(icon)
             setColorFilter(Color.WHITE)
-        }, LinearLayout.LayoutParams(dp(24), dp(24)))
+        }, LinearLayout.LayoutParams(dp(30), dp(30)))
         addView(TextView(this@MainActivity).apply {
             text = label
-            textSize = 10f
+            textSize = 11f
             maxLines = 1
             gravity = Gravity.CENTER
             setTextColor(if (on) Color.WHITE else 0xFFB9B3C9.toInt())
@@ -2164,8 +2177,7 @@ class MainActivity : AppCompatActivity() {
     private fun dockActionsFor(index: Int): List<Act> = when (index) {
         0 -> listOf(
             Act(R.drawable.ic_add, "ویدیو یا عکس") { openGallery() },
-            Act(R.drawable.ic_add, "روی ویدیو") { chooseLayer() },
-            Act(R.drawable.ic_shapes, "شکل") { if (currentIndex() != null) voiceTools.shapeDialog { addShape(it) } }
+            Act(R.drawable.ic_add, "روی ویدیو") { chooseLayer() }
         )
         1 -> listOf(
             Act(R.drawable.ic_effect, "فهرست افکت") { openEffects() },
@@ -2173,7 +2185,8 @@ class MainActivity : AppCompatActivity() {
             Act(R.drawable.ic_follow, "ردیابی سوژه") { enterPick(1) },
             Act(R.drawable.ic_track, "ردیابی افکت") { maskPanel() },
             Act(R.drawable.ic_cutout, "حذف بک‌گراند") { cutoutTool() },
-            Act(R.drawable.ic_chroma, "حذف رنگ") { chromaPanel() }
+            Act(R.drawable.ic_chroma, "حذف رنگ") { chromaPanel() },
+            Act(R.drawable.ic_shapes, "شکل") { if (currentIndex() != null) voiceTools.shapeDialog { addShape(it) } }
         )
         2 -> listOf(
             Act(R.drawable.ic_freeze, "فریز") { freezeFrame() },
@@ -2303,7 +2316,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Normal height of the timeline; opened up it shows six rows or more. */
     private fun idleTimelineHeight() = dp(
-        if (landscape) (if (timelineExpanded) 190 else WIDE_TIMELINE) else (if (timelineExpanded) 320 else 176)
+        if (landscape) (if (timelineExpanded) 190 else WIDE_TIMELINE) else 200
     )
 
     private fun toggleTimelineSize() {
@@ -2314,10 +2327,11 @@ class MainActivity : AppCompatActivity() {
 
     /** The timeline is shorter while a panel is open, which leaves more room for the video. */
     private fun setTimelineHeight(height: Int) {
-        val params = timeline.layoutParams ?: return
+        val box: View = if (landscape) timeline else timelineHolder
+        val params = box.layoutParams ?: return
         if (params.height != height) {
             params.height = height
-            timeline.layoutParams = params
+            box.layoutParams = params
         }
     }
 
