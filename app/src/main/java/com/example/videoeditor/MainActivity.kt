@@ -740,7 +740,7 @@ class MainActivity : AppCompatActivity() {
             addView(buildDock(), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(dockPlus, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(12), dp(12)) })
         }
-        column.addView(bottomArea, MATCH_PARENT, dp(160))
+        column.addView(bottomArea, MATCH_PARENT, dp(120))
         buildQuickTools(root, column, under)
 
         buildEffectsSheet()
@@ -749,6 +749,8 @@ class MainActivity : AppCompatActivity() {
         root.addView(busy, MATCH_PARENT, MATCH_PARENT)
         buildHome()
         root.addView(home, MATCH_PARENT, MATCH_PARENT)
+        buildSettings()
+        root.addView(settingsScreen, MATCH_PARENT, MATCH_PARENT)
         setContentView(root)
     }
 
@@ -808,7 +810,7 @@ class MainActivity : AppCompatActivity() {
             uiColumn.addView(pickBarView, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             if (timeline.parent == null) timelineHolder.addView(timeline, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             uiColumn.addView(timelineHolder, MATCH_PARENT, idleTimelineHeight())
-            uiColumn.addView(bottomArea, MATCH_PARENT, dp(160))
+            uiColumn.addView(bottomArea, MATCH_PARENT, dp(120))
             refreshDock()
             uiRoot.addView(uiColumn, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             stage.post { updatePreview() }
@@ -952,6 +954,8 @@ class MainActivity : AppCompatActivity() {
             fitsSystemWindows = true
             setPadding(dp(16), dp(18), dp(16), dp(10))
         }
+        column.addView(roundButton(R.drawable.ic_settings, closes = false) { openSettings() },
+            LinearLayout.LayoutParams(dp(44), dp(44)).apply { bottomMargin = dp(6) })
         column.addView(TextView(this).apply {
             text = "Creative"
             setTextColor(Color.WHITE)
@@ -1383,6 +1387,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun openEditor() {
         applyMode(nextWide)
+        applyUiSizes()
         history.clear()
         future.clear()
         selected = null
@@ -2099,6 +2104,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var timelineHolder: FrameLayout
     private lateinit var dock: LinearLayout
     private lateinit var dockCategoriesView: View
+    private lateinit var dockTop: LinearLayout
     private lateinit var dockActions: LinearLayout
     private lateinit var dockCategoryBar: LinearLayout
     private var dockOpen = false
@@ -2120,7 +2126,7 @@ class MainActivity : AppCompatActivity() {
         addView(ImageView(this@MainActivity).apply {
             setImageResource(icon)
             setColorFilter(0xFFE6E0F0.toInt())
-        }, LinearLayout.LayoutParams(dp(22), dp(22)))
+        }, LinearLayout.LayoutParams(dp(UiPrefs.buttonDp(this@MainActivity)), dp(UiPrefs.buttonDp(this@MainActivity))))
         addView(TextView(this@MainActivity).apply {
             text = label
             textSize = 9f
@@ -2252,7 +2258,98 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** The preview keeps the same size whatever panel is open: the rest of the screen is fixed. */
-    private fun previewHeight() = maxOf(dp(200), resources.displayMetrics.heightPixels - dp(482))
+    /** Sizes from the menu's settings; a zero preview height keeps the automatic size. */
+    private fun previewHeight(): Int {
+        val custom = UiPrefs.previewDp(this)
+        if (custom > 0) return dp(custom)
+        return maxOf(dp(200), resources.displayMetrics.heightPixels - dp(422))
+    }
+
+    /** Applies the sizes again, so a change in the settings shows in the editor at once. */
+    private fun applyUiSizes() {
+        if (landscape || !::bottomArea.isInitialized) return
+        stage.layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, previewHeight())
+        bottomArea.layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, dp(120))
+        setTimelineHeight(idleTimelineHeight())
+        stage.requestLayout()
+    }
+
+    private lateinit var settingsScreen: FrameLayout
+
+    private fun openSettings() {
+        settingsScreen.visibility = View.VISIBLE
+    }
+
+    private fun buildSettings() {
+        settingsScreen = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            isClickable = true
+            visibility = View.GONE
+        }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            fitsSystemWindows = true
+            setPadding(dp(18), dp(14), dp(18), dp(14))
+        }
+        col.addView(roundButton(R.drawable.ic_chevron, closes = false) { settingsScreen.visibility = View.GONE },
+            LinearLayout.LayoutParams(dp(44), dp(44)))
+        col.addView(TextView(this).apply {
+            text = "تنظیمات"
+            setTextColor(Color.WHITE)
+            textSize = 26f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(10), 0, dp(18))
+        })
+        col.addView(TextView(this).apply {
+            text = "ویدیو"
+            setTextColor(0xFFC9A6FF.toInt())
+            textSize = 16f
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(0, dp(6), 0, dp(6))
+        })
+        col.addView(settingRow("اندازه پیش‌نمایش (dp، ۰ = خودکار)", UiPrefs.previewDp(this)) { UiPrefs.setPreviewDp(this, it) })
+        col.addView(settingRow("اندازه آیکون دکمه‌های پنل (dp)", UiPrefs.buttonDp(this)) { UiPrefs.setButtonDp(this, it) })
+        settingsScreen.addView(col, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+    }
+
+    /** A label, a number and a save word; the saved number is the one shown afterwards (it is kept within its limits). */
+    private fun settingRow(label: String, value: Int, save: (Int) -> Int): View {
+        val field = EditText(this).apply {
+            setText(value.toString())
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            gravity = Gravity.CENTER
+            setSingleLine()
+            background = rounded(0xFF1C1428.toInt(), 10)
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+        }
+        val saveWord = TextView(this).apply {
+            text = "ذخیره"
+            setTextColor(0xFFC9A6FF.toInt())
+            textSize = 15f
+            setPadding(dp(12), dp(6), 0, dp(6))
+            setOnClickListener {
+                val typed = field.text.toString().toIntOrNull() ?: 0
+                field.setText(save(typed).toString())
+                applyUiSizes()
+            }
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(8), 0, dp(8))
+            addView(TextView(this@MainActivity).apply {
+                text = label
+                setTextColor(Color.WHITE)
+                textSize = 14f
+            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(field, LinearLayout.LayoutParams(dp(90), WRAP_CONTENT))
+            addView(saveWord)
+        }
+    }
+
 
     private var specialSection = 0
 
@@ -2377,9 +2474,13 @@ class MainActivity : AppCompatActivity() {
             background = rounded(0xFF110E18.toInt(), 18).apply { setStroke(dp(1), 0x2E8E5CFF) }
             setPadding(dp(6), dp(6), dp(6), dp(6))
             visibility = View.GONE
-            addView(dockCategoriesView, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            addView(divider, LinearLayout.LayoutParams(MATCH_PARENT, dp(1)).apply { setMargins(dp(4), dp(6), dp(4), dp(6)) })
-            addView(actionsBar, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            dockTop = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(dockCategoriesView, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                addView(divider, LinearLayout.LayoutParams(MATCH_PARENT, dp(1)).apply { setMargins(dp(4), dp(6), dp(4), dp(6)) })
+                addView(actionsBar, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            }
+            addView(dockTop, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             addView(panelScroll, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         return dock
@@ -2401,12 +2502,15 @@ class MainActivity : AppCompatActivity() {
             )
         }
         dock.visibility = if (dockOpen) View.VISIBLE else View.GONE
+        val panelOpen = panelScroll.visibility == View.VISIBLE
+        dockTop.visibility = if (panelOpen) View.GONE else View.VISIBLE
+        dockPlus.visibility = if (panelOpen) View.GONE else View.VISIBLE
         setTimelineHeight(timelineHeightNow())
     }
 
     /** Normal height of the timeline; opened up it shows six rows or more. */
     private fun idleTimelineHeight() = dp(
-        if (landscape) (if (timelineExpanded) 190 else WIDE_TIMELINE) else 150
+        if (landscape) (if (timelineExpanded) 190 else WIDE_TIMELINE) else 130
     )
 
     private fun toggleTimelineSize() {
@@ -2445,6 +2549,7 @@ class MainActivity : AppCompatActivity() {
         panelCap = 0.30f
         setTimelineHeight(timelineHeightNow())
         panelScroll.visibility = View.GONE
+        refreshDock()
         toolbar.visibility = View.VISIBLE
         editingId = null
         editChip.visibility = View.GONE
