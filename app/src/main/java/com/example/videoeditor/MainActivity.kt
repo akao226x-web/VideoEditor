@@ -1726,21 +1726,27 @@ class MainActivity : AppCompatActivity() {
             }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
             toolItems.add(item to right)
         }
-        tool(R.drawable.ic_add, "افزودن") { openGallery() }
+        // "افزودن" opens one small menu for everything that adds something to the project
+        val addAt = toolItems.size
+        tool(R.drawable.ic_add, "افزودن") {
+            showToolMenu(toolItems[addAt].first, listOf(
+                Triple(R.drawable.ic_add, "ویدیو و عکس") { openGallery() },
+                Triple(R.drawable.ic_text, "متن") { if (currentIndex() != null) textDialog(null) },
+                Triple(R.drawable.ic_shapes, "شکل") { if (currentIndex() != null) voiceTools.shapeDialog { addShape(it) } },
+                Triple(R.drawable.ic_music, "آهنگ") { if (currentIndex() != null) musicPicker.launch(arrayOf("audio/*")) },
+                Triple(R.drawable.ic_voice, "گوینده") { if (currentIndex() != null) voiceTools.speakDialog() },
+                Triple(R.drawable.ic_mic, "ضبط") {
+                    if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) voiceTools.recordDialog()
+                    else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+                }
+            ))
+        }
         tool(R.drawable.ic_effect, "افکت") { openEffects() }
         tool(R.drawable.ic_cut, "برش") { split() }
         tool(R.drawable.ic_delete, "حذف") { delete() }
         tool(R.drawable.ic_copy, "کپی") { copyItem() }
         tool(R.drawable.ic_layers, "لایه") { layerPanel() }
         tool(R.drawable.ic_swap, "انتقال") { moveVideoLane() }
-        tool(R.drawable.ic_text, "متن") { if (currentIndex() != null) textDialog(null) }
-        tool(R.drawable.ic_shapes, "شکل") { if (currentIndex() != null) voiceTools.shapeDialog { addShape(it) } }
-        tool(R.drawable.ic_mic, "ضبط") {
-            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) voiceTools.recordDialog()
-            else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
-        }
-        tool(R.drawable.ic_voice, "گوینده") { if (currentIndex() != null) voiceTools.speakDialog() }
-        tool(R.drawable.ic_music, "آهنگ") { if (currentIndex() != null) musicPicker.launch(arrayOf("audio/*")) }
         tool(R.drawable.ic_volume, "صدا", true) { volumePanel() }
         tool(R.drawable.ic_speed, "سرعت", true) { speedPanel() }
         // Two buttons that open a small menu above the row
