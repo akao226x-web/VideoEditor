@@ -935,6 +935,7 @@ class MainActivity : AppCompatActivity() {
             )
         }
         dock.visibility = if (dockOpen) View.VISIBLE else View.GONE
+        setTimelineHeight(timelineHeightNow())
     }
 
     private fun fillToolRow() {
@@ -2255,7 +2256,7 @@ class MainActivity : AppCompatActivity() {
         panelScroll.layoutParams = panelScroll.layoutParams.also {
             it.height = if (height == WRAP_CONTENT || landscape) WRAP_CONTENT else minOf(height, cap)
         }
-        setTimelineHeight(if (landscape) idleTimelineHeight() else dp(128))
+        setTimelineHeight(timelineHeightNow())
         panelScroll.scrollTo(0, 0)
         panelScroll.visibility = View.VISIBLE
         toolbar.visibility = View.GONE
@@ -2277,6 +2278,9 @@ class MainActivity : AppCompatActivity() {
         if (panelScroll.visibility != View.VISIBLE) setTimelineHeight(idleTimelineHeight())
         toast(if (timelineExpanded) "تایم‌لاین باز شد" else "تایم‌لاین جمع شد")
     }
+
+    /** While the phone's dock or a panel is open the timeline shrinks to a thin strip. */
+    private fun timelineHeightNow() = if (!landscape && dockOpen) dp(40) else idleTimelineHeight()
 
     /** The timeline is shorter while a panel is open, which leaves more room for the video. */
     private fun setTimelineHeight(height: Int) {
@@ -2305,7 +2309,7 @@ class MainActivity : AppCompatActivity() {
         val wasOpen = panelScroll.visibility == View.VISIBLE
         timeline.selectedKey = null
         panelCap = 0.30f
-        setTimelineHeight(idleTimelineHeight())
+        setTimelineHeight(timelineHeightNow())
         panelScroll.visibility = View.GONE
         toolbar.visibility = View.VISIBLE
         editingId = null
