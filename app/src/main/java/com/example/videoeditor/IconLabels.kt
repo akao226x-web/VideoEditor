@@ -35,6 +35,7 @@ object IconLabels {
         "تأیید ✓" to R.drawable.ic_check,
         "✓" to R.drawable.ic_check,
         "افزودن" to R.drawable.ic_add,
+        "افزودن فونت" to R.drawable.ic_add,
         "اعمال برش" to R.drawable.ic_check,
         "حذف" to R.drawable.ic_delete,
         "پاک" to R.drawable.ic_clear,

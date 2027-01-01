@@ -1489,6 +1489,9 @@ class PhotoEditorActivity : AppCompatActivity() {
         build = { box ->
             val sel = selectedLayer()?.takeIf { it.kind == PLayer.SHAPE }
             val spec = sel?.shape
+            box.addView(strip(listOf(tile(R.drawable.ic_add, "کش دادن عکس", false) {
+                photoGallery.open { addPhotoInShape(it.first()) }
+            })))
             box.addView(strip(Shapes.names.indices.map { i ->
                 ImageView(this).apply {
                     setImageBitmap(Shapes.icon(i))
@@ -1568,6 +1571,11 @@ class PhotoEditorActivity : AppCompatActivity() {
     private var ocrFor: Any? = null
     private var modelCode = ""
     private var modelDone: (() -> Unit)? = null
+    /** A font picked from the gallery; done redraws the tab that asked for it. */
+    private var fontDone: (() -> Unit)? = null
+    private val fontPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && UserFonts.add(this, uri)) fontDone?.invoke()
+    }
     private val modelPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null && modelCode.isNotEmpty()) {
             val ok = OcrLanguages.importFile(this, modelCode, uri)
@@ -2042,7 +2050,10 @@ class PhotoEditorActivity : AppCompatActivity() {
                             rebuild(build)
                         }
                     })
-                    1 -> grid(TextRender.fontNames.mapIndexed { i, name ->
+                    1 -> grid(listOf(this@PhotoEditorActivity.tile(R.drawable.ic_add, "افزودن فونت", false) {
+                        fontDone = { rebuild(build) }
+                        fontPicker.launch(UserFonts.MIME)
+                    }) + TextRender.fontChoices(this).map { (i, name) ->
                         tile(textSamples.getOrPut("font$i") { TextRender.bitmap(this, base.copy(font = i), 360) },
                             name, text.font == i) {
                             updateText { it.copy(font = i) }
@@ -2177,6 +2188,30 @@ class PhotoEditorActivity : AppCompatActivity() {
         layerPanel = { rebuild(build) }
         addingPhoto = true
         openPanel("افزودن عکس", PhotoView.Mode.LAYERS, build) { layerPanel = null }
+    }
+
+    /**
+     * A photo stretched to fill a shape: the picture covers the shape's whole box, whatever its own
+     * proportions are, and only the inside of the shape is kept.
+     */
+    private fun addPhotoInShape(uri: Uri) {
+        if (!panelOpen) return
+        val photo = runCatching { Media.picture(this, uri, 1024) }.getOrNull() ?: return
+        val spec = lastShape.copy(color = Color.WHITE, gradient = false, fill = true, outline = 0, depth = 0f, tiltX = 0f, tiltY = 0f, shadow = 0f)
+        val side = 1024
+        val s = side.toFloat()
+        val base = s * 0.5f
+        val w = if (spec.aspect >= 1f) base else base * spec.aspect
+        val h = if (spec.aspect >= 1f) base / spec.aspect else base
+        val mask = Shapes.render(spec, side)
+        val out = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        canvas.drawBitmap(photo, null, RectF(s / 2 - w / 2, s / 2 - h / 2, s / 2 + w / 2, s / 2 + h / 2), Paint(Paint.ANTI_ALIAS_FLAG).apply { isFilterBitmap = true })
+        canvas.drawBitmap(mask, 0f, 0f, Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN) })
+        val layer = PLayer(nextId++, PLayer.PHOTO, out, size = 0.45f)
+        apply(state.copy(layers = state.layers + layer))
+        view.selectedId = layer.id
+        layerPanel?.invoke()
     }
 
     private fun addPhotoLayer(uri: Uri) {

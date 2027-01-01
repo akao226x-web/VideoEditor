@@ -17,11 +17,25 @@ object TextRender {
         "mirza" to "میرزا", "blaka" to "بلاکا", "reemkufi" to "کوفی", "elmessiri" to "المسیری",
         "lemonada" to "لیموناد", "changa" to "چانگا", "cairo" to "قاهره"
     )
+    /** The built-in fonts only; the fonts the person added are listed by fontChoices. */
     val fontNames = fonts.map { it.second }
     private val cache = HashMap<Int, Typeface>()
 
+    /** Every font a text can use: the built-in ones, then the ones added from the gallery. Each with its number. */
+    fun fontChoices(context: Context): List<Pair<Int, String>> =
+        fonts.mapIndexed { i, f -> i to f.second } + UserFonts.list(context).map { it.index to it.name }
+
     fun typeface(context: Context, font: Int): Typeface = cache.getOrPut(font) {
-        Typeface.createFromAsset(context.assets, "fonts/${fonts[font].first}.ttf")
+        when {
+            font >= UserFonts.USER_BASE -> UserFonts.typeface(context, font) ?: typeface(context, 0)
+            font in fonts.indices -> Typeface.createFromAsset(context.assets, "fonts/${fonts[font].first}.ttf")
+            else -> typeface(context, 0)
+        }
+    }
+
+    /** Drops the remembered typeface of a font, after it was taken away or replaced. */
+    fun forget(font: Int) {
+        cache.remove(font)
     }
 
     /** Left, centre or right whatever the direction of the writing (Persian runs from the right). */
