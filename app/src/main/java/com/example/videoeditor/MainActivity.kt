@@ -2092,7 +2092,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var dockCategoriesView: View
     private lateinit var dockSelection: LinearLayout
     private lateinit var dockActions: LinearLayout
-    private lateinit var dockCategoryColumn: LinearLayout
+    private lateinit var dockCategoryBar: LinearLayout
     private var dockOpen = false
     private var dockCategory = 0
 
@@ -2101,38 +2101,45 @@ class MainActivity : AppCompatActivity() {
         R.drawable.ic_volume to "صدا", R.drawable.ic_camera to "کمرا", R.drawable.ic_text to "متن"
     )
 
-    private fun dockCard(icon: Int, label: String, on: Boolean = false, action: () -> Unit): View = LinearLayout(this).apply {
+    /** An icon-only tile; its name is kept as the content description. */
+    private fun dockTile(icon: Int, label: String, action: () -> Unit): View = ImageView(this).apply {
+        setImageResource(icon)
+        setColorFilter(0xFFE6E0F0.toInt())
+        setPadding(dp(10), dp(10), dp(10), dp(10))
+        contentDescription = label
+        isClickable = true
+        setOnClickListener { action() }
+    }
+
+    /** A category tab: the icon with its name under it; the chosen one is filled purple. */
+    private fun dockTab(icon: Int, label: String, on: Boolean, action: () -> Unit): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER_HORIZONTAL
-        background = rounded(if (on) 0xFF3A2A5C.toInt() else 0xFF1C1428.toInt(), 16)
-            .apply { setStroke(dp(1), if (on) 0xFF8E5CFF.toInt() else 0x338E5CFF) }
-        setPadding(dp(4), dp(6), dp(4), dp(6))
+        background = if (on) rounded(0xFF8E5CFF.toInt(), 14) else null
+        setPadding(dp(2), dp(6), dp(2), dp(6))
+        contentDescription = label
         setOnClickListener { action() }
         addView(ImageView(this@MainActivity).apply {
             setImageResource(icon)
-            setColorFilter(0xFFC9A6FF.toInt())
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-            background = rounded(0x228E5CFF, 14).apply { setStroke(dp(1), 0x448E5CFF) }
-        }, LinearLayout.LayoutParams(dp(38), dp(38)))
+            setColorFilter(Color.WHITE)
+        }, LinearLayout.LayoutParams(dp(24), dp(24)))
         addView(TextView(this@MainActivity).apply {
             text = label
             textSize = 10f
             maxLines = 1
             gravity = Gravity.CENTER
-            setTextColor(0xFFB9B3C9.toInt())
-            setPadding(0, dp(3), 0, 0)
+            setTextColor(if (on) Color.WHITE else 0xFFB9B3C9.toInt())
         })
     }
 
-    /** The actions as tiles in rows of [columns]; the last row keeps the same tile width. */
-    private fun dockGrid(acts: List<Act>, columns: Int = 3): View = LinearLayout(this).apply {
+    /** The tiles in rows of [columns] (five in a row, as on the reference panel). */
+    private fun dockGrid(acts: List<Act>, columns: Int = 5): View = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         acts.chunked(columns).forEach { row ->
             addView(LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 row.forEach { act ->
-                    addView(dockCard(act.icon, act.label) { runDock(act.run) },
-                        LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
+                    addView(dockTile(act.icon, act.label) { runDock(act.run) }, LinearLayout.LayoutParams(0, dp(60), 1f))
                 }
                 repeat(columns - row.size) { addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 0, 1f)) }
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
@@ -2237,47 +2244,26 @@ class MainActivity : AppCompatActivity() {
     private fun buildDock(): View {
         dockSelection = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         dockActions = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        dockCategoryColumn = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
+        // The categories run along the top; the first one sits on the right
+        dockCategoryBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            gravity = Gravity.CENTER_VERTICAL
         }
-        val scroll = ScrollView(this).apply {
-            isVerticalScrollBarEnabled = false
-            addView(dockCategoryColumn)
-        }
-        fun arrow(up: Boolean) = ImageView(this).apply {
-            setImageResource(R.drawable.ic_up)
-            setColorFilter(0xFFC9A6FF.toInt())
-            if (!up) rotation = 180f
-            setPadding(dp(8), dp(4), dp(8), dp(4))
-            setOnClickListener { scroll.smoothScrollBy(0, if (up) -dp(80) else dp(80)) }
-        }
-        val categories = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            addView(arrow(true), LinearLayout.LayoutParams(WRAP_CONTENT, dp(26)))
-            addView(scroll, LinearLayout.LayoutParams(dp(68), 0, 1f))
-            addView(arrow(false), LinearLayout.LayoutParams(WRAP_CONTENT, dp(26)))
-        }
-        dockCategoriesView = categories
+        dockCategoriesView = dockCategoryBar
         val actionsBar = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
             addView(dockActions)
         }
         dock = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+            orientation = LinearLayout.VERTICAL
             background = rounded(0xFF110E18.toInt(), 18).apply { setStroke(dp(1), 0x2E8E5CFF) }
+            setPadding(dp(6), dp(6), dp(6), dp(6))
             visibility = View.GONE
-            // In the right-to-left column the categories come first, so they sit on the right
-            addView(categories, LinearLayout.LayoutParams(dp(76), dp(300)))
-            val content = LinearLayout(this@MainActivity).apply {
-                orientation = LinearLayout.VERTICAL
-                setPadding(dp(6), dp(4), dp(6), dp(4))
-                addView(dockSelection, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-                addView(actionsBar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-                addView(panelScroll, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-            }
-            addView(content, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(dockCategoriesView, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(dockSelection, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(actionsBar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(panelScroll, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         return dock
     }
@@ -2303,12 +2289,12 @@ class MainActivity : AppCompatActivity() {
         dockCategoriesView.visibility = if (selected) View.GONE else View.VISIBLE
         dockActions.removeAllViews()
         val actions = if (selected) itemActions(item) else dockActionsFor(dockCategory)
-        dockActions.addView(dockGrid(actions, columns = 3), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        dockCategoryColumn.removeAllViews()
+        dockActions.addView(dockGrid(actions), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        dockCategoryBar.removeAllViews()
         dockCategories.forEachIndexed { i, (icon, label) ->
-            dockCategoryColumn.addView(
-                dockCard(icon, label, on = i == dockCategory) { dockCategory = i; refreshDock() },
-                LinearLayout.LayoutParams(dp(64), WRAP_CONTENT).apply { bottomMargin = dp(4) }
+            dockCategoryBar.addView(
+                dockTab(icon, label, i == dockCategory) { dockCategory = i; refreshDock() },
+                LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f)
             )
         }
         dock.visibility = if (dockOpen) View.VISIBLE else View.GONE
