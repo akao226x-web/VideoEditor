@@ -740,7 +740,7 @@ class MainActivity : AppCompatActivity() {
             addView(buildDock(), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(dockPlus, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(12), dp(12)) })
         }
-        column.addView(bottomArea, MATCH_PARENT, dp(200))
+        column.addView(bottomArea, MATCH_PARENT, dp(160))
         buildQuickTools(root, column, under)
 
         buildEffectsSheet()
@@ -808,7 +808,7 @@ class MainActivity : AppCompatActivity() {
             uiColumn.addView(pickBarView, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             if (timeline.parent == null) timelineHolder.addView(timeline, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             uiColumn.addView(timelineHolder, MATCH_PARENT, idleTimelineHeight())
-            uiColumn.addView(bottomArea, MATCH_PARENT, dp(200))
+            uiColumn.addView(bottomArea, MATCH_PARENT, dp(160))
             refreshDock()
             uiRoot.addView(uiColumn, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             stage.post { updatePreview() }
@@ -1421,7 +1421,7 @@ class MainActivity : AppCompatActivity() {
         screen = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
         }
-        mover = FrameLayout(this)
+        mover = SkewFrame(this)
         texture = TextureView(this)
         mover.addView(texture, FrameLayout.LayoutParams(0, 0, Gravity.CENTER))
         photoView = ImageView(this).apply {
@@ -2252,7 +2252,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** The preview keeps the same size whatever panel is open: the rest of the screen is fixed. */
-    private fun previewHeight() = maxOf(dp(160), resources.displayMetrics.heightPixels - dp(562))
+    private fun previewHeight() = maxOf(dp(200), resources.displayMetrics.heightPixels - dp(482))
 
     private var specialSection = 0
 
@@ -2286,18 +2286,24 @@ class MainActivity : AppCompatActivity() {
         panel.addView(tabs, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         when (specialSection) {
             0 -> panel.addView(movePad(), LinearLayout.LayoutParams(MATCH_PARENT, dp(200)).apply { topMargin = dp(10) })
-            1 -> specialSlider(30, 400, 100, "%") { v -> cameraKey { it.copy(zoom = v / 100f) } }
-            2 -> specialSlider(-180, 180, 0, "°") { v -> cameraKey { it.copy(angle = v.toFloat()) } }
+            1 -> specialSlider("اندازه", 30, 400, 100, "%") { v -> cameraKey { it.copy(zoom = v / 100f) } }
+            2 -> specialSlider("چرخش", -180, 180, 0, "°") { v -> cameraKey { it.copy(angle = v.toFloat()) } }
+            3 -> specialSlider("زاویه", -45, 45, 0, "°") { v -> cameraKey { it.copy(skew = v.toFloat()) } }
+            4 -> {
+                specialSlider("افقی", 20, 300, 100, "%") { v -> cameraKey { it.copy(stretchX = v / 100f) } }
+                specialSlider("عمودی", 20, 300, 100, "%") { v -> cameraKey { it.copy(stretchY = v / 100f) } }
+            }
             else -> Unit
         }
     }
 
-    private fun specialSlider(min: Int, max: Int, start: Int, unit: String, change: (Int) -> Unit) {
+    private fun specialSlider(name: String, min: Int, max: Int, start: Int, unit: String, change: (Int) -> Unit) {
         val line = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; layoutDirection = View.LAYOUT_DIRECTION_LTR }
         val number = TextView(this).apply {
             setTextColor(Color.WHITE)
             textSize = 14f
             text = "$start$unit"
+            contentDescription = name
         }
         val bar = SeekBar(this).apply {
             this.max = max - min
@@ -2313,7 +2319,7 @@ class MainActivity : AppCompatActivity() {
             })
         }
         line.addView(bar, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        line.addView(number, LinearLayout.LayoutParams(dp(56), WRAP_CONTENT))
+        line.addView(number, LinearLayout.LayoutParams(dp(60), WRAP_CONTENT))
         panel.addView(line, LinearLayout.LayoutParams(MATCH_PARENT, dp(44)))
     }
 
@@ -2400,7 +2406,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Normal height of the timeline; opened up it shows six rows or more. */
     private fun idleTimelineHeight() = dp(
-        if (landscape) (if (timelineExpanded) 190 else WIDE_TIMELINE) else 190
+        if (landscape) (if (timelineExpanded) 190 else WIDE_TIMELINE) else 150
     )
 
     private fun toggleTimelineSize() {
@@ -5430,8 +5436,9 @@ class MainActivity : AppCompatActivity() {
         mover.visibility = if (positionMs > project.videoMs) View.INVISIBLE else View.VISIBLE
         texture.rotation = clip.rotation.toFloat()
         val key = clip.transformAt(sourceTime(index))
-        mover.scaleX = key.zoom
-        mover.scaleY = key.zoom
+        mover.scaleX = key.zoom * key.stretchX
+        mover.scaleY = key.zoom * key.stretchY
+        (mover as SkewFrame).skewDeg = key.skew
         mover.rotation = key.angle
         mover.translationX = key.x * width
         mover.translationY = key.y * height
@@ -5508,8 +5515,9 @@ class MainActivity : AppCompatActivity() {
         val (dx, dy, zoom) = state.shakeAt(positionMs)
         val swipe = swipeOffset()
         val look = cutLook()
-        mover.scaleX = move.zoom * zoom * (look?.newScaleX ?: 1f)
-        mover.scaleY = move.zoom * zoom * (look?.newScaleY ?: 1f)
+        mover.scaleX = move.zoom * move.stretchX * zoom * (look?.newScaleX ?: 1f)
+        mover.scaleY = move.zoom * move.stretchY * zoom * (look?.newScaleY ?: 1f)
+        (mover as SkewFrame).skewDeg = move.skew
         mover.rotation = move.angle + (look?.newRotation ?: 0f)
         mover.translationX = (move.x + dx + swipe.first + (look?.newDx ?: 0f)) * screen.width
         mover.translationY = (move.y + dy + swipe.second + (look?.newDy ?: 0f)) * screen.height

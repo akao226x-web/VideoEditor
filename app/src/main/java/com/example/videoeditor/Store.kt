@@ -96,6 +96,7 @@ object Store {
         .put(k.timeMs).put(k.zoom.toDouble()).put(k.x.toDouble()).put(k.y.toDouble()).put(k.angle.toDouble())
         .put(k.ease.x1.toDouble()).put(k.ease.y1.toDouble()).put(k.ease.x2.toDouble()).put(k.ease.y2.toDouble())
         .put(if (k.ease.hold) 1 else 0).put(k.alpha.toDouble())
+        .put(k.stretchX.toDouble()).put(k.stretchY.toDouble()).put(k.skew.toDouble())
 
     /** Keys saved before the speed curves existed have none: their movement held until the next key. */
     private fun key(a: JSONArray, old: Ease = Ease.LINEAR) = Keyframe(
@@ -105,7 +106,10 @@ object Store {
             a.getDouble(5).toFloat(), a.getDouble(6).toFloat(), a.getDouble(7).toFloat(), a.getDouble(8).toFloat(),
             a.getInt(9) == 1
         ) else old,
-        if (a.length() >= 11) a.getDouble(10).toFloat() else 1f
+        if (a.length() >= 11) a.getDouble(10).toFloat() else 1f,
+        if (a.length() >= 14) a.getDouble(11).toFloat() else 1f,
+        if (a.length() >= 14) a.getDouble(12).toFloat() else 1f,
+        if (a.length() >= 14) a.getDouble(13).toFloat() else 0f
     )
 
     private fun metaJson(m: Meta) = JSONObject().put("name", m.name).put("color", m.color)

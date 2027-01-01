@@ -108,7 +108,8 @@ class Exporter(private val context: Context, private val project: Project, short
         return MatrixTransformation { timeUs ->
             val k = between(project.camera, timeUs / 1000) ?: Keyframe(0)
             Matrix().apply {
-                postScale(k.zoom * aspect, k.zoom)
+                postScale(k.zoom * k.stretchX * aspect, k.zoom * k.stretchY)
+                postSkew(kotlin.math.tan(Math.toRadians(k.skew.toDouble())).toFloat(), 0f)
                 postRotate(k.angle)
                 postScale(1f / aspect, 1f)
                 postTranslate(-k.x * k.zoom * 2, k.y * k.zoom * 2)
@@ -238,7 +239,8 @@ class Exporter(private val context: Context, private val project: Project, short
             val sourceMs = clip.startMs + clip.srcFromLocal((timeUs - firstUs) / 1000)
             val key = clip.transformAt(sourceMs)
             Matrix().apply {
-                postScale(key.zoom * aspect, key.zoom)
+                postScale(key.zoom * key.stretchX * aspect, key.zoom * key.stretchY)
+                postSkew(kotlin.math.tan(Math.toRadians(key.skew.toDouble())).toFloat(), 0f)
                 postRotate(-key.angle)
                 postScale(1f / aspect, 1f)
                 postTranslate(key.x * 2, -key.y * 2)

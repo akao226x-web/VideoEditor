@@ -88,6 +88,10 @@ fun between(keys: List<Keyframe>, time: Long): Keyframe? {
     return Keyframe(
         time, a.zoom + (b.zoom - a.zoom) * e, a.x + (b.x - a.x) * e, a.y + (b.y - a.y) * e,
         a.angle + (b.angle - a.angle) * e, a.ease, a.alpha + (b.alpha - a.alpha) * e
+    ).copy(
+        stretchX = a.stretchX + (b.stretchX - a.stretchX) * e,
+        stretchY = a.stretchY + (b.stretchY - a.stretchY) * e,
+        skew = a.skew + (b.skew - a.skew) * e
     )
 }
 
@@ -107,7 +111,12 @@ data class Keyframe(
     /** The speed curve from this key to the next one. */
     val ease: Ease = Ease.LINEAR,
     /** 1 is fully seen, 0 is gone; a picture or text fades away (a video fades to black). */
-    val alpha: Float = 1f
+    val alpha: Float = 1f,
+    /** Stretch across and up and down: 1 is the normal picture. */
+    val stretchX: Float = 1f,
+    val stretchY: Float = 1f,
+    /** Lean to the side, in degrees. */
+    val skew: Float = 0f
 )
 
 data class Clip(
