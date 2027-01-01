@@ -498,7 +498,7 @@ class MainActivity : AppCompatActivity() {
         column.addView(top)
 
         buildStage()
-        column.addView(stage, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        column.addView(stage, LinearLayout.LayoutParams(MATCH_PARENT, previewHeight()))
 
         // Under the frame, one row: undo and forward | play | zoom
         val under = FrameLayout(this).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR }
@@ -531,6 +531,7 @@ class MainActivity : AppCompatActivity() {
         // Zoom of the timeline, on the right of the same row
         val right = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         underRight = right
+        right.addView(keyButton, LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(16) })
         right.addView(
             roundButton(R.drawable.ic_zoom_out, closes = false) { timeline.zoomStep(false) },
             LinearLayout.LayoutParams(dp(36), dp(36)).apply { leftMargin = dp(5) }
@@ -707,10 +708,9 @@ class MainActivity : AppCompatActivity() {
         })
         timeline.layoutDirection = View.LAYOUT_DIRECTION_LTR
         // "+" sits at the bottom of the timeline and opens the dock
-        dockPlus = roundButton(R.drawable.ic_add, closes = false) { toggleDock() }
+        dockPlus = neonPlus()
         timelineHolder = FrameLayout(this).apply {
             addView(timeline, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-            addView(dockPlus, FrameLayout.LayoutParams(dp(36), dp(36), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(8), dp(6)) })
         }
         column.addView(timelineHolder, MATCH_PARENT, idleTimelineHeight())
 
@@ -735,7 +735,12 @@ class MainActivity : AppCompatActivity() {
             addView(panel)
         }
         toolbar = buildToolbar()
-        column.addView(buildDock(), MATCH_PARENT, WRAP_CONTENT)
+        // The bottom area has a fixed height, so opening the dock never changes the preview
+        bottomArea = FrameLayout(this).apply {
+            addView(buildDock(), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(dockPlus, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(12), dp(12)) })
+        }
+        column.addView(bottomArea, MATCH_PARENT, dp(200))
         buildQuickTools(root, column, under)
 
         buildEffectsSheet()
@@ -771,7 +776,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun fillQuickBox() {
         quickBox.removeAllViews()
-        listOf(keyButton, cameraButton, audioButton, curveButton, layerButton, sizeButton).forEachIndexed { i, b ->
+        listOf(cameraButton, audioButton, curveButton, layerButton, sizeButton).forEachIndexed { i, b ->
             detach(b)
             quickBox.addView(b, LinearLayout.LayoutParams(dp(36), dp(36)).apply { if (i > 0) leftMargin = dp(6) })
         }
@@ -785,7 +790,7 @@ class MainActivity : AppCompatActivity() {
         if (wide == landscape) return
         landscape = wide
         listOf(topBar, stage, underRow, pickBarView, timeline, timelineHolder, panelScroll, toolbar).forEach { detach(it) }
-        if (::dock.isInitialized) detach(dock)
+        if (::bottomArea.isInitialized) detach(bottomArea)
         detach(uiColumn)
         wideRoot?.let { detach(it) }
         if (!wide) {
@@ -796,14 +801,14 @@ class MainActivity : AppCompatActivity() {
             detach(timeLabel)
             fillTopBar()
             uiColumn.addView(topBar)
-            uiColumn.addView(stage, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            uiColumn.addView(stage, LinearLayout.LayoutParams(MATCH_PARENT, previewHeight()))
             uiColumn.addView(underRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
                 setMargins(dp(10), dp(2), dp(10), dp(4))
             })
             uiColumn.addView(pickBarView, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             if (timeline.parent == null) timelineHolder.addView(timeline, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             uiColumn.addView(timelineHolder, MATCH_PARENT, idleTimelineHeight())
-            uiColumn.addView(dock, MATCH_PARENT, WRAP_CONTENT)
+            uiColumn.addView(bottomArea, MATCH_PARENT, dp(200))
             refreshDock()
             uiRoot.addView(uiColumn, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             stage.post { updatePreview() }
@@ -871,7 +876,6 @@ class MainActivity : AppCompatActivity() {
             underRight.addView(it, LinearLayout.LayoutParams(dp(36), dp(36)).apply { leftMargin = dp(5) })
         }
         quickStrip.visibility = View.GONE
-        detach(dockPlus)
         stage.post { updatePreview() }
     }
 
@@ -2067,9 +2071,9 @@ class MainActivity : AppCompatActivity() {
         panel.removeAllViews()
         panelCap = capFraction
         val cap = (resources.displayMetrics.heightPixels * capFraction).toInt()
-        panelScroll.layoutParams = panelScroll.layoutParams.also {
-            it.height = if (height == WRAP_CONTENT || landscape) WRAP_CONTENT else minOf(height, cap)
-        }
+        // On the phone the panel takes what the fixed dock has left
+        panelScroll.layoutParams = if (landscape) panelScroll.layoutParams.also { it.height = WRAP_CONTENT }
+        else LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f)
         panelScroll.scrollTo(0, 0)
         panelScroll.visibility = View.VISIBLE
         toolbar.visibility = View.GONE
@@ -2091,6 +2095,7 @@ class MainActivity : AppCompatActivity() {
     private class Act(val icon: Int, val label: String, val run: () -> Unit)
 
     private lateinit var dockPlus: View
+    private lateinit var bottomArea: FrameLayout
     private lateinit var timelineHolder: FrameLayout
     private lateinit var dock: LinearLayout
     private lateinit var dockCategoriesView: View
@@ -2207,7 +2212,7 @@ class MainActivity : AppCompatActivity() {
         )
         4 -> listOf(
             Act(R.drawable.ic_camera, "دوربین") { cameraPanel() },
-            Act(R.drawable.ic_key, "کیفریم") { toggleKeyframe() },
+            Act(R.drawable.ic_settings, "کنترل ویژه") { specialControl() },
             Act(R.drawable.ic_curve, "تغییر سرعت کیفریم") { curvePanel() }
         )
         5 -> listOf(
@@ -2221,6 +2226,130 @@ class MainActivity : AppCompatActivity() {
             Act(R.drawable.ic_layer, "لایه") { layerPanel() },
             Act(R.drawable.ic_swap, "انتقال") { moveVideoLane() }
         )
+    }
+
+    /** The round "+": purple, with a glow that breathes. */
+    private fun neonPlus(): View = ImageView(this).apply {
+        setImageResource(R.drawable.ic_add)
+        setColorFilter(Color.WHITE)
+        setPadding(dp(14), dp(14), dp(14), dp(14))
+        contentDescription = "افزودن"
+        background = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.OVAL
+            setColor(0xFF8E5CFF.toInt())
+            setStroke(dp(2), 0xFFE0CCFF.toInt())
+        }
+        elevation = dp(12).toFloat()
+        outlineAmbientShadowColor = 0xFFB07CFF.toInt()
+        outlineSpotShadowColor = 0xFFB07CFF.toInt()
+        setOnClickListener { toggleDock() }
+        android.animation.ObjectAnimator.ofFloat(this, "alpha", 0.7f, 1f).apply {
+            duration = 1100
+            repeatCount = android.animation.ObjectAnimator.INFINITE
+            repeatMode = android.animation.ObjectAnimator.REVERSE
+            start()
+        }
+    }
+
+    /** The preview keeps the same size whatever panel is open: the rest of the screen is fixed. */
+    private fun previewHeight() = maxOf(dp(160), resources.displayMetrics.heightPixels - dp(562))
+
+    private var specialSection = 0
+
+    /** Camera > کنترل ویژه: move, size and rotation of the frame. Skew and stretch need the renderer first. */
+    private fun specialControl() {
+        if (project.clips.isEmpty()) return
+        if (selected != null) select(null)
+        openPanel(dp(344), 0.44f)
+        cameraEditing = true
+        timeline.cameraMode = true
+        cameraBars.clear()
+        cameraNumbers.clear()
+        cameraCurves.clear()
+        renderSpecial()
+    }
+
+    private fun renderSpecial() {
+        panel.removeAllViews()
+        val tabs = LinearLayout(this).apply { layoutDirection = View.LAYOUT_DIRECTION_RTL }
+        listOf("حرکت", "اندازه", "چرخش", "زاویه", "کش").forEachIndexed { i, name ->
+            tabs.addView(TextView(this).apply {
+                text = name
+                textSize = 12f
+                gravity = Gravity.CENTER
+                setTextColor(if (i == specialSection) Color.WHITE else 0xFFB9B3C9.toInt())
+                background = if (i == specialSection) rounded(0xFF8E5CFF.toInt(), 12) else null
+                setPadding(dp(4), dp(8), dp(4), dp(8))
+                setOnClickListener { specialSection = i; renderSpecial() }
+            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        }
+        panel.addView(tabs, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        when (specialSection) {
+            0 -> panel.addView(movePad(), LinearLayout.LayoutParams(MATCH_PARENT, dp(200)).apply { topMargin = dp(10) })
+            1 -> specialSlider(30, 400, 100, "%") { v -> cameraKey { it.copy(zoom = v / 100f) } }
+            2 -> specialSlider(-180, 180, 0, "°") { v -> cameraKey { it.copy(angle = v.toFloat()) } }
+            else -> Unit
+        }
+    }
+
+    private fun specialSlider(min: Int, max: Int, start: Int, unit: String, change: (Int) -> Unit) {
+        val line = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; layoutDirection = View.LAYOUT_DIRECTION_LTR }
+        val number = TextView(this).apply {
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            text = "$start$unit"
+        }
+        val bar = SeekBar(this).apply {
+            this.max = max - min
+            progress = start - min
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar, progress: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    number.text = "${progress + min}$unit"
+                    change(progress + min)
+                }
+                override fun onStartTrackingTouch(s: SeekBar) = pause()
+                override fun onStopTrackingTouch(s: SeekBar) {}
+            })
+        }
+        line.addView(bar, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        line.addView(number, LinearLayout.LayoutParams(dp(56), WRAP_CONTENT))
+        panel.addView(line, LinearLayout.LayoutParams(MATCH_PARENT, dp(44)))
+    }
+
+    /** A touch pad: the dot's place is the move of the frame, from -100% to 100% on both axes. */
+    private fun movePad(): View = object : View(this) {
+        private var dotX = 0.5f
+        private var dotY = 0.5f
+        private val frame = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = dp(1).toFloat()
+            color = 0x88C9A6FF.toInt()
+        }
+        private val dot = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF8E5CFF.toInt() }
+
+        init { background = rounded(0xFF1C1428.toInt(), 14) }
+
+        override fun onDraw(c: android.graphics.Canvas) {
+            c.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), dp(14).toFloat(), dp(14).toFloat(), frame)
+            c.drawCircle(dotX * width, dotY * height, dp(9).toFloat(), dot)
+        }
+
+        override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_MOVE -> {
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    pause()
+                    dotX = (e.x / width).coerceIn(0f, 1f)
+                    dotY = (e.y / height).coerceIn(0f, 1f)
+                    invalidate()
+                    val x = ((dotX - 0.5f) * 200).roundToInt()
+                    val y = ((dotY - 0.5f) * 200).roundToInt()
+                    cameraKey { it.copy(x = x / 100f, y = y / 100f) }
+                }
+            }
+            return true
+        }
     }
 
     private fun buildDock(): View {
@@ -2244,7 +2373,7 @@ class MainActivity : AppCompatActivity() {
             visibility = View.GONE
             addView(dockCategoriesView, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(divider, LinearLayout.LayoutParams(MATCH_PARENT, dp(1)).apply { setMargins(dp(4), dp(6), dp(4), dp(6)) })
-            addView(actionsBar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(actionsBar, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             addView(panelScroll, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         return dock
@@ -2271,7 +2400,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Normal height of the timeline; opened up it shows six rows or more. */
     private fun idleTimelineHeight() = dp(
-        if (landscape) (if (timelineExpanded) 190 else WIDE_TIMELINE) else 260
+        if (landscape) (if (timelineExpanded) 190 else WIDE_TIMELINE) else 190
     )
 
     private fun toggleTimelineSize() {
