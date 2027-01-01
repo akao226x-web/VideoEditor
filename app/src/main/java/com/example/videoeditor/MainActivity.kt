@@ -342,6 +342,13 @@ class MainActivity : AppCompatActivity() {
             if (uri != null) addSound(uri)
         }
 
+    /** A font picked from the gallery; done redraws the tab that asked for it. */
+    private var fontDone: (() -> Unit)? = null
+    private val fontPicker =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null && UserFonts.add(this, uri)) fontDone?.invoke()
+        }
+
     /** Runs once for every screen refresh, which keeps movement smooth. */
     private val ticker = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
@@ -3357,14 +3364,18 @@ class MainActivity : AppCompatActivity() {
                     },
                 3
             )
-            1 -> grid(
-                TextRender.fontNames.mapIndexed { i, name ->
-                    textTile(sample("font$i", base.copy(font = i)), name, layer.font == i) {
-                        editLook { it.copy(font = i) }; textTabs(id)
-                    }
-                },
-                3
-            )
+            1 -> {
+                button("افزودن فونت") { fontDone = { textTabs(id) }; fontPicker.launch(UserFonts.MIME) }
+                    .also { panel.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)) }
+                grid(
+                    TextRender.fontChoices(this).map { (i, name) ->
+                        textTile(sample("font$i", base.copy(font = i)), name, layer.font == i) {
+                            editLook { it.copy(font = i) }; textTabs(id)
+                        }
+                    },
+                    3
+                )
+            }
             4 -> Templates.all.chunked(2).forEach { pair ->
                 val row = LinearLayout(this)
                 pair.forEach { t ->
@@ -3430,7 +3441,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             6 -> {
-                strip(TextRender.fontNames.mapIndexed { i, name ->
+                strip(TextRender.fontChoices(this).map { (i, name) ->
                     button(name) { editLook { it.copy(font = i) } }.apply { typeface = TextRender.typeface(this@MainActivity, i) }
                 })
             }
