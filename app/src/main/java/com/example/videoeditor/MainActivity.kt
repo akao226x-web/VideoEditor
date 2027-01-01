@@ -531,6 +531,9 @@ class MainActivity : AppCompatActivity() {
         // Zoom of the timeline, on the right of the same row
         val right = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         underRight = right
+        // "+" opens the dock with the categories; a tap on the timeline closes it
+        dockPlus = roundButton(R.drawable.ic_add, closes = false) { toggleDock() }
+        right.addView(dockPlus, LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(5) })
         right.addView(roundButton(R.drawable.ic_expand, closes = false) { toggleTimelineSize() }, dp(36), dp(36))
         right.addView(
             roundButton(R.drawable.ic_zoom_out, closes = false) { timeline.zoomStep(false) },
@@ -572,6 +575,7 @@ class MainActivity : AppCompatActivity() {
             override fun onScrub(time: Long) {
                 pause()
                 if (!cameraEditing) closePanel()
+                if (dockOpen && !landscape && !cameraEditing) { dockOpen = false; refreshDock() }
                 // Every frame is shown while the timeline moves; seeks are spaced so that the decoder can keep up
                 player.setSeekParameters(SeekParameters.EXACT)
                 handler.removeCallbacks(exactSeek)
@@ -590,6 +594,8 @@ class MainActivity : AppCompatActivity() {
                 closePanel()
                 clearMulti()
                 select(id)
+                dockOpen = id != null && !landscape
+                refreshDock()
             }
 
             override fun onEditStart() {
@@ -725,10 +731,8 @@ class MainActivity : AppCompatActivity() {
             visibility = View.GONE
             addView(panel)
         }
-        column.addView(panelScroll, MATCH_PARENT, WRAP_CONTENT)
-
         toolbar = buildToolbar()
-        column.addView(toolbar)
+        column.addView(buildDock(), MATCH_PARENT, WRAP_CONTENT)
         buildQuickTools(root, column, under)
 
         buildEffectsSheet()
@@ -778,6 +782,7 @@ class MainActivity : AppCompatActivity() {
         if (wide == landscape) return
         landscape = wide
         listOf(topBar, stage, underRow, pickBarView, timeline, panelScroll, toolbar).forEach { detach(it) }
+        if (::dock.isInitialized) detach(dock)
         detach(uiColumn)
         wideRoot?.let { detach(it) }
         if (!wide) {
@@ -794,8 +799,9 @@ class MainActivity : AppCompatActivity() {
             })
             uiColumn.addView(pickBarView, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             uiColumn.addView(timeline, MATCH_PARENT, idleTimelineHeight())
-            uiColumn.addView(panelScroll, MATCH_PARENT, WRAP_CONTENT)
-            uiColumn.addView(toolbar)
+            uiColumn.addView(dock, MATCH_PARENT, WRAP_CONTENT)
+            if (dockPlus.parent == null) underRight.addView(dockPlus, 0, LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(5) })
+            refreshDock()
             uiRoot.addView(uiColumn, 0, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             stage.post { updatePreview() }
             return
@@ -862,6 +868,7 @@ class MainActivity : AppCompatActivity() {
             underRight.addView(it, LinearLayout.LayoutParams(dp(36), dp(36)).apply { leftMargin = dp(5) })
         }
         quickStrip.visibility = View.GONE
+        detach(dockPlus)
         stage.post { updatePreview() }
     }
 
@@ -904,7 +911,6 @@ class MainActivity : AppCompatActivity() {
         strip.addView(quickBox, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { rightMargin = dp(4) })
         strip.addView(quickArrow, LinearLayout.LayoutParams(dp(22), dp(40)))
         val params = FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.RIGHT)
-        root.addView(strip, params)
         quickStrip = strip
         // Stay just above the control row, wherever the panels push it
         under.addOnLayoutChangeListener { _, _, top, _, _, _, _, _, _ ->
@@ -2061,13 +2067,253 @@ class MainActivity : AppCompatActivity() {
         panelScroll.layoutParams = panelScroll.layoutParams.also {
             it.height = if (height == WRAP_CONTENT || landscape) WRAP_CONTENT else minOf(height, cap)
         }
-        setTimelineHeight(if (landscape) idleTimelineHeight() else dp(128))
         panelScroll.scrollTo(0, 0)
         panelScroll.visibility = View.VISIBLE
         toolbar.visibility = View.GONE
+        if (!landscape) {
+            dockOpen = true
+            refreshDock()
+        }
+        setTimelineHeight(timelineHeightNow())
     }
 
     private var timelineExpanded = false
+
+    /** On the phone the timeline is a thin strip while the dock is open. */
+    private fun timelineHeightNow() = if (!landscape && dockOpen) dp(40) else idleTimelineHeight()
+
+    // ----- the dock: categories on the right; above the panel, the tiles of the chosen category -----
+    // A selected item shows its own row first, then its own tiles; the categories hide then.
+
+    private class Act(val icon: Int, val label: String, val run: () -> Unit)
+
+    private lateinit var dockPlus: View
+    private lateinit var dock: LinearLayout
+    private lateinit var dockCategoriesView: View
+    private lateinit var dockSelection: LinearLayout
+    private lateinit var dockActions: LinearLayout
+    private lateinit var dockCategoryColumn: LinearLayout
+    private var dockOpen = false
+    private var dockCategory = 0
+
+    private val dockCategories = listOf(
+        R.drawable.ic_add to "افزودن", R.drawable.ic_effect to "افکت", R.drawable.ic_resize to "اندازه",
+        R.drawable.ic_volume to "صدا", R.drawable.ic_camera to "کمرا", R.drawable.ic_text to "متن"
+    )
+
+    private fun dockCard(icon: Int, label: String, on: Boolean = false, action: () -> Unit): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_HORIZONTAL
+        background = rounded(if (on) 0xFF3A2A5C.toInt() else 0xFF1C1428.toInt(), 16)
+            .apply { setStroke(dp(1), if (on) 0xFF8E5CFF.toInt() else 0x338E5CFF) }
+        setPadding(dp(4), dp(6), dp(4), dp(6))
+        setOnClickListener { action() }
+        addView(ImageView(this@MainActivity).apply {
+            setImageResource(icon)
+            setColorFilter(0xFFC9A6FF.toInt())
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            background = rounded(0x228E5CFF, 14).apply { setStroke(dp(1), 0x448E5CFF) }
+        }, LinearLayout.LayoutParams(dp(38), dp(38)))
+        addView(TextView(this@MainActivity).apply {
+            text = label
+            textSize = 10f
+            maxLines = 1
+            gravity = Gravity.CENTER
+            setTextColor(0xFFB9B3C9.toInt())
+            setPadding(0, dp(3), 0, 0)
+        })
+    }
+
+    /** The actions as tiles in rows of [columns]; the last row keeps the same tile width. */
+    private fun dockGrid(acts: List<Act>, columns: Int = 3): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        acts.chunked(columns).forEach { row ->
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                row.forEach { act ->
+                    addView(dockCard(act.icon, act.label) { runDock(act.run) },
+                        LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
+                }
+                repeat(columns - row.size) { addView(View(this@MainActivity), LinearLayout.LayoutParams(0, 0, 1f)) }
+            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+    }
+
+    /** Runs an action the way a tool does: playback stops and the open panel closes first. */
+    private fun runDock(action: () -> Unit) {
+        pause()
+        if (pickMode != 0) exitPick()
+        closePanel()
+        action()
+        refreshDock()
+    }
+
+    private fun toggleDock() {
+        dockOpen = !dockOpen
+        if (!dockOpen) closePanel()
+        refreshDock()
+    }
+
+    private fun dockActionsFor(index: Int): List<Act> = when (index) {
+        0 -> listOf(
+            Act(R.drawable.ic_add, "ویدیو یا عکس") { openGallery() },
+            Act(R.drawable.ic_add, "روی ویدیو") { chooseLayer() },
+            Act(R.drawable.ic_shapes, "شکل") { if (currentIndex() != null) voiceTools.shapeDialog { addShape(it) } }
+        )
+        1 -> listOf(
+            Act(R.drawable.ic_effect, "فهرست افکت") { openEffects() },
+            Act(R.drawable.ic_adjust, "تنظیم رنگ") { adjustPanel() },
+            Act(R.drawable.ic_follow, "ردیابی سوژه") { enterPick(1) },
+            Act(R.drawable.ic_track, "ردیابی افکت") { maskPanel() },
+            Act(R.drawable.ic_cutout, "حذف بک‌گراند") { cutoutTool() },
+            Act(R.drawable.ic_chroma, "حذف رنگ") { chromaPanel() }
+        )
+        2 -> listOf(
+            Act(R.drawable.ic_freeze, "فریز") { freezeFrame() },
+            Act(R.drawable.ic_rotate, "چرخش") { editClip { it.copy(rotation = (it.rotation + 90) % 360) } },
+            Act(R.drawable.ic_reset, "اندازه اول") { editClip { it.copy(keyframes = emptyList(), base = Keyframe(0)) } },
+            Act(R.drawable.ic_resize, "نسبت تصویر") { aspectPanel() }
+        )
+        3 -> listOf(
+            Act(R.drawable.ic_voice, "گوینده") { if (currentIndex() != null) voiceTools.speakDialog() },
+            Act(R.drawable.ic_mic, "ضبط") {
+                if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) voiceTools.recordDialog()
+                else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+            },
+            Act(R.drawable.ic_music, "آهنگ") { if (currentIndex() != null) musicPicker.launch(arrayOf("audio/*")) },
+            Act(R.drawable.ic_extract_audio, "تبدیل ویدیو به صدا") { videoToSound() },
+            Act(R.drawable.ic_volume, "میزان صدا") { volumePanel() }
+        )
+        4 -> listOf(
+            Act(R.drawable.ic_camera, "دوربین") { cameraPanel() },
+            Act(R.drawable.ic_key, "کیفریم") { toggleKeyframe() },
+            Act(R.drawable.ic_curve, "تغییر سرعت کیفریم") { curvePanel() }
+        )
+        else -> listOf(
+            Act(R.drawable.ic_text, "متن") { if (currentIndex() != null) textDialog(null) }
+        )
+    }
+
+    /** The tiles for a selected item: a clip (null), an overlay, text, sound or effect. */
+    private fun itemActions(item: Timed?): List<Act> = when (item) {
+        null -> listOf(
+            Act(R.drawable.ic_adjust, "تنظیم رنگ") { adjustPanel() },
+            Act(R.drawable.ic_cutout, "حذف بک‌گراند") { cutoutTool() },
+            Act(R.drawable.ic_track, "ردیابی افکت") { maskPanel() },
+            Act(R.drawable.ic_follow, "ردیابی سوژه") { enterPick(1) },
+            Act(R.drawable.ic_chroma, "حذف رنگ") { chromaPanel() },
+            Act(R.drawable.ic_freeze, "فریز") { freezeFrame() },
+            Act(R.drawable.ic_rotate, "چرخش") { editClip { it.copy(rotation = (it.rotation + 90) % 360) } },
+            Act(R.drawable.ic_reset, "اندازه اول") { editClip { it.copy(keyframes = emptyList(), base = Keyframe(0)) } },
+            Act(R.drawable.ic_resize, "نسبت تصویر") { aspectPanel() },
+            Act(R.drawable.ic_key, "کیفریم") { toggleKeyframe() },
+            Act(R.drawable.ic_volume, "میزان صدا") { volumePanel() }
+        )
+        is Overlay -> listOf(
+            Act(R.drawable.ic_adjust, "تنظیم رنگ") { adjustPanel() },
+            Act(R.drawable.ic_cutout, "حذف بک‌گراند") { cutoutTool() },
+            Act(R.drawable.ic_track, "ردیابی افکت") { maskPanel() },
+            Act(R.drawable.ic_chroma, "حذف رنگ") { chromaPanel() },
+            Act(R.drawable.ic_key, "کیفریم") { toggleKeyframe() }
+        )
+        is TextLayer -> listOf(
+            Act(R.drawable.ic_edit, "ویرایش متن") { textPanel(item.id) },
+            Act(R.drawable.ic_key, "کیفریم") { toggleKeyframe() }
+        )
+        is Sound -> listOf(
+            Act(R.drawable.ic_volume, "میزان صدا") { volumePanel() },
+            Act(R.drawable.ic_music, "تعویض آهنگ") { musicPicker.launch(arrayOf("audio/*")) },
+            Act(R.drawable.ic_key, "کیفریم") { toggleKeyframe() }
+        )
+        is Fx -> listOf(
+            Act(R.drawable.ic_effect, "فهرست افکت") { openEffects() },
+            Act(R.drawable.ic_track, "ردیابی افکت") { maskPanel() },
+            Act(R.drawable.ic_adjust, "تنظیم رنگ") { adjustPanel() },
+            Act(R.drawable.ic_key, "کیفریم") { toggleKeyframe() }
+        )
+        else -> emptyList()
+    }
+
+    private fun buildDock(): View {
+        dockSelection = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        dockActions = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        dockCategoryColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(dockCategoryColumn)
+        }
+        fun arrow(up: Boolean) = ImageView(this).apply {
+            setImageResource(R.drawable.ic_up)
+            setColorFilter(0xFFC9A6FF.toInt())
+            if (!up) rotation = 180f
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            setOnClickListener { scroll.smoothScrollBy(0, if (up) -dp(80) else dp(80)) }
+        }
+        val categories = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            addView(arrow(true), LinearLayout.LayoutParams(WRAP_CONTENT, dp(26)))
+            addView(scroll, LinearLayout.LayoutParams(dp(68), 0, 1f))
+            addView(arrow(false), LinearLayout.LayoutParams(WRAP_CONTENT, dp(26)))
+        }
+        dockCategoriesView = categories
+        val actionsBar = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            addView(dockActions)
+        }
+        dock = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = rounded(0xFF110E18.toInt(), 18).apply { setStroke(dp(1), 0x2E8E5CFF) }
+            visibility = View.GONE
+            // In the right-to-left column the categories come first, so they sit on the right
+            addView(categories, LinearLayout.LayoutParams(dp(76), dp(300)))
+            val content = LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(6), dp(4), dp(6), dp(4))
+                addView(dockSelection, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                addView(actionsBar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                addView(panelScroll, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            }
+            addView(content, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        }
+        return dock
+    }
+
+    /** Fills the dock for what is selected, or for the chosen category; hidden when the dock is closed. */
+    private fun refreshDock() {
+        if (landscape || !::dock.isInitialized) return
+        val item = timeline.selected?.let { project.find(it) }
+        val selected = timeline.selected != null || currentIndex() != null
+        dockSelection.removeAllViews()
+        dockSelection.visibility = if (selected) View.VISIBLE else View.GONE
+        if (selected) {
+            val top = mutableListOf(
+                Act(R.drawable.ic_cut, "برش") { split() },
+                Act(R.drawable.ic_delete, "حذف") { delete() },
+                Act(R.drawable.ic_copy, "کپی") { copyItem() },
+                Act(R.drawable.ic_layer, "لایه") { layerPanel() },
+                Act(R.drawable.ic_swap, "انتقال") { moveVideoLane() }
+            )
+            if (item == null || item is Overlay) top.add(Act(R.drawable.ic_speed, "سرعت") { speedPanel() })
+            dockSelection.addView(dockGrid(top, columns = top.size), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+        dockCategoriesView.visibility = if (selected) View.GONE else View.VISIBLE
+        dockActions.removeAllViews()
+        val actions = if (selected) itemActions(item) else dockActionsFor(dockCategory)
+        dockActions.addView(dockGrid(actions, columns = 3), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        dockCategoryColumn.removeAllViews()
+        dockCategories.forEachIndexed { i, (icon, label) ->
+            dockCategoryColumn.addView(
+                dockCard(icon, label, on = i == dockCategory) { dockCategory = i; refreshDock() },
+                LinearLayout.LayoutParams(dp(64), WRAP_CONTENT).apply { bottomMargin = dp(4) }
+            )
+        }
+        dock.visibility = if (dockOpen) View.VISIBLE else View.GONE
+        setTimelineHeight(timelineHeightNow())
+    }
 
     /** Normal height of the timeline; opened up it shows six rows or more. */
     private fun idleTimelineHeight() = dp(
@@ -2107,7 +2353,7 @@ class MainActivity : AppCompatActivity() {
         val wasOpen = panelScroll.visibility == View.VISIBLE
         timeline.selectedKey = null
         panelCap = 0.30f
-        setTimelineHeight(idleTimelineHeight())
+        setTimelineHeight(timelineHeightNow())
         panelScroll.visibility = View.GONE
         toolbar.visibility = View.VISIBLE
         editingId = null
