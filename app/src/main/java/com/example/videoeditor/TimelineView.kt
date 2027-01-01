@@ -312,11 +312,14 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
 
     /** Set when the empty timeline's round "+" is tapped; the "+" is only drawn while the project has no clips. */
     var onAdd: (() -> Unit)? = null
+    /** Off while the dock is open, so the round "+" is hidden then. */
+    var showAdd = true
+        set(value) { field = value; invalidate() }
     private var addPressed = false
     private fun addCenter(): Pair<Float, Float> = width - dp * 36f to height - dp * 36f
     private fun onAddButton(x: Float, y: Float): Boolean {
         val (cx, cy) = addCenter()
-        return onAdd != null && project.clips.isEmpty() && (x - cx) * (x - cx) + (y - cy) * (y - cy) <= (dp * 30f) * (dp * 30f)
+        return showAdd && onAdd != null && project.clips.isEmpty() && (x - cx) * (x - cx) + (y - cy) * (y - cy) <= (dp * 30f) * (dp * 30f)
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
@@ -566,7 +569,7 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
 
     override fun onDraw(canvas: Canvas) {
         rows = layoutRows()
-        if (onAdd != null && project.clips.isEmpty()) drawAddButton(canvas)
+        if (showAdd && onAdd != null && project.clips.isEmpty()) drawAddButton(canvas)
 
         canvas.save()
         canvas.clipRect(0f, barsFrom + 2 * dp, width.toFloat(), height.toFloat())

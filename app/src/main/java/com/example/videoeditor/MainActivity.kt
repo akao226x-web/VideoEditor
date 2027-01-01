@@ -535,8 +535,6 @@ class MainActivity : AppCompatActivity() {
         // Zoom of the timeline, on the right of the same row
         val right = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         underRight = right
-        // "+" opens the dock with the categories
-        right.addView(roundButton(R.drawable.ic_add, closes = false) { toggleDock() }, LinearLayout.LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(5) })
         right.addView(roundButton(R.drawable.ic_expand, closes = false) { toggleTimelineSize() }, dp(36), dp(36))
         right.addView(
             roundButton(R.drawable.ic_zoom_out, closes = false) { timeline.zoomStep(false) },
@@ -772,6 +770,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var dockSelectionBar: HorizontalScrollView
     private lateinit var dockActions: LinearLayout
     private lateinit var dockCategoryColumn: LinearLayout
+    private lateinit var dockCategoriesView: View
     private var dockOpen = false
     private var dockCategory = 0
 
@@ -898,6 +897,7 @@ class MainActivity : AppCompatActivity() {
             background = rounded(0xFF110E18.toInt(), 18).apply { setStroke(dp(1), 0x2E8E5CFF) }
             visibility = View.GONE
             // In the right-to-left column the categories come first, so they sit on the right
+            dockCategoriesView = categories
             addView(categories, LinearLayout.LayoutParams(dp(76), dp(260)))
             val content = LinearLayout(this@MainActivity).apply {
                 orientation = LinearLayout.VERTICAL
@@ -914,19 +914,26 @@ class MainActivity : AppCompatActivity() {
     /** Fills the dock for what is selected and the chosen category; hidden when the dock is closed. */
     private fun refreshDock() {
         if (landscape || !::dock.isInitialized) return
+        val item = timeline.selected?.let { project.find(it) }
         val selected = timeline.selected != null || currentIndex() != null
         dockSelection.removeAllViews()
         dockSelectionBar.visibility = if (selected) View.VISIBLE else View.GONE
-        if (selected) listOf(
-            Act(R.drawable.ic_cut, "برش") { split() },
-            Act(R.drawable.ic_delete, "حذف") { delete() },
-            Act(R.drawable.ic_copy, "کپی") { copyItem() },
-            Act(R.drawable.ic_layer, "لایه") { layerPanel() },
-            Act(R.drawable.ic_swap, "انتقال") { moveVideoLane() },
-            Act(R.drawable.ic_speed, "سرعت") { speedPanel() }
-        ).forEach { act -> dockSelection.addView(dockCard(act.icon, act.label) { runDock(act.run) }, cardParams()) }
+        if (selected) {
+            val acts = mutableListOf(
+                Act(R.drawable.ic_cut, "برش") { split() },
+                Act(R.drawable.ic_delete, "حذف") { delete() },
+                Act(R.drawable.ic_copy, "کپی") { copyItem() },
+                Act(R.drawable.ic_layer, "لایه") { layerPanel() },
+                Act(R.drawable.ic_swap, "انتقال") { moveVideoLane() }
+            )
+            if (item == null || item is Overlay) acts.add(Act(R.drawable.ic_speed, "سرعت") { speedPanel() })
+            acts.forEach { act -> dockSelection.addView(dockCard(act.icon, act.label) { runDock(act.run) }, cardParams()) }
+        }
+        // A selected item gets its own panel; the categories only show when nothing is selected
+        dockCategoriesView.visibility = if (selected) View.GONE else View.VISIBLE
         dockActions.removeAllViews()
-        dockActionsFor(dockCategory).forEach { act -> dockActions.addView(dockCard(act.icon, act.label) { runDock(act.run) }, cardParams()) }
+        val actions = if (selected) itemActions(item) else dockActionsFor(dockCategory)
+        actions.forEach { act -> dockActions.addView(dockCard(act.icon, act.label) { runDock(act.run) }, cardParams()) }
         dockCategoryColumn.removeAllViews()
         dockCategories.forEachIndexed { i, (icon, label) ->
             dockCategoryColumn.addView(
@@ -935,7 +942,49 @@ class MainActivity : AppCompatActivity() {
             )
         }
         dock.visibility = if (dockOpen) View.VISIBLE else View.GONE
+        // The round "+" on an empty timeline is hidden while the dock is open
+        timeline.showAdd = !dockOpen
         setTimelineHeight(timelineHeightNow())
+    }
+
+    /** The panel for the selected item: a video/photo clip (item == null), an overlay, text, sound or effect. */
+    private fun itemActions(item: Timed?): List<Act> = when (item) {
+        null -> listOf(
+            Act(R.drawable.ic_adjust, "تنظیم رنگ") { adjustPanel() },
+            Act(R.drawable.ic_cutout, "حذف بک‌گراند") { cutoutTool() },
+            Act(R.drawable.ic_track, "ردیابی افکت") { maskPanel() },
+            Act(R.drawable.ic_follow, "ردیابی سوژه") { enterPick(1) },
+            Act(R.drawable.ic_chroma, "حذف رنگ") { chromaPanel() },
+            Act(R.drawable.ic_freeze, "فریز") { freezeFrame() },
+            Act(R.drawable.ic_rotate, "چرخش") { editClip { it.copy(rotation = (it.rotation + 90) % 360) } },
+            Act(R.drawable.ic_reset, "اندازه اول") { editClip { it.copy(keyframes = emptyList(), base = Keyframe(0)) } },
+            Act(R.drawable.ic_resize, "نسبت تصویر") { aspectPanel() },
+            Act(R.drawable.ic_key, "کیفریم") { toggleKeyframe() },
+            Act(R.drawable.ic_volume, "میزان صدا") { volumePanel() }
+        )
+        is Overlay -> listOf(
+            Act(R.drawable.ic_adjust, "تنظیم رنگ") { adjustPanel() },
+            Act(R.drawable.ic_cutout, "حذف بک‌گراند") { cutoutTool() },
+            Act(R.drawable.ic_track, "ردیابی افکت") { maskPanel() },
+            Act(R.drawable.ic_chroma, "حذف رنگ") { chromaPanel() },
+            Act(R.drawable.ic_key, "کیفریم") { toggleKeyframe() }
+        )
+        is TextLayer -> listOf(
+            Act(R.drawable.ic_edit, "ویرایش متن") { textPanel(item.id) },
+            Act(R.drawable.ic_key, "کیفریم") { toggleKeyframe() }
+        )
+        is Sound -> listOf(
+            Act(R.drawable.ic_volume, "میزان صدا") { volumePanel() },
+            Act(R.drawable.ic_music, "تعویض آهنگ") { musicPicker.launch(arrayOf("audio/*")) },
+            Act(R.drawable.ic_key, "کیفریم") { toggleKeyframe() }
+        )
+        is Fx -> listOf(
+            Act(R.drawable.ic_effect, "فهرست افکت") { openEffects() },
+            Act(R.drawable.ic_track, "ردیابی افکت") { maskPanel() },
+            Act(R.drawable.ic_adjust, "تنظیم رنگ") { adjustPanel() },
+            Act(R.drawable.ic_key, "کیفریم") { toggleKeyframe() }
+        )
+        else -> emptyList()
     }
 
     private fun fillToolRow() {
@@ -1089,7 +1138,6 @@ class MainActivity : AppCompatActivity() {
         strip.addView(quickBox, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { rightMargin = dp(4) })
         strip.addView(quickArrow, LinearLayout.LayoutParams(dp(22), dp(40)))
         val params = FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.RIGHT)
-        root.addView(strip, params)
         quickStrip = strip
         // Stay just above the control row, wherever the panels push it
         under.addOnLayoutChangeListener { _, _, top, _, _, _, _, _, _ ->
