@@ -342,13 +342,6 @@ class MainActivity : AppCompatActivity() {
             if (uri != null) addSound(uri)
         }
 
-    /** A font picked from the gallery; done redraws the tab that asked for it. */
-    private var fontDone: (() -> Unit)? = null
-    private val fontPicker =
-        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri != null && UserFonts.add(this, uri)) fontDone?.invoke()
-        }
-
     /** Runs once for every screen refresh, which keeps movement smooth. */
     private val ticker = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
@@ -758,7 +751,7 @@ class MainActivity : AppCompatActivity() {
         toolRow.removeAllViews()
         for ((item, _) in toolItems) {
             detach(item)
-            toolRow.addView(item, LinearLayout.LayoutParams(dp(64), WRAP_CONTENT).apply { marginEnd = dp(6) })
+            toolRow.addView(item, LinearLayout.LayoutParams(dp(54), WRAP_CONTENT))
         }
     }
 
@@ -1693,18 +1686,6 @@ class MainActivity : AppCompatActivity() {
         window.showAsDropDown(anchor, -(list.measuredWidth - anchor.width) / 2, -(anchor.height + list.measuredHeight + dp(8)))
     }
 
-    private fun addMenuEntries(): List<Triple<Int, String, () -> Unit>> = listOf(
-        Triple(R.drawable.ic_add, "ویدیو و عکس") { openGallery() },
-        Triple(R.drawable.ic_text, "متن") { if (currentIndex() != null) textDialog(null) },
-        Triple(R.drawable.ic_shapes, "شکل") { if (currentIndex() != null) voiceTools.shapeDialog { addShape(it) } },
-        Triple(R.drawable.ic_music, "آهنگ") { if (currentIndex() != null) musicPicker.launch(arrayOf("audio/*")) },
-        Triple(R.drawable.ic_voice, "گوینده") { if (currentIndex() != null) voiceTools.speakDialog() },
-        Triple(R.drawable.ic_mic, "ضبط") {
-            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) voiceTools.recordDialog()
-            else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
-        }
-    )
-
     private fun buildToolbar(): View {
         val row = LinearLayout(this).apply { setPadding(dp(8), dp(6), dp(8), dp(8)) }
         toolRow = row
@@ -1722,9 +1703,6 @@ class MainActivity : AppCompatActivity() {
                     action()
                 }
             }
-            // Each tool is a small dark card: the icon, and its name under it
-            item.background = rounded(0xFF1C1428.toInt(), 16).apply { setStroke(dp(1), 0x338E5CFF) }
-            item.setPadding(dp(4), dp(6), dp(4), dp(6))
             item.addView(ImageView(this).apply {
                 setImageResource(icon)
                 setColorFilter(0xFFC9A6FF.toInt())
@@ -1741,16 +1719,21 @@ class MainActivity : AppCompatActivity() {
             }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
             toolItems.add(item to right)
         }
-        // "افزودن" opens one small menu for everything that adds something to the project
-        val addAt = toolItems.size
-        tool(R.drawable.ic_add, "افزودن") { showToolMenu(toolItems[addAt].first, addMenuEntries()) }
-        timeline.onAdd = { showToolMenu(timeline, addMenuEntries()) }
+        tool(R.drawable.ic_add, "افزودن") { openGallery() }
         tool(R.drawable.ic_effect, "افکت") { openEffects() }
         tool(R.drawable.ic_cut, "برش") { split() }
         tool(R.drawable.ic_delete, "حذف") { delete() }
         tool(R.drawable.ic_copy, "کپی") { copyItem() }
         tool(R.drawable.ic_layers, "لایه") { layerPanel() }
         tool(R.drawable.ic_swap, "انتقال") { moveVideoLane() }
+        tool(R.drawable.ic_text, "متن") { if (currentIndex() != null) textDialog(null) }
+        tool(R.drawable.ic_shapes, "شکل") { if (currentIndex() != null) voiceTools.shapeDialog { addShape(it) } }
+        tool(R.drawable.ic_mic, "ضبط") {
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) voiceTools.recordDialog()
+            else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+        }
+        tool(R.drawable.ic_voice, "گوینده") { if (currentIndex() != null) voiceTools.speakDialog() }
+        tool(R.drawable.ic_music, "آهنگ") { if (currentIndex() != null) musicPicker.launch(arrayOf("audio/*")) }
         tool(R.drawable.ic_volume, "صدا", true) { volumePanel() }
         tool(R.drawable.ic_speed, "سرعت", true) { speedPanel() }
         // Two buttons that open a small menu above the row
@@ -3374,18 +3357,14 @@ class MainActivity : AppCompatActivity() {
                     },
                 3
             )
-            1 -> {
-                button("افزودن فونت") { fontDone = { textTabs(id) }; fontPicker.launch(UserFonts.MIME) }
-                    .also { panel.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)) }
-                grid(
-                    TextRender.fontChoices(this).map { (i, name) ->
-                        textTile(sample("font$i", base.copy(font = i)), name, layer.font == i) {
-                            editLook { it.copy(font = i) }; textTabs(id)
-                        }
-                    },
-                    3
-                )
-            }
+            1 -> grid(
+                TextRender.fontNames.mapIndexed { i, name ->
+                    textTile(sample("font$i", base.copy(font = i)), name, layer.font == i) {
+                        editLook { it.copy(font = i) }; textTabs(id)
+                    }
+                },
+                3
+            )
             4 -> Templates.all.chunked(2).forEach { pair ->
                 val row = LinearLayout(this)
                 pair.forEach { t ->
@@ -3451,7 +3430,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             6 -> {
-                strip(TextRender.fontChoices(this).map { (i, name) ->
+                strip(TextRender.fontNames.mapIndexed { i, name ->
                     button(name) { editLook { it.copy(font = i) } }.apply { typeface = TextRender.typeface(this@MainActivity, i) }
                 })
             }
