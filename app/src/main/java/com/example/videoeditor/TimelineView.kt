@@ -137,6 +137,15 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
     }
 
     var project = Project()
+
+    /** Set when the empty timeline's round "+" is tapped; the "+" is only drawn while the project has no clips. */
+    var onAdd: (() -> Unit)? = null
+    private var addPressed = false
+    private fun addCenter(): Pair<Float, Float> = width - dp * 36f to height - dp * 36f
+    private fun onAddButton(x: Float, y: Float): Boolean {
+        val (cx, cy) = addCenter()
+        return onAdd != null && project.clips.isEmpty() && (x - cx) * (x - cx) + (y - cy) * (y - cy) <= (dp * 30f) * (dp * 30f)
+    }
         set(value) { field = value; invalidate() }
     var positionMs = 0L
         set(value) { field = value; invalidate() }
@@ -311,6 +320,14 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN && onAddButton(event.x, event.y)) addPressed = true
+        if (addPressed) {
+            if (event.actionMasked == MotionEvent.ACTION_UP) {
+                addPressed = false
+                if (onAddButton(event.x, event.y)) onAdd?.invoke()
+            } else if (event.actionMasked == MotionEvent.ACTION_CANCEL) addPressed = false
+            return true
+        }
         scaler.onTouchEvent(event)
         if (scaler.isInProgress || event.pointerCount > 1) {
             if (!pinching) {
@@ -549,6 +566,7 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
 
     override fun onDraw(canvas: Canvas) {
         rows = layoutRows()
+        if (onAdd != null && project.clips.isEmpty()) drawAddButton(canvas)
 
         canvas.save()
         canvas.clipRect(0f, barsFrom + 2 * dp, width.toFloat(), height.toFloat())
@@ -1132,5 +1150,21 @@ class TimelineView(context: Context, private val listener: Listener) : View(cont
         loader.shutdownNow()
         readers.values.forEach { runCatching { it.release() } }
         readers.clear()
+    }
+
+    /** A purple round button with a white plus, drawn with lines so that it needs no words. */
+    private fun drawAddButton(canvas: Canvas) {
+        val (cx, cy) = addCenter()
+        val r = dp * 30f
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF8E5CFF.toInt() }
+        canvas.drawCircle(cx, cy, r, fill)
+        val plus = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            strokeWidth = dp * 3f
+            strokeCap = Paint.Cap.ROUND
+        }
+        val arm = r * 0.42f
+        canvas.drawLine(cx - arm, cy, cx + arm, cy, plus)
+        canvas.drawLine(cx, cy - arm, cx, cy + arm, plus)
     }
 }

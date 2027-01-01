@@ -758,7 +758,7 @@ class MainActivity : AppCompatActivity() {
         toolRow.removeAllViews()
         for ((item, _) in toolItems) {
             detach(item)
-            toolRow.addView(item, LinearLayout.LayoutParams(dp(54), WRAP_CONTENT))
+            toolRow.addView(item, LinearLayout.LayoutParams(dp(64), WRAP_CONTENT).apply { marginEnd = dp(6) })
         }
     }
 
@@ -1693,6 +1693,18 @@ class MainActivity : AppCompatActivity() {
         window.showAsDropDown(anchor, -(list.measuredWidth - anchor.width) / 2, -(anchor.height + list.measuredHeight + dp(8)))
     }
 
+    private fun addMenuEntries(): List<Triple<Int, String, () -> Unit>> = listOf(
+        Triple(R.drawable.ic_add, "ویدیو و عکس") { openGallery() },
+        Triple(R.drawable.ic_text, "متن") { if (currentIndex() != null) textDialog(null) },
+        Triple(R.drawable.ic_shapes, "شکل") { if (currentIndex() != null) voiceTools.shapeDialog { addShape(it) } },
+        Triple(R.drawable.ic_music, "آهنگ") { if (currentIndex() != null) musicPicker.launch(arrayOf("audio/*")) },
+        Triple(R.drawable.ic_voice, "گوینده") { if (currentIndex() != null) voiceTools.speakDialog() },
+        Triple(R.drawable.ic_mic, "ضبط") {
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) voiceTools.recordDialog()
+            else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+        }
+    )
+
     private fun buildToolbar(): View {
         val row = LinearLayout(this).apply { setPadding(dp(8), dp(6), dp(8), dp(8)) }
         toolRow = row
@@ -1710,6 +1722,9 @@ class MainActivity : AppCompatActivity() {
                     action()
                 }
             }
+            // Each tool is a small dark card: the icon, and its name under it
+            item.background = rounded(0xFF1C1428.toInt(), 16).apply { setStroke(dp(1), 0x338E5CFF) }
+            item.setPadding(dp(4), dp(6), dp(4), dp(6))
             item.addView(ImageView(this).apply {
                 setImageResource(icon)
                 setColorFilter(0xFFC9A6FF.toInt())
@@ -1728,19 +1743,8 @@ class MainActivity : AppCompatActivity() {
         }
         // "افزودن" opens one small menu for everything that adds something to the project
         val addAt = toolItems.size
-        tool(R.drawable.ic_add, "افزودن") {
-            showToolMenu(toolItems[addAt].first, listOf(
-                Triple(R.drawable.ic_add, "ویدیو و عکس") { openGallery() },
-                Triple(R.drawable.ic_text, "متن") { if (currentIndex() != null) textDialog(null) },
-                Triple(R.drawable.ic_shapes, "شکل") { if (currentIndex() != null) voiceTools.shapeDialog { addShape(it) } },
-                Triple(R.drawable.ic_music, "آهنگ") { if (currentIndex() != null) musicPicker.launch(arrayOf("audio/*")) },
-                Triple(R.drawable.ic_voice, "گوینده") { if (currentIndex() != null) voiceTools.speakDialog() },
-                Triple(R.drawable.ic_mic, "ضبط") {
-                    if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) voiceTools.recordDialog()
-                    else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
-                }
-            ))
-        }
+        tool(R.drawable.ic_add, "افزودن") { showToolMenu(toolItems[addAt].first, addMenuEntries()) }
+        timeline.onAdd = { showToolMenu(timeline, addMenuEntries()) }
         tool(R.drawable.ic_effect, "افکت") { openEffects() }
         tool(R.drawable.ic_cut, "برش") { split() }
         tool(R.drawable.ic_delete, "حذف") { delete() }
