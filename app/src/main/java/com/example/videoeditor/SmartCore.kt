@@ -606,7 +606,10 @@ object SmartPixels {
         val background = glyphs.plane.color(glyphs.box.cx, glyphs.box.cy)
         val apart = colorDistance(fill, border)
         val own = apart + colorDistance(border, background) - colorDistance(fill, background)
-        return if (apart > 90f && own > 90f) fill to border else null
+        // The letters must stand out from the background themselves: a fill that is the background
+        // colour means the strokes were not found, and the text colour would wrongly become white
+        val stands = colorDistance(fill, background) > 90f
+        return if (apart > 90f && own > 90f && stands) fill to border else null
     }
 
     /** Pixels shut in by the letters (the inside of an outlined stroke, the eye of an o) are part of them. */
