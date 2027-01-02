@@ -2085,6 +2085,7 @@ class MainActivity : AppCompatActivity() {
         else LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f)
         panelScroll.scrollTo(0, 0)
         panelScroll.visibility = View.VISIBLE
+        if (::dockPlus.isInitialized) dockPlus.visibility = View.GONE
         toolbar.visibility = View.GONE
         if (!landscape) {
             dockOpen = true
@@ -2196,19 +2197,20 @@ class MainActivity : AppCompatActivity() {
             Act(R.drawable.ic_add, "روی ویدیو") { chooseLayer() }
         )
         1 -> listOf(
+            Act(R.drawable.ic_shapes, "شکل") { if (currentIndex() != null) voiceTools.shapeDialog { addShape(it) } },
             Act(R.drawable.ic_effect, "فهرست افکت") { openEffects() },
             Act(R.drawable.ic_adjust, "تنظیم رنگ") { adjustPanel() },
             Act(R.drawable.ic_follow, "ردیابی سوژه") { enterPick(1) },
             Act(R.drawable.ic_track, "ردیابی افکت") { maskPanel() },
             Act(R.drawable.ic_cutout, "حذف بک‌گراند") { cutoutTool() },
-            Act(R.drawable.ic_chroma, "حذف رنگ") { chromaPanel() },
-            Act(R.drawable.ic_shapes, "شکل") { if (currentIndex() != null) voiceTools.shapeDialog { addShape(it) } }
+            Act(R.drawable.ic_chroma, "حذف رنگ") { chromaPanel() }
         )
         2 -> listOf(
             Act(R.drawable.ic_freeze, "فریز") { freezeFrame() },
             Act(R.drawable.ic_rotate, "چرخش") { editClip { it.copy(rotation = (it.rotation + 90) % 360) } },
             Act(R.drawable.ic_reset, "اندازه اول") { editClip { it.copy(keyframes = emptyList(), base = Keyframe(0)) } },
-            Act(R.drawable.ic_resize, "نسبت تصویر") { aspectPanel() }
+            Act(R.drawable.ic_resize, "نسبت تصویر") { aspectPanel() },
+            Act(R.drawable.ic_backward, "معکوس کردن ویدیو") { reverseVideo() }
         )
         3 -> listOf(
             Act(R.drawable.ic_voice, "گوینده") { if (currentIndex() != null) voiceTools.speakDialog() },
@@ -2265,7 +2267,7 @@ class MainActivity : AppCompatActivity() {
     /** Sizes from the menu's settings; a zero preview height keeps the automatic size. */
     private fun previewHeight(): Int {
         val screenPx = resources.displayMetrics.heightPixels
-        val bottom = if (dockOpen) dp(120) else dp(56)
+        val bottom = if (dockOpen) dp(170) else dp(56)
         val custom = UiPrefs.previewDp(this)
         if (custom > 0) return maxOf(dp(120), minOf(dp(custom), screenPx - dp(302) - bottom))
         return maxOf(dp(200), screenPx - dp(302) - bottom)
@@ -2281,7 +2283,7 @@ class MainActivity : AppCompatActivity() {
     /** The bottom area is only as tall as what it shows; the preview takes the rest. */
     private fun fitBottom() {
         if (landscape || !::bottomArea.isInitialized) return
-        bottomArea.layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, if (dockOpen) dp(120) else dp(56))
+        bottomArea.layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, if (dockOpen) dp(170) else dp(56))
         stage.layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, previewHeight())
         stage.requestLayout()
     }
@@ -2466,6 +2468,9 @@ class MainActivity : AppCompatActivity() {
             return true
         }
     }
+
+    /** Reverse playback is not wired yet: it needs the frames decoded backwards. */
+    private fun reverseVideo() = Unit
 
     private fun buildDock(): View {
         dockActions = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
