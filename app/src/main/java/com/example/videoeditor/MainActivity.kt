@@ -1423,8 +1423,12 @@ class MainActivity : AppCompatActivity() {
             layoutDirection = View.LAYOUT_DIRECTION_LTR
             setPadding(0, dp(2), 0, dp(2))
         }
+        // Only the frame is seen: whatever the picture spills over it is clipped
         screen = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
+            clipChildren = true
+            clipToOutline = true
+            outlineProvider = android.view.ViewOutlineProvider.BOUNDS
         }
         mover = SkewFrame(this)
         texture = TextureView(this)
@@ -2260,17 +2264,25 @@ class MainActivity : AppCompatActivity() {
     /** The preview keeps the same size whatever panel is open: the rest of the screen is fixed. */
     /** Sizes from the menu's settings; a zero preview height keeps the automatic size. */
     private fun previewHeight(): Int {
+        val screenPx = resources.displayMetrics.heightPixels
+        val bottom = if (dockOpen) dp(120) else dp(56)
         val custom = UiPrefs.previewDp(this)
-        if (custom > 0) return dp(custom)
-        return maxOf(dp(200), resources.displayMetrics.heightPixels - dp(422))
+        if (custom > 0) return maxOf(dp(120), minOf(dp(custom), screenPx - dp(302) - bottom))
+        return maxOf(dp(200), screenPx - dp(302) - bottom)
     }
 
     /** Applies the sizes again, so a change in the settings shows in the editor at once. */
     private fun applyUiSizes() {
         if (landscape || !::bottomArea.isInitialized) return
-        stage.layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, previewHeight())
-        bottomArea.layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, dp(120))
         setTimelineHeight(idleTimelineHeight())
+        if (::dock.isInitialized) refreshDock() else fitBottom()
+    }
+
+    /** The bottom area is only as tall as what it shows; the preview takes the rest. */
+    private fun fitBottom() {
+        if (landscape || !::bottomArea.isInitialized) return
+        bottomArea.layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, if (dockOpen) dp(120) else dp(56))
+        stage.layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, previewHeight())
         stage.requestLayout()
     }
 
@@ -2506,6 +2518,7 @@ class MainActivity : AppCompatActivity() {
         dockTop.visibility = if (panelOpen) View.GONE else View.VISIBLE
         dockPlus.visibility = if (panelOpen) View.GONE else View.VISIBLE
         setTimelineHeight(timelineHeightNow())
+        fitBottom()
     }
 
     /** Normal height of the timeline; opened up it shows six rows or more. */

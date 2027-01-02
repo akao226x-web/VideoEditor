@@ -42,6 +42,10 @@ private const val RED = 0xFFFF3B5C.toInt()
 class PhotoView(context: Context) : View(context) {
     enum class Mode { NONE, LAYERS, DRAW, RETOUCH, CROP, TEXTPICK }
 
+    /** The colour picker of the drawing panel: the next tap takes the colour under the finger. */
+    var sampling = false
+    var onSample: (Int) -> Unit = {}
+
     private val dp = resources.displayMetrics.density
     var state: PState? = null
         set(value) { field = value; invalidate() }
@@ -495,7 +499,7 @@ class PhotoView(context: Context) : View(context) {
         }
         return when (mode) {
             Mode.LAYERS -> layerTouch(e, st)
-            Mode.DRAW, Mode.RETOUCH -> brushTouch(e)
+            Mode.DRAW, Mode.RETOUCH -> if (sampling && mode == Mode.DRAW) sampleTouch(e, st) else brushTouch(e)
             Mode.CROP -> cropTouch(e, st)
             Mode.TEXTPICK -> pickTouch(e, st)
             else -> true
@@ -558,6 +562,19 @@ class PhotoView(context: Context) : View(context) {
                 }
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> onLayerDone?.invoke()
+        }
+        return true
+    }
+
+    private fun sampleTouch(e: MotionEvent, st: PState): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_UP) {
+            val p = toImage(e.x, e.y, st)
+            if (p != null) {
+                val x = p.x.toInt().coerceIn(0, st.base.width - 1)
+                val y = p.y.toInt().coerceIn(0, st.base.height - 1)
+                sampling = false
+                onSample(st.base.getPixel(x, y) or 0xFF000000.toInt())
+            }
         }
         return true
     }
@@ -933,7 +950,7 @@ class PhotoEditorActivity : AppCompatActivity() {
             root.addView(bottomHost, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         setContentView(root)
-        view.onLayer = { layer -> state = state.copy(layers = state.layers.map { if (it.id == layer.id) layer else it }); view.state = state }
+        view.onLayer = { layer -> recordChange(); state = state.copy(layers = state.layers.map { if (it.id == layer.id) layer else it }); view.state = state }
         view.onLayerDone = { }
         view.onSelect = { id -> selectionChanged(id) }
         view.onStroke = { stroke -> strokeDone(stroke) }
@@ -990,7 +1007,20 @@ class PhotoEditorActivity : AppCompatActivity() {
         redoButton.alpha = if (redo.isEmpty()) 0.35f else 1f
     }
 
+    /** Every change is kept for undo; changes in a row (a drag, a slider) count as one step. */
+    private var recording = true
+    private var lastChangeAt = 0L
+    private var panelMark = 0
+
+    private fun recordChange() {
+        if (!recording) return
+        val now = System.currentTimeMillis()
+        if (now - lastChangeAt > 700) commit(state)
+        lastChangeAt = now
+    }
+
     private fun apply(new: PState) {
+        if (new != state) recordChange()
         state = new
         view.state = new
         requestProcess()
@@ -1005,16 +1035,24 @@ class PhotoEditorActivity : AppCompatActivity() {
     }
 
     private fun undo() {
-        if (panelOpen || history.isEmpty()) return
+        if (panelOpen) closePanel(true)
+        if (history.isEmpty()) return
         redo.add(state)
+        recording = false
         apply(history.removeAt(history.lastIndex))
+        recording = true
+        lastChangeAt = 0
         syncHistoryButtons()
     }
 
     private fun redo() {
-        if (panelOpen || redo.isEmpty()) return
+        if (panelOpen) closePanel(true)
+        if (redo.isEmpty()) return
         history.add(state)
+        recording = false
         apply(redo.removeAt(redo.lastIndex))
+        recording = true
+        lastChangeAt = 0
         syncHistoryButtons()
     }
 
@@ -1049,6 +1087,7 @@ class PhotoEditorActivity : AppCompatActivity() {
     /** Opens a tool: its controls replace the toolbar, with a cross to throw the changes away and a tick to keep them. */
     private fun openPanel(title: String, mode: PhotoView.Mode, build: (LinearLayout) -> Unit, onApply: () -> Unit = {}) {
         panelOpen = true
+        panelMark = history.size
         before = state
         view.mode = mode
         content = LinearLayout(this).apply {
@@ -1090,10 +1129,11 @@ class PhotoEditorActivity : AppCompatActivity() {
         if (!panelOpen) return
         panelOpen = false
         val old = before
-        if (keep) {
-            if (old != null && old != state) commit(old)
-        } else if (old != null) {
+        if (!keep && old != null) {
+            while (history.size > panelMark) history.removeAt(history.lastIndex)
+            recording = false
             apply(old)
+            recording = true
         }
         before = null
         layerPanel = null
@@ -2139,7 +2179,6 @@ class PhotoEditorActivity : AppCompatActivity() {
             if (panelOpen) closePanel(true)
             val old = state
             apply(change(old))
-            commit(old)
         }
         when {
             Lang.has(q, "ذخیره") -> { save(); return "عکس را ذخیره می‌کنم." }
@@ -2161,7 +2200,6 @@ class PhotoEditorActivity : AppCompatActivity() {
                 val text = TextLayer(t, nextId, 0, 1000, size = 80f, background = 0, color = Color.WHITE)
                 val layer = PLayer(nextId++, PLayer.TEXT, renderText(text), size = 0.6f, text = text)
                 apply(old.copy(layers = old.layers + layer))
-                commit(old)
                 return "متن «$t» را روی عکس گذاشتم؛ با «متن» می‌توانی استایل و فونتش را عوض کنی."
             }
             Lang.has(q, "افزودن عکس", "عکس اضافه", "عکس بذار", "عکس بزار") -> { if (!panelOpen) openAddPhoto(); return "گالری را باز کردم." }
@@ -2276,6 +2314,11 @@ class PhotoEditorActivity : AppCompatActivity() {
                     rebuild(build)
                 }
             } + tile(if (view.fill) R.drawable.ic_fill else R.drawable.ic_outline, if (view.fill) "پر" else "توخالی", view.fill) { view.fill = !view.fill; rebuild(build) }))
+            box.addView(strip(listOf(tile(R.drawable.ic_fill, "انتخاب رنگ از تصویر", view.sampling) {
+                view.sampling = !view.sampling
+                view.eraser = false
+                rebuild(build)
+            })))
             box.addView(swatches(view.brushColor) { c ->
                 view.brushColor = c
                 view.eraser = false
@@ -2297,6 +2340,12 @@ class PhotoEditorActivity : AppCompatActivity() {
         view.brush = 0
         view.shape = 0
         view.fill = false
+        view.onSample = { c ->
+            view.brushColor = c
+            view.eraser = false
+            rebuild(build)
+        }
+        view.sampling = false
         openPanel("نقاشی", PhotoView.Mode.DRAW, build)
     }
 
